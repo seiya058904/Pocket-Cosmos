@@ -223,6 +223,47 @@ function buildPanel(): void {
   panel.append(mk('archetype', archSel), mk('seed', seedIn), mk('grade', gradeSel), rv.row, sc.row, sun.row, row1);
 }
 
+/** GPU cost of the current scene: median of timer queries over synchronised manual frames. */
+async function bench(frames = 60): Promise<{ ms: number; gpuMs: number | null }> {
+  const gl = stage.renderer.getContext() as WebGL2RenderingContext;
+  const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
+  const px = new Uint8Array(4);
+  stage.manualFrames = true;
+  await new Promise((r) => requestAnimationFrame(r));
+  for (let i = 0; i < 8; i++) stage.renderOnce(1 / 60);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const queries: WebGLQuery[] = [];
+  const t0 = performance.now();
+  for (let i = 0; i < frames; i++) {
+    const q = ext ? gl.createQuery() : null;
+    if (ext && q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+    stage.renderOnce(1 / 60);
+    if (ext && q) {
+      gl.endQuery(ext.TIME_ELAPSED_EXT);
+      queries.push(q);
+    }
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  }
+  const ms = (performance.now() - t0) / frames;
+  let gpuMs: number | null = null;
+  if (ext && queries.length) {
+    for (let tries = 0; tries < 60; tries++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (queries.every((q) => gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE))) break;
+    }
+    if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+      const times = queries.filter((q) => gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)).map((q) => gl.getQueryParameter(q, gl.QUERY_RESULT) as number);
+      if (times.length) {
+        times.sort((a, b) => a - b);
+        gpuMs = times[Math.floor(times.length / 2)] / 1e6;
+      }
+    }
+    for (const q of queries) gl.deleteQuery(q);
+  }
+  stage.manualFrames = false;
+  return { ms, gpuMs };
+}
+
 // --- automation API ---------------------------------------------------------
 declare global {
   interface Window {
@@ -235,6 +276,8 @@ declare global {
       setReveal(t: number): void;
       setScale(s: number): void;
       frameMs(): number;
+      /** Median GPU time per frame over `frames` synchronised frames (timer queries), and wall ms. */
+      bench(frames?: number): Promise<{ ms: number; gpuMs: number | null }>;
       current(): BodySpec[];
       views(): BodyView[];
     };
@@ -262,6 +305,7 @@ window.__lab = {
     syncSliders();
   },
   frameMs: avgFrameMs,
+  bench,
   current: () => current.map((c) => c.spec),
   views: () => current.map((c) => c.view),
 };
