@@ -1,0 +1,127 @@
+# Pocket Cosmos · 旗舰级美术与交互迭代 — 实施计划
+
+## Context
+
+Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、存档与经济系统，功能完备、构建干净（24/24 测试）。本轮目标不是加功能，而是品质跃升：星球美术显著超越原项目 Tiny Planet、交互动效达到 iOS 原生级成熟度、性能不退化。三路只读调研（地表星球 vs 原项目、其余四家族、UI/动效/性能）结论如下。
+
+## 一、现状差距（调研结论）
+
+### 1. 星球美术
+- **地表 9 原型共用一个高度场生成器**（`src/planet/generator.ts`），`crystalTerrain / volcanoes / dunes / city` 从不进入生成器，只进 shader 或道具 → 结构差异弱。
+- **细节受限于顶点分辨率**：high 档 f=123（~151k 顶点），细节噪声波长粗于顶点间距；海岸线、海深跟随三角形边（`ocean.ts:45`）；近景缺乏逐像素细节。
+- **光照模型偏简**：Lambert + Blinn-Phong 固定指数，无逐材质粗糙度；日夜遮罩用径向而非法线（`terrain.ts:427`）；无轮廓光、无无大气天体的 Hapke 漫反射。
+- **平庸/重复原型**：
+  - 地表：xeno（≈换色 verdant）、glacier（雪为单一平色，大面积白球）、barren（灰色生物群系带毫无物理含义、无月海/射纹坑）、ocean（pelagic≈蓝球）、desert（沙丘纹为全局大圆条纹）、ecumenopolis（立方体投影网格，面接缝/角落畸变）、lava（陆地暗沉泥糊，熔岩光不照亮周边）。
+  - 其他：exoticgiant≈换色 jovian；黑洞 classic/hot/ember 仅温度差；红/黄矮星在馆内几乎只差颜色；碎裂星 terran/desert/ice 与星云 5 变体均为纯换色；冰巨星接近无特征渐变球；热木星日面泥褐；白矮星星云 5 套配色同一色系；行星环无方位结构（无辐条/团块）；卫星为光滑球；巨行星永不触发辉光。
+- **瑕疵**：巨构程序线条无抗锯齿（`structure/glsl.ts:261,842,888,892`，馆内距离会闪烁摩尔纹）；`uDustC` 死参数（`NebulaView.ts:37,274`）；巨行星 18 s 流场交叉淡化存在 9 s 细节脉动。
+
+### 2. 前端交互动效
+- **P0**：馆内筛选不重建铭牌（`Flow.ts:150-154`）；隐藏 UI 仅 opacity:0，仍可 Tab/读屏，诞生中可键盘切舱位导致重建（`ui.css:999`、`Flow.ts:98`）。
+- **P1**：鉴赏中改筛选放错槽并等 2.5 s 超时；减少动态仅 CSS（相机飞行/震屏/闪光/计数全不受控）；设置弹层无焦点管理、瞬间关闭、Esc 监听泄漏；演出中可改画质导致同步重编译卡顿；切舱位重编译且瞬切；铭针每帧强制回流（`UI.ts:528`）。
+- **动效语言缺失**：仅 2 个缓动变量、无时长令牌；18 种零散时长；`outSpring/outExpo/outQuint` 已定义但从未使用，全用 cubic；多处 `display` 瞬切与布局跳动（舱位选择器高度、顶栏 wordmark/返回互换）；悬停无 `(hover:hover)` 守卫、icon 按钮无 `:active/:focus-visible`；铭牌 CSS transition 与 JS 每帧写 opacity 冲突；新序列 `finish()` 前一序列导致跳变；鉴定扫描不可加速；无效返回按钮。
+- **视觉系统漂移**：与 DESIGN §9 不符（冷白而非象牙、16% 黄铜细线、字距 0.08–0.5em、UI 有渐变）；字号 14 档无比例；颜色在 JS 重复定义。
+
+### 3. 性能
+- 自适应只调分辨率，演出期不冻结，着色器编译卡顿会拉低分辨率；每次调整重分配所有 RT。
+- 大气 pass 无大气时仍全分辨率运行；多处 `backdrop-filter` 叠在每帧重绘的画布上；隐藏但已加载的馆内天体仍每帧 update；馆内加载无队列/取消；画质切换会把馆内 low 天体升级；若干每帧分配。
+
+## 二、设计方向（统一艺术语言）
+
+**北极星：「微缩宇宙标本」**：保留原项目的玩具立体模型魅力（块状地形、低多边形道具、蓬松云），叠加博物馆标本的材质真实感与光的考究。每个家族一种材质语言，在统一的光照/色调/调色体系下成立：
+
+| 家族 | 材质语言 | 关键升级 |
+|---|---|---|
+| 地表 | 手工微缩模型 + 逐像素细节 | 烘焙高度立方体贴图→逐像素法线/海岸线；三平面细节纹理；按生物群系粗糙度 GGX；法线日夜线 + 柔和包裹 + 天空轮廓光；海洋次表面散射/大气反射/白浪；云自阴影 |
+| 巨行星 | 流体大理石纹 | exotic 独立结构（V 形喷流、收束带、云顶高度明暗）；环辐条/密度波/团块；陨坑卫星；热木星日面硅酸盐云与可辉光热斑；冰巨星保底伴云/极冠 |
+| 恒星 | 等离子 | 红矮星大黑子群+耀斑带 vs 黄矮星细米粒；弯曲盔状冕流+冕环；蓝巨星星风壳；白矮星多形态星云（环/猫眼/双极，非同色系）；馆内廉价细胞纹 |
+| 巨构 | 精密工艺品（珠宝/钟表） | fwidth 抗锯齿；面板星光反射；按调色区分拉丝金属/陶瓷/玻璃；高级可环绕白矮星/脉冲星 |
+| 异象 | 光学奇观 | 黑洞变体结构化（厚尘环/磁控丝状螺旋/锐利薄盘）+ 近景高频盘噪声；星云变体结构化（泡/柱/丝/双极）并接通 `uDustC`；碎裂星陨坑与变体断面材质（冰壁透光、砂岩层理） |
+
+**原型重塑（不删除 ID，保证存档兼容）**：
+- xeno → 独立生态：地层条带、地表生物荧光图案、菌伞/气泡地形风格，不再是换色地球。
+- glacier → 蓝冰透光、冰裂隙与压力脊、雪面明暗变化与风蚀纹。
+- barren → 月海填盆、射纹坑、风化层亮度由高度与陨坑驱动、Hapke 漫反射。
+- ocean → 大陆架/海沟逐像素深度、群岛礁盘、开阔海白浪；pelagic 加洋流/浮游生物色带。
+- desert → 局部扭曲的沙丘方向、真实台地几何。
+- lava → 火山锥与破火山口真实隆起；熔岩照亮周边；矿物色彩提升陆地层次。
+- crystal → 高度量化到 Voronoi 平面，晶面改变轮廓并投影。
+- ecumenopolis → 二十面体/混合三平面城市网格，消除接缝。
+- 每个原型内变体至少有一项结构或材质差异（不只是调色板）。
+
+**动效语言（iOS 原则：响应即时、物理连续、可中断、克制）**：
+- 时长令牌 `--dur-instant 120ms / --dur-quick 200ms / --dur-base 320ms / --dur-slow 480ms / --dur-scene 720ms`；缓动令牌 standard（expo-out，抵达）、emphasized（quint-out，标题/卡片）、exit（快入慢出，退场更短 ~0.7×）、inout（sine，相机）、spring（仅小反馈：按压回弹、印章、计数 bump）。CSS 与 JS（`Timeline.ts` ease）共享同一套数值。
+- 规则：进入用位移+透明度+轻微缩放，退出更快；按压 `:active` 缩放 0.97 即时反馈；所有显隐走 transition + `inert`；不使用 `display` 瞬切；可中断动画从当前值继续（不 snap）；相机飞行与 UI 进出同步编排；减少动态模式统一由 JS `matchMedia` 驱动 Flow/CameraDirector/PostFX。
+- 视觉系统回归 DESIGN §9：象牙文字、8–12% 象牙细线、+0.04em 字距、模块化字号（12/13/15/17/21/28/40/56）、8pt 间距尺度、颜色单一来源（CSS 令牌 → JS 读取）。
+
+## 三、团队分工（Sub-agents，按目录所有权避免冲突）
+
+主 Agent（我）：定方向、写各 agent 任务书、合并集成、`Flow.ts`/`Stage.ts` 契约层仲裁、最终验收与文档。
+
+| Agent | 职责 | 拥有的文件 |
+|---|---|---|
+| **R 对标研究** | 用现有 `shoot-upstream.mjs` 渲染原项目 vs 当前，逐原型并排对比；输出「保留/重塑/淘汰」判定与参考图（只读，不改代码） | scratchpad 报告 |
+| **A 地表美术** | 逐像素高度贴图、光照/海洋/云升级、9 原型重塑 | `src/render/materials/`、`src/render/shaders/`、`src/render/PlanetView.ts`、`src/planet/`、`src/bodies/terrestrial/`、`src/render/propGeometry.ts` |
+| **B 巨星与恒星** | 巨行星、恒星两家族升级 | `src/bodies/giant/`、`src/bodies/star/` |
+| **C 巨构与异象** | 巨构、异象两家族升级 + 抗锯齿 | `src/bodies/structure/`、`src/bodies/anomaly/` |
+| **D 交互动效** | 动效令牌、P0/P1 交互缺陷、视觉系统、舱位切换过渡、无障碍 | `src/ui/`、`src/stage/Flow.ts`（UI/输入部分）、`src/stage/Timeline.ts`、`src/fx/Pod.ts`（切舱过渡）、`index.html` |
+| **E 性能** | 自适应画质（演出冻结 + 帧时回退到质量档）、大气 pass 跳过、馆内加载队列/取消、隐藏天体停更、画质切换门控、每帧分配与回流、backdrop-filter 降本 | `src/stage/Stage.ts`、`src/render/PostFX.ts`、`src/render/quality.ts`、`src/stage/Museum.ts`、`src/stage/CameraDirector.ts`、`src/main.ts` |
+| **Q 独立质检** | 每轮后跑截图扫描、NaN 扫描、真实流程、压力与性能对比、代码审查；只报告不修改 | `tests/` 新增守卫测试、scratchpad 工具 |
+
+跨界改动：只做最小增量并在报告中说明；`Flow.ts` 由 D 主改，E 需要的 Flow 钩子由主 Agent 合并。
+
+## 四、执行节奏
+
+**阶段 0 · 基线（主 Agent）**
+1. `git init` + 基线提交（本地检查点，便于每轮回滚与审查 diff；不推送）。
+2. 冻结 dev server（`hmr:false, watch:null` 的 scratch vite config）。
+3. 复用旧 scratchpad 工具（`shoot-lab.mjs`、`sweep-all.mjs`、`seq-frames.mjs`、`stress.mjs`、`perf-lab.mjs`、`hitch.mjs`、`panels.mjs`）复制到本会话 scratchpad，产出基线：23 原型 × 4 种子 × 代表等级接触图（hero 近景/中景/馆内尺寸）、真实流程帧序列、各 hero GPU ms、馆内 12 宫格 ms、rAF 卡顿分布、UI 面板截图（1440 桌面 / 390 手机）。
+4. 写《美术评审标准》与各 agent 任务书（含基线图、预算、所有权、验收项）。
+
+**阶段 1 · 第一轮并行**：R 先行（约半轮），A/B/C/D/E 并行开工（A 拿到 R 的判定后调整重塑优先级）。每个 agent 自行用 lab 截图多种子迭代，交付时附前后对比图与 GPU ms。
+
+**阶段 2 · 集成 + 审查**：主 Agent 合并、提交检查点；Q 全量回归 + 逐场景视觉审查；主 Agent 做艺术评审（盲测：馆内尺寸宫格能否一眼认出原型；近景是否有顶点感；是否存在仅换色的变体）。
+
+**阶段 3 · 第二轮**：按评审清单定向重塑最弱项（预计地表 xeno/glacier/barren、exoticgiant、黑洞/星云/碎裂星变体），D 完成全流程动效编排精修，E 处理新增视觉带来的预算。
+
+**阶段 4 · 终验**：Q 最终回归；主 Agent 逐场景体验验收；更新 `docs/DESIGN.md`（§9 动效语言、各家族材质语言）、`docs/STATUS.md`、`docs/ARCHITECTURE.md`、`docs/research/` 对标报告。每个审查环最多 2 轮，未收敛项向你汇报决策。
+
+## 五、技术要点
+
+- **存档兼容**：`BodySpec.render` 已完全解析。shader 级升级让已收藏天体同步变美（规格不变）；结构性新参数作为可选字段，缺省走旧结构，仅新生成天体获得；`measure()` 对旧规格结果不变。原型 ID 全部保留。若 measure 分布变化，重跑 `scripts/sim` 校准经济并更新 `src/cosmos/calibration.ts`。
+- **逐像素地形**：worker 内（`terrainWorker.ts`/`TerrainService.ts`）用同一噪声烘焙 6×512²（low 256²）高度/岩石立方体贴图，`PlanetView.setTerrain` 上传；`terrain.ts` 法线/坡度、`ocean.ts` 深度改为采样；网格仅负责轮廓。馆内 f=36 同样受益。
+- **细节纹理**：启动时程序化生成可平铺的岩/沙/草/雪/风化层 `DataArrayTexture`，三平面采样替换大部分 `snoise`（省 ALU 换取更锐细节）。
+- **复用现有机制**：`stage.precompile`、`FamilyModule.prepare`、`Timeline` ease、`GlobeControls`、`ScanRing`、`widgets.ts` 计数/表盘；不引入新依赖。
+- **确定性与契约**：`Rng/mixSeed`、`setReveal` 纯函数、`setContainment`、`dispose` 全部遵守 `docs/ARCHITECTURE.md`。
+- **机械守卫（防回归）**：新增测试 ① 每个原型多种子 build→JSON 往返→measure 全有限；② 旧规格夹具（当前版本导出的样本）仍可 build/measure 且值不变；③ CSS 动效令牌检查（`ui.css` 中不得出现裸时长/裸 cubic-bezier）；④ 原型变体结构性差异声明检查（每个变体须声明非调色板的结构/材质键）。
+
+## 六、验收标准
+
+**美术**
+- 23 原型 × 4 种子接触图：馆内尺寸盲测可一眼辨认原型；无仅换色的变体；对标原项目同场景并排，主观评审明显优于原项目（细节、质感、层次、光影）。
+- 近景（scale 3）海岸线/坡度/雪线无三角形痕迹；馆内距离无闪烁摩尔纹（连续帧对比）。
+- 每个 trait 仍清晰可见；`setReveal` 0→1 各阶段截图都成立。
+
+**交互**
+- 调研列出的 P0/P1 全部修复并有复现脚本验证；UI 显隐无 `display` 瞬切，隐藏元素 `inert`；playthrough 中 CLS≈0；减少动态模式下相机/震屏/闪光/计数均降级。
+- 动效令牌全覆盖（守卫测试通过）；按压/悬停/焦点三态齐备；1440 桌面 + 390 手机全部面板截图评审通过。
+
+**性能**（基于阶段 0 基线，同机同浏览器）
+- 各 hero GPU 时间 ≤ 现有预算（巨星/恒星 <1.5 ms，巨构 ≤~0.9 ms，异象 ≤3 ms，近景 ≤4.5 ms）；地表 hero 相对基线增量 ≤15%（逐像素细节由纹理替换噪声抵消）。
+- 馆内 12 宫格 ≤3 ms；热身后完整流程无 >50 ms rAF 间隔；演出中分辨率不变。
+- 23×4×5×3 扫描 0 黑帧/NaN、0 报错；25 次开舱压力测试纹理/程序数/堆内存平稳。
+
+**工程**
+- `npm run build` 干净；全部测试（现有 24 + 新守卫）通过；最终 diff 与 git status 审查；文档同步更新。
+
+## 七、验证方式
+
+- dev server（冻结）+ 无头 Chromium 真实 GPU（`--use-angle=d3d11 --enable-gpu --ignore-gpu-blocklist`，playwright-core 路径见 ARCHITECTURE）；lab：`/lab.html?arch=&seed=&grade=&reveal=&scale=`、`?grid=`；`window.__lab / __pc / __fx`；`stage.manualFrames + renderOnce` 做确定性逐帧。
+- 视觉：前后对比接触图、流程帧序列、近景/馆内尺寸三档。
+- 性能：`__lab.frameMs()`、GPU 计时、rAF 间隔记录、压力脚本。
+- 交互：playwright 脚本覆盖键盘/触摸/快速切换/中途打断/筛选/设置/图鉴/开箱—封装—出售—取出全路径，录制关键帧序列审查节奏。
+
+## 风险与成本
+
+- 规模大：预计 5–6 个 sub-agent、3 轮，token/时长消耗高；每轮结束我给出检查点摘要。
+- 逐像素高度贴图是最大技术改动（worker、内存：6×512² 单通道 half ≈ 3 MB/hero），失败可回退到仅着色升级。
+- 本项目仅限本地私用（NOTICE.md），不涉及推送/部署。
