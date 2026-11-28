@@ -20,6 +20,11 @@ const quality = (['low', 'medium', 'high'].includes(search.get('q') ?? '') ? sea
 
 const stage = new Stage(document.getElementById('viewport')!, quality);
 stage.start();
+// `sun` (query, azimuth in degrees) side-lights the body for terminator checks.
+if (search.has('sun')) {
+  const a = (num('sun', 50) * Math.PI) / 180;
+  stage.setSunDirection(new THREE.Vector3(Math.sin(a), 0.3, Math.cos(a)));
+}
 
 interface Loaded {
   spec: BodySpec;
@@ -96,9 +101,10 @@ function frame(reset: boolean): void {
   const offset = stage.camera.position.clone().sub(stage.controls.target);
   if (reset || offset.lengthSq() < 1e-6) offset.set(0, 0.26, 1);
   stage.controls.target.copy(c.view.root.position);
-  stage.camera.position.copy(stage.controls.target).add(offset.setLength(d));
+  // `zoom` (query, < 1 = closer) is used by close-up screenshots.
+  stage.camera.position.copy(stage.controls.target).add(offset.setLength(d * (reset ? num('zoom', 1) : 1)));
   stage.controls.maxDistance = Math.max(12, d * 3);
-  stage.controls.minDistance = Math.max(0.2, c.view.extent * scale * 0.9);
+  stage.controls.minDistance = Math.min(Math.max(0.2, c.view.extent * scale * 0.9), d * num('zoom', 1) * 0.95);
 }
 
 // --- frame-time stats -------------------------------------------------------

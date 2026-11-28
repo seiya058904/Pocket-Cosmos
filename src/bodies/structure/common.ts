@@ -41,7 +41,33 @@ export interface SharedUniforms {
   uSheen: { value: THREE.Color };
   uInner: { value: THREE.Color };
   uGlow: { value: THREE.Color };
+  /** Frame material: metal (0 ceramic … 1 metal), roughness, brushed (anisotropy), patina. */
+  uMatF: { value: THREE.Vector4 };
+  /** Glass material: kind (0 enamel, 1 plique-à-jour, 2 black mirror, 3 faceted gem), pattern (0 none, 1 flecks, 2 guilloché, 3 sunburst), veining, unused. */
+  uMatG: { value: THREE.Vector4 };
 }
+
+/**
+ * Precision-craft materials per palette (render only, so old saves get them too): every palette is
+ * its own pairing from jewellery and horology, not one "metal frame + dark glass" recipe.
+ */
+const MATERIALS: Record<string, { f: [number, number, number, number]; g: [number, number, number, number] }> = {
+  // Polished gold cloisonné over lapis enamel with pyrite flecks.
+  'gilt-lapis': { f: [1, 0.22, 0, 0], g: [0, 1, 0, 0] },
+  // Glazed porcelain holding translucent, veined jade.
+  'porcelain-jade': { f: [0, 0.12, 0, 0], g: [1, 0, 1, 0] },
+  // Brushed copper around black obsidian mirrors.
+  'copper-obsidian': { f: [1, 0.38, 1, 0], g: [2, 0, 0, 0] },
+  // Bright silver settings with faceted amethyst.
+  'silver-amethyst': { f: [1, 0.14, 0, 0], g: [3, 0, 0, 0] },
+  // Ivory with garnet plique-à-jour over a guilloché ground.
+  'ivory-rose': { f: [0, 0.32, 0, 0], g: [1, 2, 0, 0] },
+  // Patinated bronze with teal guilloché enamel.
+  'bronze-teal': { f: [1, 0.5, 0, 1], g: [0, 2, 0, 0] },
+  // Circular-brushed platinum around a sunburst sapphire dial.
+  'platinum-sapphire': { f: [1, 0.3, 1, 0], g: [0, 3, 0, 0] },
+};
+const DEFAULT_MATERIAL = { f: [1, 0.3, 0, 0] as [number, number, number, number], g: [0, 0, 0, 0] as [number, number, number, number] };
 
 /** Thin segment set: positions in the parent's frame, per segment (birth, duration, width mul, random). */
 export interface LineSet {
@@ -138,6 +164,8 @@ export abstract class StructureBase implements BodyView {
       uSheen: { value: c(palette.sheen) },
       uInner: { value: c(palette.inner) },
       uGlow: { value: c(palette.glow) },
+      uMatF: { value: new THREE.Vector4(...(MATERIALS[palette.name] ?? DEFAULT_MATERIAL).f) },
+      uMatG: { value: new THREE.Vector4(...(MATERIALS[palette.name] ?? DEFAULT_MATERIAL).g) },
     };
     // Viewport height for screen-size-aware materials, read while the scene renders.
     this.pxProbe = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
