@@ -1,0 +1,1032 @@
+import * as THREE from 'three';
+import type { BodyAnchor, BodyView } from '../bodies/BodyView';
+import { FAMILIES, loadFamily } from '../cosmos/archetypes';
+import { buildSpec } from '../cosmos/buildSpec';
+import type { BodySpec } from '../cosmos/spec';
+import type { AppraisalView, SettingsView, UI } from '../ui/UI';
+import { GRADE_COLORS } from '../ui/widgets';
+import { CameraDirector, cloneShot, orbitShot, type Shot } from './CameraDirector';
+import type { AudioKit, CollectionEntry, FxKit, GameKit, GlassFx } from './kits';
+import { Museum, ORB_RADIUS } from './Museum';
+import { ScanRing } from './ScanRing';
+import type { Stage } from './Stage';
+import { birthPlan, sampleBirth, sellPlan, type BirthSample } from '../fx/timeline';
+import { ease, span, Timeline } from './Timeline';
+
+type State = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'travel' | 'inspect';
+
+const ORIGIN = new THREE.Vector3(0, 0, 0);
+const OBS_DISTANCE = 5.4;
+/** A containment radius loose enough that nothing is constrained. */
+const FREE_RADIUS = 6;
+const ANCHOR_LABELS: Record<string, string> = { ecology: '生态', civilization: '文明', minerals: '矿产', energy: '能源', scale: '规模', trait: '特质' };
+
+interface Hero {
+  spec: BodySpec;
+  view: BodyView;
+  appraisal: AppraisalView | null;
+  appraising: Promise<AppraisalView> | null;
+  /** Museum entry when inspecting a collected body. */
+  entry: CollectionEntry | null;
+}
+
+/**
+ * The game's flow controller: one continuous space, every transition a timeline. It owns the
+ * camera whenever the player isn't free-looking, drives the FX, the audio and the UI, and asks
+ * the game model for every decision.
+ */
+export class Flow {
+  private state: State = 'boot';
+  private readonly director: CameraDirector;
+  private readonly museum: Museum;
+  private readonly scan = new ScanRing();
+  private timeline: Timeline | null = null;
+  private hero: Hero | null = null;
+  private travelOrb: GlassFx | null = null;
+  private readonly tmp = new THREE.Vector3();
+  private readonly tmp2 = new THREE.Vector3();
+  /** Per-frame scratch for overlay placement (pins and plaques). */
+  private readonly ovA = new THREE.Vector3();
+  private readonly ovB = new THREE.Vector3();
+  private museumFilter = 'all';
+  private dragX: number | null = null;
+  /** Real seconds the current timeline has spent held at a gate (keeps ambient motion alive). */
+  private heldSeconds = 0;
+  /** The pod's current depart amount (0 = in place, 1 = gone), so re-forming resumes smoothly. */
+  private podDepart = 0;
+
+  private setPodDepart(v: number): void {
+    this.podDepart = v;
+    this.fx.pod.setDepart(v);
+  }
+
+  constructor(
+    private readonly stage: Stage,
+    private readonly ui: UI,
+    private readonly game: GameKit,
+    private readonly fx: FxKit,
+    private readonly audio: AudioKit,
+    private readonly settings: SettingsView,
+  ) {
+    this.director = new CameraDirector(stage);
+    this.museum = new Museum(stage, (g) => fx.createOrb(g, 'museum'));
+    stage.scene.add(this.scan.object, fx.pod.object, fx.dust.object);
+    stage.animated.add({ update: (t, dt) => this.update(t, dt) });
+    stage.onBeforeRender = () => this.placeOverlays();
+    this.bindInput();
+  }
+
+  // ------------------------------------------------------------------ public intents (UI)
+
+  async start(): Promise<void> {
+    await this.warmUp();
+    this.refreshHud();
+    this.director.take();
+    this.director.set(this.observatoryShot());
+    this.director.drift = 0.02;
+    const pending = this.game.pending();
+    if (pending) {
+      await this.resumePending(pending.spec, pending.appraisal);
+      return;
+    }
+    // Opening shot: from high in the starfield down to the observatory, the pod gathering itself.
+    this.director.set(orbitShot(ORIGIN, OBS_DISTANCE * 2.3, -0.55, 0.62, 35));
+    this.setPodDepart(1);
+    this.enterObservatory(true);
+  }
+
+  selectTier(tier: number): void {
+    this.fx.pod.setTier(tier);
+    this.audio.ui('tap');
+  }
+
+  async openPod(): Promise<void> {
+    if (this.state !== 'observatory') return;
+    // Claim the state before awaiting, so a double click can't open two pods.
+    this.state = 'birth';
+    this.audio.unlock();
+    const tier = this.ui.tier;
+    const spec = await this.game.open(tier);
+    if (!spec) {
+      this.state = 'observatory';
+      this.audio.ui('error');
+      this.ui.toast('星尘不足');
+      return;
+    }
+    this.audio.ui('confirm');
+    this.refreshHud();
+    await this.birth(spec);
+  }
+
+  collect(): void {
+    if (this.state === 'inspect') this.putBack();
+    else if (this.state === 'appraisal' && this.hero?.appraisal) void this.sealSequence();
+  }
+
+  sell(): void {
+    if (this.state === 'inspect') this.sellInspected();
+    else if (this.state === 'appraisal' && this.hero?.appraisal) this.sellSequence(false);
+  }
+
+  back(): void {
+    if (this.state === 'museum') this.leaveMuseum();
+    else if (this.state === 'inspect') this.putBack();
+    else if (this.state === 'appraisal') this.ui.toast('先收藏或出售这颗天体');
+  }
+
+  openMuseum(): void {
+    if (this.state !== 'observatory') return;
+    this.audio.unlock();
+    this.enterMuseum(null);
+  }
+
+  museumStep(dir: -1 | 1): void {
+    if (this.state !== 'museum') return;
+    this.museum.step(dir);
+    if (this.audio.orbFocus) this.audio.orbFocus();
+    else this.audio.ui('tap');
+  }
+
+  museumFilterChange(filter: string): void {
+    this.museumFilter = filter;
+    this.museum.setItems(this.filteredCollection());
+    this.syncPlaques();
+  }
+
+  takeOut(): void {
+    if (this.state === 'museum') void this.takeOutSequence();
+  }
+
+  putBack(): void {
+    if (this.state === 'inspect') void this.putBackSequence();
+  }
+
+  sellInspected(): void {
+    if (this.state === 'inspect' && this.hero?.entry) this.sellSequence(true);
+  }
+
+  /** Tap during a sequence: hurry it along. */
+  hurry(): void {
+    if (this.timeline && !this.timeline.done && (this.state === 'birth' || this.state === 'sealing' || this.state === 'selling' || this.state === 'travel')) {
+      if (this.timeline.speed < 3.2) this.audio.hurry?.();
+      this.timeline.speed = Math.max(this.timeline.speed, 3.2);
+    }
+  }
+
+  onSettingsChanged(): void {
+    this.audio.setVolumes(this.settings.master, this.settings.music, this.settings.sfx);
+  }
+
+  // ------------------------------------------------------------------ frame
+
+  private update(time: number, dt: number): void {
+    this.fx.pod.update(time, dt);
+    this.fx.dust.update(time, dt);
+    this.scan.update(time);
+    this.travelOrb?.update(time, dt);
+    if (this.timeline) {
+      if (this.timeline.waiting) this.heldSeconds += dt;
+      this.timeline.update(dt);
+      if (this.timeline.done) this.timeline = null;
+    }
+    if (this.state === 'museum') this.director.set(this.museum.currentShot(this.director.current));
+    this.museum.update(time, dt);
+    this.director.update(dt);
+    this.stage.setGlassVisible(this.museum.active || !!this.travelOrb);
+  }
+
+  /** Resolve once cond() is true (checked every frame) or after timeoutMs. */
+  private until(cond: () => boolean, timeoutMs: number): Promise<void> {
+    const t0 = performance.now();
+    return new Promise((resolve) => {
+      const check = () => {
+        if (cond() || performance.now() - t0 > timeoutMs) resolve();
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  }
+
+  private run(tl: Timeline): Promise<void> {
+    this.timeline?.finish();
+    if (this.settings.quickShows) tl.speed = 2;
+    this.audio.setTimeScale?.(tl.speed);
+    this.timeline = tl;
+    return new Promise((resolve) => {
+      tl.onFinish = () => resolve();
+    });
+  }
+
+  // ------------------------------------------------------------------ observatory
+
+  private observatoryShot(): Shot {
+    return orbitShot(ORIGIN, OBS_DISTANCE, 0.0, 0.16, 35);
+  }
+
+  private enterObservatory(first: boolean): void {
+    this.state = 'observatory';
+    this.ui.setMode('observatory');
+    this.refreshHud();
+    this.audio.mood('observatory');
+    const pod = this.fx.pod;
+    pod.object.visible = true;
+    pod.setTier(this.ui.tier);
+    pod.setCharge(0);
+    pod.setOpen(0);
+    pod.setGradeHint(0, 0);
+    // Frame the pod in the space above the picker.
+    this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+    const from = cloneShot(this.director.current);
+    const to = this.observatoryShot();
+    const tl = new Timeline();
+    tl.tween(0, first ? 3.6 : 1.6, (p) => this.director.blend(from, to, p, 'orbit'), first ? ease.inOutSine : ease.inOutCubic);
+    // The pod rises back into place.
+    const d0 = this.podDepart;
+    if (first) tl.tween(0.9, 2.2, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
+    else if (d0 > 0) tl.tween(0, 1.4 * d0, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
+    void this.run(tl);
+    this.director.drift = 0.02;
+    this.showNotices();
+    if (first) this.firstTimeHint('hint.welcome', '开启探索舱，看看星尘里会诞生什么');
+  }
+
+  /** Toast the game's notices, each with its own sound (a new pod tier, a reward, a plain note). */
+  private showNotices(): void {
+    const notices = this.game.drainNotices();
+    if (!notices.length) return;
+    if (notices.some((n) => n.includes('已解锁'))) this.audio.unlockFanfare();
+    else if (notices.some((n) => n.includes('获得') || n.includes('赠送'))) this.audio.milestone?.();
+    else this.audio.notify?.();
+    for (const n of notices) this.ui.toast(n, 3600);
+  }
+
+  private refreshHud(): void {
+    this.ui.setBalance(this.game.balance());
+    this.ui.setPods(this.game.pods(), this.ui.tier);
+    this.ui.setMuseumCount(this.game.collection().length);
+    this.ui.setExplorationNote(this.game.explorationNote());
+  }
+
+  // ------------------------------------------------------------------ birth
+
+  private async createHero(spec: BodySpec, entry: CollectionEntry | null): Promise<Hero> {
+    const fam = await loadFamily(spec.family);
+    const view = fam.createView(spec, { quality: this.stage.quality.level, role: 'hero' });
+    view.setReveal(0);
+    this.stage.addBody(view, true);
+    view.root.position.copy(ORIGIN);
+    return { spec, view, appraisal: entry?.appraisal ?? null, appraising: null, entry };
+  }
+
+  /**
+   * Compile a body's shaders before it first appears (in a scratch scene, so nothing flashes on
+   * screen); otherwise the first visible frame stalls mid-animation.
+   */
+  private async prewarm(view: BodyView, reveal = 0): Promise<void> {
+    // Fully formed while compiling, so every part's program is built.
+    view.setReveal(1);
+    await this.stage.precompile([view.root], [view]);
+    view.setReveal(reveal);
+  }
+
+  /**
+   * Build and compile a typical world, the glass orbs and the scanner once while the loader is
+   * up, so the first birth and the first seal don't stall on shader compilation (programs are
+   * shared by every later body and orb).
+   */
+  private async warmUp(): Promise<void> {
+    try {
+      const fam = await loadFamily('terrestrial');
+      const def = fam.archetypes.find((a) => a.id === 'verdant') ?? fam.archetypes[0];
+      if (!def) return;
+      const view = fam.createView(buildSpec(def, 7, 2), { quality: this.stage.quality.level, role: 'hero' });
+      view.root.visible = false;
+      await view.ready;
+      await this.prewarm(view);
+      view.dispose();
+    } catch (err) {
+      console.warn('Warm-up skipped', err);
+    }
+    // Effects that first appear mid-sequence (dust burst, glass, scanner) and families' shared data.
+    const orbs = [this.fx.createOrb(4, 'hero'), this.fx.createOrb(4, 'museum')];
+    for (const o of orbs) o.setForm(1);
+    await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object, this.fx.pod.object]);
+    for (const o of orbs) o.dispose();
+    for (const f of FAMILIES) {
+      try {
+        (await loadFamily(f)).prepare?.();
+      } catch {
+        // A family that fails to load is reported by the catalog.
+      }
+    }
+    this.audio.prepare?.();
+  }
+
+  /** Camera that follows a travelling orb from one framing to another. */
+  private followShot(a: Shot, b: Shot, orbPos: THREE.Vector3, p: number, lift: number): void {
+    this.director.blend(a, b, p, 'linear');
+    const c = this.director.current;
+    c.position.y += Math.sin(Math.PI * p) * lift * 0.7;
+    // Keep the orb in the middle of the frame, landing exactly on the destination framing.
+    const k = THREE.MathUtils.smoothstep(p, 0.72, 1);
+    c.target.lerpVectors(orbPos, b.target, k);
+  }
+
+  private disposeHero(): void {
+    if (!this.hero) return;
+    this.stage.removeBody(this.hero.view);
+    this.hero = null;
+  }
+
+  private async birth(spec: BodySpec): Promise<void> {
+    this.state = 'birth';
+    this.ui.setMode('birth');
+    this.stage.setViewInsets(0, 0);
+    this.ui.setSkipHint(true);
+    this.audio.mood('birth');
+    this.director.settle();
+    this.director.drift = 0;
+    const hero = await this.createHero(spec, null);
+    this.hero = hero;
+    hero.appraising = this.game.appraise(spec).then((a) => (hero.appraisal = a));
+    // The body stays hidden until the dust collapses into it; it builds and compiles meanwhile.
+    hero.view.root.visible = false;
+    let bodyReady = false;
+    void hero.view.ready.then(() => this.prewarm(hero.view)).then(() => (bodyReady = true));
+
+    const g = spec.grade;
+    const accent = new THREE.Color(GRADE_COLORS[g]);
+    const pod = this.fx.pod;
+    const dust = this.fx.dust;
+    dust.setGrade(g);
+    dust.setRadius(0.95);
+    dust.setOpacity(1);
+    const plan = birthPlan(g);
+    const sample = {} as BirthSample;
+    const extent = hero.view.extent;
+    const start = cloneShot(this.director.current);
+    const close = orbitShot(ORIGIN, OBS_DISTANCE * 0.86, 0.05, 0.12, 35);
+    const formDist = this.stage.fitDistance(extent, 0.58);
+    // The world forms in close-up (its core fills the frame), then the camera eases back to take
+    // in rings, moons and discs as they appear.
+    const coreDist = Math.min(formDist, this.stage.fitDistance(Math.min(extent, 1.2), 0.66));
+    // The dust disc has the same size whatever it becomes: frame the disc, not the final body.
+    const discShot = orbitShot(ORIGIN, Math.min(Math.max(formDist * 1.15, 6.2), 7.6), 0.5, 0.42, 35);
+    const formShot = orbitShot(ORIGIN, coreDist * 1.06, 0.62, 0.26, 35);
+    const endShot = orbitShot(ORIGIN, formDist, 1.1, 0.2, 35);
+    // Leave room above the body for the title card.
+    const titleLift = formDist * Math.tan((35 * Math.PI) / 360) * 0.12;
+    endShot.position.y += titleLift;
+    endShot.target.y += titleLift;
+    const post = this.stage.post.transition;
+    const drama = g >= 3;
+    const unique = g >= 4;
+    const len = (s: { start: number; end: number }) => s.end - s.start;
+    const ignite = plan.reveal.start;
+
+    const tl = new Timeline();
+    this.heldSeconds = 0;
+    // Pod, stardust and the 孤品 darkness follow the FX reference pacing.
+    tl.every((t) => {
+      sampleBirth(plan, t, sample);
+      // The swirl keeps turning while the timeline waits for the body (first-time shader compiles
+      // can take seconds), so the shell of dust never freezes.
+      dust.setClock(Math.max(0, t - plan.burst.start) + this.heldSeconds);
+      // Visibility is a function of time (prewarm may finish at any moment and must not undo it).
+      hero.view.root.visible = bodyReady && t >= ignite;
+      pod.setCharge(sample.charge);
+      pod.setOpen(sample.open);
+      this.setPodDepart(sample.depart);
+      pod.setGradeHint(g, g >= 2 ? sample.hint * (g >= 3 ? 1 : 0.55) : 0);
+      dust.setPhase('burst', sample.burst);
+      dust.setPhase('disc', sample.disc);
+      dust.setPhase('condense', sample.condense);
+      dust.setOpacity(sample.dustOpacity);
+      post.fade = sample.darkness;
+    });
+    // Camera: lean in while it charges, rise to watch the disc, settle as the world forms.
+    tl.tween(0, len(plan.charge), (p) => this.director.blend(start, close, p, 'orbit'), ease.inOutSine);
+    tl.tween(plan.open.start, plan.disc.end - plan.open.start, (p) => this.director.blend(close, discShot, p, 'orbit'), ease.inOutCubic);
+    tl.tween(plan.condense.start, len(plan.condense) + 0.6, (p) => this.director.blend(discShot, formShot, p, 'orbit'), ease.inOutSine);
+    // Sound cues.
+    this.audio.podCharge(len(plan.charge), g);
+    tl.at(plan.open.start, () => this.audio.podUnlock());
+    tl.at(plan.open.start + 0.05, () => this.audio.podBloom());
+    tl.at(plan.burst.start, () => this.audio.dustSwirl(plan.condense.start - plan.burst.start));
+    tl.at(plan.condense.start, () => this.audio.dustCondense(len(plan.condense)));
+    // Ignition: the protobody lights up as the dust collapses into it.
+    // Wait for the body just before ignition, so nothing of the ignition fires early.
+    tl.gate(ignite - 0.05, () => bodyReady);
+    tl.at(ignite, () => {
+      this.audio.ignite(g);
+      if (drama) this.director.shake(unique ? 0.018 : 0.01);
+      // Warm white at the core, tinted towards the grade accent.
+      post.flashColor.setRGB(1, 0.96, 0.9).lerp(accent, 0.55);
+      const c = this.tmp.copy(ORIGIN).project(this.stage.camera);
+      post.flashCenter.set(c.x * 0.5 + 0.5, c.y * 0.5 + 0.5);
+    });
+    // A whisper of light for common finds, a real burst only for 绝品/孤品.
+    const flashPeak = [0.025, 0.045, 0.14, 0.55, 1.2][g] ?? 0.1;
+    tl.tween(ignite, drama ? 1.4 : 0.7, (p) => (post.flash = (1 - p) * flashPeak), ease.outCubic);
+    // 孤品: the burst splits into a prism (colour fringes in the halo and across the frame).
+    if (unique) {
+      tl.tween(ignite, 1.6, (p) => {
+        post.prism = (1 - p) * (1 - p);
+        post.aberration = (1 - p) * (1 - p) * 0.012;
+      }, ease.linear);
+    }
+    // Formation: the world builds itself while the camera drifts around it.
+    const formLen = Math.max(len(plan.reveal), unique ? 5.4 : drama ? 4.8 : 4.2);
+    tl.at(ignite + 0.2, () => this.audio.cool(formLen));
+    tl.tween(ignite, formLen, (p) => hero.view.setReveal(p), ease.inOutSine);
+    tl.tween(ignite + 0.6, formLen + 0.4, (p) => this.director.blend(formShot, endShot, p, 'orbit'), ease.inOutSine);
+    tl.at(ignite + formLen - 0.4, () => this.audio.stinger(g));
+    tl.at(ignite + formLen - 0.2, () => this.ui.showTitle(spec.name || '无名天体', this.kindName(hero), g));
+    tl.hold(ignite + formLen + 1.4);
+    await this.run(tl);
+    post.fade = 0;
+    post.flash = 0;
+    post.prism = 0;
+    post.aberration = 0;
+    dust.setPhase('condense', 0);
+    dust.setPhase('disc', 0);
+    dust.setPhase('burst', 0);
+    dust.setOpacity(1);
+    dust.setClock(null);
+    pod.object.visible = false;
+    this.ui.hideTitle();
+    await hero.appraising;
+    await this.appraisal(false);
+  }
+
+  private kindName(hero: Hero): string {
+    return hero.appraisal?.kind ?? '';
+  }
+
+  // ------------------------------------------------------------------ appraisal
+
+  private appraisalInsets(): void {
+    const w = window.innerWidth;
+    const narrow = w <= 760 || w / window.innerHeight < 0.8;
+    if (narrow) this.stage.setViewInsets(0, window.innerHeight * 0.52);
+    else this.stage.setViewInsets(Math.min(380, w * 0.34) + 56, 0);
+  }
+
+  private async appraisal(instant: boolean, inspect = false): Promise<void> {
+    const hero = this.hero;
+    if (!hero?.appraisal) return;
+    this.state = inspect ? 'inspect' : 'appraisal';
+    this.ui.setMode(inspect ? 'inspect' : 'appraisal');
+    if (inspect) {
+      this.ui.setInspectSellPrice(hero.appraisal.value);
+      this.ui.showAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售' });
+    } else {
+      this.ui.showAppraisal(hero.appraisal);
+    }
+    this.audio.mood('appraisal');
+    this.appraisalInsets();
+    const extent = hero.view.extent;
+    const from = cloneShot(this.director.current);
+    const dist = this.stage.fitDistance(extent, 0.7);
+    const dir = this.tmp.copy(from.position).sub(from.target).normalize();
+    const to = cloneShot(from);
+    to.target.copy(ORIGIN);
+    to.position.copy(dir).multiplyScalar(dist);
+    const tl = new Timeline();
+    tl.tween(0, 1.2, (p) => this.director.blend(from, to, p, 'orbit'), ease.inOutCubic);
+    if (instant) {
+      tl.at(0.2, () => {
+        this.ui.revealAll();
+        this.showAllPins();
+      });
+    } else {
+      this.ui.setLabelBusy(true);
+      const r = Math.max(1, Math.min(extent, 1.25));
+      this.scan.setColor(GRADE_COLORS[hero.spec.grade]);
+      const scanStart = 0.6;
+      const scanLen = 2.6;
+      tl.at(scanStart, () => this.audio.scan(scanLen));
+      tl.tween(scanStart, scanLen, (p) => this.scan.set(p, r, Math.sin(Math.PI * p) * 1.2), ease.inOutSine);
+      const steps = this.ui.revealSteps;
+      // The name arrives with the card (an empty card reads as unfinished); the rest follows the scan.
+      for (let i = 0; i < steps; i++) {
+        tl.at(i === 0 ? 0.12 : scanStart + 0.15 + ((i - 1) * scanLen) / Math.max(1, steps - 1), () => {
+          this.ui.revealStep(i, (s) => this.audio.tick(s));
+          this.audio.tick(i);
+        });
+      }
+      // Pins appear as the scan passes their latitude.
+      const anchors = this.heroAnchors();
+      anchors.forEach((a, i) => {
+        const lat = 0.5 - (a.position[1] / Math.max(1e-3, Math.hypot(...a.position))) * 0.5;
+        tl.at(scanStart + lat * scanLen, () => this.showPin(a, i));
+      });
+      tl.at(scanStart + scanLen + 0.3, () => {
+        this.ui.stampSeal();
+        this.audio.seal(hero.spec.grade);
+        this.ui.setLabelBusy(false);
+      });
+    }
+    await this.run(tl);
+    this.scan.set(0, 1, 0);
+    this.director.release(Math.max(1.2, extent * 0.85), dist * 2.6);
+    this.firstTimeHint('hint.inspect', '拖动旋转，滚轮或双指缩放');
+    this.stage.controls.subjectRadius = Math.max(1, Math.min(extent, 1.3));
+    this.stage.controls.autoRotateDelay = 6;
+  }
+
+  /** Show a hint once per player (remembered locally). */
+  private firstTimeHint(key: string, text: string): void {
+    try {
+      if (localStorage.getItem(`pocketcosmos.${key}`)) return;
+      localStorage.setItem(`pocketcosmos.${key}`, '1');
+    } catch {
+      return;
+    }
+    this.ui.showHint(text);
+    const hide = () => this.ui.showHint(null);
+    window.setTimeout(hide, 5200);
+    this.stage.controls.addEventListener('start', hide);
+  }
+
+  private heroAnchors(): BodyAnchor[] {
+    const hero = this.hero;
+    if (!hero) return [];
+    let anchors = hero.view.anchors();
+    if (!anchors.length) {
+      // Bodies without anchors still get pins at fixed points on the visible hemisphere.
+      anchors = [
+        { topic: 'ecology', position: [0.55, 0.45, 0.7] },
+        { topic: 'minerals', position: [-0.5, -0.35, 0.79] },
+        { topic: 'energy', position: [0.25, -0.7, 0.67] },
+      ];
+    }
+    return anchors.slice(0, 5);
+  }
+
+  private pinValue(topic: string): string | undefined {
+    const a = this.hero?.appraisal;
+    if (!a) return undefined;
+    switch (topic) {
+      case 'ecology':
+        return String(a.ecology);
+      case 'minerals':
+        return String(a.minerals);
+      case 'energy':
+        return String(a.energy);
+      case 'civilization':
+        return a.civName;
+      case 'scale':
+        return a.scaleClass;
+      default:
+        return undefined;
+    }
+  }
+
+  private pinTopics: BodyAnchor[] = [];
+
+  private showPin(a: BodyAnchor, i: number): void {
+    const key = `pin${i}`;
+    this.pinTopics[i] = a;
+    const traitName = a.topic === 'trait' ? this.hero?.appraisal?.traits.find((t) => t.name)?.name : undefined;
+    this.ui.showPin({ key, text: traitName ?? ANCHOR_LABELS[a.topic] ?? '', value: this.pinValue(a.topic) });
+  }
+
+  private showAllPins(): void {
+    this.heroAnchors().forEach((a, i) => this.showPin(a, i));
+  }
+
+  /** Project pins and museum plaques every frame. */
+  private placeOverlays(): void {
+    const cam = this.stage.camera;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if ((this.state === 'appraisal' || this.state === 'inspect') && this.hero) {
+      const root = this.hero.view.root;
+      const center = root.getWorldPosition(this.tmp2);
+      const toCam = this.tmp.copy(cam.position).sub(center).normalize();
+      const cx = (this.ovB.copy(center).project(cam).x * 0.5 + 0.5) * vw;
+      this.ui.pinKeys.forEach((key) => {
+        const a = this.pinTopics[Number(key.slice(3))];
+        if (!a) return;
+        const p = root.localToWorld(this.ovA.fromArray(a.position));
+        const facing = this.ovB.copy(p).sub(center).normalize().dot(toCam);
+        p.project(cam);
+        const x = (p.x * 0.5 + 0.5) * vw;
+        const y = (-p.y * 0.5 + 0.5) * vh;
+        this.ui.placePin(key, x, y, facing > 0.15, x < cx);
+      });
+    }
+    if (this.museum.active && this.state === 'museum') this.syncPlaques();
+  }
+
+  private syncPlaques(): void {
+    const cam = this.stage.camera;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    this.museum.forEachVisible((item, anchor, off) => {
+      const p = this.ovA.copy(anchor).project(cam);
+      const visible = p.z < 1 && Math.abs(p.x) < 1.2;
+      const fade = Math.max(0, 1 - Math.abs(off) * 0.42);
+      this.ui.placePlaque(item.id, (p.x * 0.5 + 0.5) * vw, (-p.y * 0.5 + 0.5) * vh, 1 - Math.min(0.35, Math.abs(off) * 0.12), visible ? fade : 0);
+    });
+  }
+
+  // ------------------------------------------------------------------ seal into glass → museum
+
+  private async sealSequence(): Promise<void> {
+    const hero = this.hero;
+    if (!hero) return;
+    const entry = this.game.collect();
+    if (!entry) return;
+    this.state = 'sealing';
+    this.ui.hideAppraisal();
+    this.ui.setMode('sealing');
+    this.director.take();
+    this.stage.setViewInsets(0, 0);
+    this.museumFilter = 'all';
+    this.ui.setFilter('all');
+    const extent = hero.view.extent;
+    const orbR = extent * 1.12;
+    const orb = this.fx.createOrb(hero.spec.grade);
+    orb.setRadius(orbR);
+    orb.setForm(0);
+    orb.object.position.copy(ORIGIN);
+    this.stage.scene.add(orb.object);
+    this.travelOrb = orb;
+
+    const from = cloneShot(this.director.current);
+    const center = cloneShot(from);
+    center.target.copy(ORIGIN);
+    center.position.copy(this.tmp.copy(from.position).normalize()).multiplyScalar(this.stage.fitDistance(orbR, 0.66));
+
+    // The museum ring gets ready for the newcomer at its end.
+    const items = this.filteredCollection(entry);
+    const newIndex = Math.max(0, items.findIndex((x) => x.id === entry.id));
+    const slot = this.museum.slotWorldPositionWithCount(newIndex, items.length, new THREE.Vector3());
+    const museumScale = (ORB_RADIUS * 0.8) / Math.max(1, extent);
+
+    // Seal: a ring of light traces the equator, glass grows to the poles, a chime closes it. Then
+    // the sealed world contracts into a specimen in front of the camera, and glides to its place.
+    const specimen = 0.58;
+    const tl = new Timeline();
+    tl.tween(0, 1.2, (p) => this.director.blend(from, center, p, 'orbit'), ease.inOutCubic);
+    tl.at(0.35, () => this.audio.glassTrace(1));
+    tl.at(1.05, () => this.audio.glassGrow(1.3));
+    tl.tween(0.35, 2.1, (p) => orb.setForm(p), ease.inOutSine);
+    // Moons and debris drift inside before the glass closes.
+    tl.tween(0.2, 1.9, (p) => hero.view.setContainment?.(orbR + (FREE_RADIUS - orbR) * (1 - p)), ease.inOutSine);
+    tl.at(2.45, () => this.audio.glassChime());
+    tl.tween(2.5, 1.1, (p) => {
+      const s = 1 + (specimen - 1) * p;
+      hero.view.setScale(s);
+      orb.setRadius(orbR * s);
+    }, ease.inOutCubic);
+    // Fly to the museum.
+    let museumShot: Shot | null = null;
+    tl.at(3.35, () => {
+      this.museum.setItems(items, entry.id);
+      this.museum.setDetached(entry.id, true);
+      this.museum.setActive(true);
+      museumShot = this.museum.shotFor(newIndex);
+      this.audio.whoosh(0.6, 2.4);
+      this.audio.mood('museum');
+    });
+    const flyFrom = new THREE.Vector3();
+    tl.tween(3.45, 2.6, (p) => {
+      if (!museumShot) return;
+      const pos = this.tmp.lerpVectors(flyFrom, slot, p);
+      pos.y += Math.sin(Math.PI * p) * 1.6;
+      this.followShot(center, museumShot, pos, p, 1.6);
+      orb.object.position.copy(pos);
+      hero.view.root.position.copy(pos);
+      const s = specimen + (museumScale - specimen) * p;
+      hero.view.setScale(s);
+      orb.setRadius(orbR * specimen + (ORB_RADIUS - orbR * specimen) * p);
+    }, ease.inOutCubic);
+    tl.at(6.05, () => this.audio.orbPlace());
+    tl.hold(6.45);
+    await this.run(tl);
+    // Hand over to the museum's own orb once its body is in place.
+    await this.until(() => this.museum.hasBody(entry.id), 2500);
+    this.museum.setDetached(entry.id, false);
+    this.stage.scene.remove(orb.object);
+    orb.dispose();
+    this.travelOrb = null;
+    this.disposeHero();
+    this.enterMuseumState();
+    this.ui.toast('已收藏');
+    this.showNotices();
+  }
+
+  // ------------------------------------------------------------------ museum
+
+  private filteredCollection(extra?: CollectionEntry): CollectionEntry[] {
+    // Oldest first along the ring; the newest is at the end.
+    const all = [...this.game.collection()].sort((a, b) => a.acquiredAt - b.acquiredAt);
+    if (extra && !all.some((x) => x.id === extra.id)) all.push(extra);
+    const f = this.museumFilter;
+    if (f === 'all') return all;
+    if (f === 'rare') return all.filter((x) => x.spec.family === 'structure' || x.spec.family === 'anomaly' || x.grade >= 3);
+    return all.filter((x) => x.spec.family === f);
+  }
+
+  private enterMuseumState(): void {
+    this.state = 'museum';
+    this.ui.setPlaques(this.museum.items().map((x) => ({ id: x.id, name: x.name, code: x.code, grade: x.grade })));
+    this.ui.setMode('museum');
+    this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
+    this.stage.controls.enabled = false;
+    this.director.take();
+  }
+
+  private enterMuseum(focusId: string | null): void {
+    this.state = 'travel';
+    this.ui.setMode('sealing');
+    const items = this.filteredCollection();
+    this.museum.setItems(items, focusId ?? items[items.length - 1]?.id);
+    this.museum.focus(focusId ? this.museum.focusIndex : items.length - 1, true);
+    this.museum.setActive(true);
+    this.audio.mood('museum');
+    this.audio.whoosh(0.5, 2);
+    this.director.settle();
+    this.director.drift = 0;
+    const from = cloneShot(this.director.current);
+    const to = this.museum.currentShot();
+    const pod = this.fx.pod;
+    const tl = new Timeline();
+    tl.tween(0, 2.2, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
+    tl.tween(0.2, 1.0, (p) => this.setPodDepart(p), ease.inCubic);
+    void this.run(tl).then(() => {
+      pod.object.visible = false;
+      this.enterMuseumState();
+    });
+  }
+
+  private leaveMuseum(): void {
+    this.state = 'travel';
+    this.ui.setMode('sealing');
+    this.audio.ui('back');
+    this.audio.whoosh(0.5, 2);
+    const from = cloneShot(this.director.current);
+    const to = this.observatoryShot();
+    this.fx.pod.object.visible = true;
+    const tl = new Timeline();
+    tl.tween(0, 2.2, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
+    // The pod re-forms while the camera rises, so it is there when the view arrives.
+    const d0 = this.podDepart;
+    if (d0 > 0) tl.tween(1.0, 1.3, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
+    void this.run(tl).then(() => {
+      this.museum.setActive(false);
+      this.stage.controls.enabled = true;
+      this.enterObservatory(false);
+    });
+  }
+
+  private async takeOutSequence(): Promise<void> {
+    const item = this.museum.focusedItem;
+    if (!item) return;
+    const entry = this.game.collection().find((x) => x.id === item.id);
+    if (!entry) return;
+    this.state = 'travel';
+    this.ui.setMode('sealing');
+    this.audio.ui('confirm');
+    const index = this.museum.focusIndex;
+    const slot = this.museum.slotWorldPosition(index, new THREE.Vector3());
+    const hero = await this.createHero(entry.spec, entry);
+    this.hero = hero;
+    await hero.view.ready;
+    await this.prewarm(hero.view);
+    const extent = hero.view.extent;
+    const museumScale = (ORB_RADIUS * 0.8) / Math.max(1, extent);
+    hero.view.setReveal(1);
+    hero.view.setScale(museumScale);
+    hero.view.setContainment?.(extent * 1.12);
+    hero.view.root.position.copy(slot);
+    const orb = this.fx.createOrb(entry.grade);
+    orb.setRadius(ORB_RADIUS);
+    orb.setForm(1);
+    orb.object.position.copy(slot);
+    this.stage.scene.add(orb.object);
+    this.travelOrb = orb;
+    this.museum.setDetached(entry.id, true);
+
+    const from = cloneShot(this.director.current);
+    const orbR = extent * 1.12;
+    const to = orbitShot(ORIGIN, this.stage.fitDistance(orbR, 0.66), 0.4, 0.2, 35);
+    this.audio.whoosh(0.6, 2.2);
+    const tl = new Timeline();
+    tl.tween(0, 2.4, (p) => {
+      const pos = this.tmp.lerpVectors(slot, ORIGIN, p);
+      pos.y += Math.sin(Math.PI * p) * 1.4;
+      this.followShot(from, to, pos, p, 1.4);
+      orb.object.position.copy(pos);
+      hero.view.root.position.copy(pos);
+      hero.view.setScale(museumScale + (1 - museumScale) * ease.inOutCubic(Math.max(0, (p - 0.35) / 0.65)));
+      orb.setRadius(ORB_RADIUS + (orbR - ORB_RADIUS) * p);
+    }, ease.inOutCubic);
+    tl.at(2.3, () => this.audio.glassTrace(1));
+    tl.tween(2.4, 1.2, (p) => orb.setOpen(p), ease.inOutSine);
+    tl.tween(2.8, 1.4, (p) => hero.view.setContainment?.(p >= 1 ? null : orbR + (FREE_RADIUS - orbR) * p), ease.inOutSine);
+    await this.run(tl);
+    this.stage.scene.remove(orb.object);
+    orb.dispose();
+    this.travelOrb = null;
+    this.museum.setActive(false);
+    this.stage.controls.enabled = true;
+    await this.appraisal(true, true);
+  }
+
+  private async putBackSequence(): Promise<void> {
+    const hero = this.hero;
+    const entry = hero?.entry;
+    if (!hero || !entry) return;
+    this.state = 'travel';
+    this.ui.hideAppraisal();
+    this.ui.setMode('sealing');
+    this.audio.ui('back');
+    this.director.take();
+    this.stage.setViewInsets(0, 0);
+    const extent = hero.view.extent;
+    const orbR = extent * 1.12;
+    const museumScale = (ORB_RADIUS * 0.8) / Math.max(1, extent);
+    const orb = this.fx.createOrb(entry.grade);
+    orb.setRadius(orbR);
+    orb.setForm(0);
+    this.stage.scene.add(orb.object);
+    this.travelOrb = orb;
+    const items = this.filteredCollection();
+    this.museum.setItems(items, entry.id);
+    this.museum.setDetached(entry.id, true);
+    this.museum.setActive(true);
+    const index = this.museum.focusIndex;
+    const slot = this.museum.slotWorldPosition(index, new THREE.Vector3());
+    const from = cloneShot(this.director.current);
+    const to = this.museum.shotFor(index);
+    const tl = new Timeline();
+    tl.tween(0, 1.2, (p) => orb.setForm(p), ease.inOutSine);
+    tl.tween(0, 1.1, (p) => hero.view.setContainment?.(orbR + (FREE_RADIUS - orbR) * (1 - p)), ease.inOutSine);
+    tl.at(1.2, () => this.audio.glassChime());
+    tl.at(1.3, () => this.audio.whoosh(0.6, 2.2));
+    tl.tween(1.3, 2.4, (p) => {
+      const pos = this.tmp.lerpVectors(ORIGIN, slot, p);
+      pos.y += Math.sin(Math.PI * p) * 1.4;
+      this.followShot(from, to, pos, p, 1.4);
+      orb.object.position.copy(pos);
+      hero.view.root.position.copy(pos);
+      hero.view.setScale(1 + (museumScale - 1) * Math.min(1, p / 0.65));
+      orb.setRadius(orbR + (ORB_RADIUS - orbR) * p);
+    }, ease.inOutCubic);
+    tl.at(3.6, () => this.audio.orbPlace());
+    await this.run(tl);
+    await this.until(() => this.museum.hasBody(entry.id), 2500);
+    this.museum.setDetached(entry.id, false);
+    this.stage.scene.remove(orb.object);
+    orb.dispose();
+    this.travelOrb = null;
+    this.disposeHero();
+    this.enterMuseumState();
+  }
+
+  // ------------------------------------------------------------------ sell
+
+  private sellSequence(fromMuseum: boolean): void {
+    const hero = this.hero;
+    if (!hero?.appraisal) return;
+    const before = this.game.balance();
+    const earned = fromMuseum && hero.entry ? this.game.sellFromMuseum(hero.entry.id) : this.game.sellPending();
+    if (earned <= 0) return;
+    this.state = 'selling';
+    this.ui.hideAppraisal();
+    this.ui.setMode('selling');
+    this.director.take();
+    this.stage.setViewInsets(0, 0);
+    const dust = this.fx.dust;
+    dust.setGrade(hero.spec.grade);
+    dust.setRadius(Math.min(1.2, hero.view.extent));
+    dust.setOpacity(1);
+    // Stream towards the balance in the top bar: a point a little in front of the camera.
+    const anchor = this.ui.balanceAnchor();
+    const ndc = new THREE.Vector3((anchor.x / window.innerWidth) * 2 - 1, -(anchor.y / window.innerHeight) * 2 + 1, 0.5);
+    const target = ndc.unproject(this.stage.camera);
+    const camPos = this.stage.camera.position;
+    target.sub(camPos).setLength(2.2).add(camPos);
+    dust.setStreamTarget(target);
+    const plan = sellPlan(dust.streamArrivals());
+    const from = cloneShot(this.director.current);
+    const to = cloneShot(from);
+    to.target.copy(ORIGIN);
+    const tl = new Timeline();
+    tl.tween(0, 0.9, (p) => this.director.blend(from, to, p, 'orbit'), ease.inOutCubic);
+    tl.at(0.05, () => this.audio.dissolve(plan.stream.end));
+    // The world un-forms (clouds lift, seas drain, mountains sink) while it lets go of its dust,
+    // then what is left collapses into a spark and goes out.
+    const unform = Math.min(plan.dissolve.end + 0.9, 2.3);
+    const vanish = unform + 0.45;
+    const post = this.stage.post.transition;
+    tl.tween(0, unform, (p) => hero.view.setReveal(1 - p), ease.inOutSine);
+    tl.tween(unform - 0.35, vanish - (unform - 0.35), (p) => hero.view.setScale(Math.max(0.02, 1 - p)), ease.inCubic);
+    tl.at(vanish, () => {
+      hero.view.root.visible = false;
+      post.flashColor.setRGB(1, 0.9, 0.75);
+      const c = this.tmp.copy(ORIGIN).project(this.stage.camera);
+      post.flashCenter.set(c.x * 0.5 + 0.5, c.y * 0.5 + 0.5);
+    });
+    tl.tween(vanish, 0.55, (p) => (post.flash = p >= 1 ? 0 : (1 - p) * 0.16), ease.outCubic);
+    tl.tween(plan.dissolve.start, plan.dissolve.end - plan.dissolve.start, (p) => dust.setPhase('dissolve', p), ease.linear);
+    tl.tween(plan.stream.start, plan.stream.end - plan.stream.start, (p) => dust.setPhase('stream', p), ease.linear);
+    tl.every((t) => dust.setClock(t));
+    const first = plan.arrivals.length ? plan.arrivals[0] : plan.stream.start + 0.5;
+    const last = plan.arrivals.length ? plan.arrivals[plan.arrivals.length - 1] : plan.stream.end;
+    tl.at(first, () => this.ui.setBalance(before + earned, true));
+    plan.arrivals.forEach((at, i) =>
+      tl.at(at, () => {
+        this.audio.coin(i);
+        this.ui.bumpBalance();
+      }),
+    );
+    tl.at(last + 0.15, () => this.audio.payoutEnd());
+    tl.hold(Math.max(plan.duration, last + 0.6));
+    void this.run(tl).then(() => {
+      dust.setPhase('dissolve', 0);
+      dust.setPhase('stream', 0);
+      dust.setClock(null);
+      this.disposeHero();
+      this.ui.toast(`已出售，获得 ✦ ${earned.toLocaleString('en-US')}`);
+      if (fromMuseum) this.museum.setActive(false);
+      this.stage.controls.enabled = true;
+      this.enterObservatory(false);
+    });
+  }
+
+  // ------------------------------------------------------------------ resume / input
+
+  private async resumePending(spec: BodySpec, appraisal: AppraisalView | null): Promise<void> {
+    const hero = await this.createHero(spec, null);
+    this.hero = hero;
+    hero.appraisal = appraisal ?? (await this.game.appraise(spec));
+    await hero.view.ready;
+    await this.prewarm(hero.view);
+    hero.view.setReveal(1);
+    this.fx.pod.object.visible = false;
+    const dist = this.stage.fitDistance(hero.view.extent, 0.7);
+    this.director.set(orbitShot(ORIGIN, dist, 0.6, 0.2, 35));
+    await this.appraisal(true);
+  }
+
+  private bindInput(): void {
+    const canvas = this.stage.renderer.domElement;
+    window.addEventListener('resize', () => {
+      if (this.state === 'appraisal' || this.state === 'inspect') this.appraisalInsets();
+      if (this.state === 'observatory') this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+    });
+    canvas.addEventListener('pointerdown', (e) => {
+      this.audio.unlock();
+      if (this.state === 'museum') {
+        this.dragX = e.clientX;
+        canvas.setPointerCapture(e.pointerId);
+      } else {
+        this.hurry();
+      }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (this.state !== 'museum' || this.dragX === null) return;
+      const dx = e.clientX - this.dragX;
+      this.dragX = e.clientX;
+      if (dx !== 0) this.museum.drag(dx, window.innerWidth);
+    });
+    const end = (e: PointerEvent) => {
+      if (this.dragX === null) return;
+      this.dragX = null;
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      this.museum.release();
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (this.state === 'museum') {
+        if (e.key === 'ArrowLeft') this.museumStep(-1);
+        if (e.key === 'ArrowRight') this.museumStep(1);
+        if (e.key === 'Escape') this.leaveMuseum();
+      }
+      if (e.key === ' ' || e.key === 'Enter') this.hurry();
+    });
+  }
+
+  dispose(): void {
+    this.museum.dispose();
+    this.scan.dispose();
+    this.disposeHero();
+  }
+
+  /** Debug/automation snapshot. */
+  debugState(): { state: State; seq: number | null } {
+    return { state: this.state, seq: this.timeline ? this.timeline.time : null };
+  }
+
+  /** For automation: progress through the current timeline 0..1. */
+  get progress(): number {
+    return this.timeline ? span(this.timeline.time, 0, this.timeline.duration) : 1;
+  }
+}

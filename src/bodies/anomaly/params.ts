@@ -1,0 +1,510 @@
+import { Rng, mixSeed } from '../../core/rng';
+import type { BuiltBody } from '../../cosmos/archetypes';
+import type { Grade } from '../../cosmos/spec';
+
+/*
+ * Render parameters and deterministic builders for the three anomaly archetypes. Everything here
+ * is plain data (JSON-serialisable, no Three.js) so `measure()` can run in Node.
+ * Colours are linear RGB.
+ */
+
+export type Vec3 = [number, number, number];
+
+// ------------------------------------------------------------------------------------------------
+// Black hole
+
+export interface BlackHoleCompanion {
+  /** Orbit radius (body units), inclination (rad), phase (rad), period (s). */
+  orbit: number;
+  incl: number;
+  phase: number;
+  period: number;
+  /** Star radius (body units) and colour. */
+  radius: number;
+  color: Vec3;
+}
+
+export interface BlackHoleParams {
+  kind: 'blackhole';
+  variant: 'classic' | 'hot' | 'ember' | 'exotic' | 'quasar' | 'wormhole';
+  /** Flavour for the appraisal. */
+  massSolar: number;
+  eddington: number;
+  /** Event horizon radius, disc inner edge and outer radius (body units). */
+  rs: number;
+  discIn: number;
+  discOut: number;
+  /** Disc frame tilt (rad) relative to the body frame. */
+  tiltX: number;
+  tiltZ: number;
+  /** Colour temperature 0 (deep amber) … 1 (blue-white). */
+  temp: number;
+  /** Multiplicative tint of the disc palette (1,1,1 = blackbody). */
+  tint: Vec3;
+  /** Disc brightness, thickness (corona), turbulence contrast, spiral arms, Doppler strength. */
+  bright: number;
+  thick: number;
+  turb: number;
+  arms: number;
+  beaming: number;
+  /** Rotation sense of the disc. */
+  spin: 1 | -1;
+  /** Relativistic jets: brightness (0 = none), length (body units, unconstrained), colour. */
+  jets: number;
+  jetLength: number;
+  jetColor: Vec3;
+  companion: BlackHoleCompanion | null;
+  /** Background galaxy lensed into an Einstein ring (offset angle in rad, colour, brightness). */
+  lensedGalaxy: { offset: number; angle: number; color: Vec3; bright: number } | null;
+  /** 0..1 extra quasar luminosity (glow halo, white-hot disc). */
+  quasar: number;
+  /** Wormhole: the far sky seen through the throat. */
+  wormhole: { skyA: Vec3; skyB: Vec3; rot: Vec3 } | null;
+  /** Noise domain offset. */
+  noise: Vec3;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Shattered planet
+
+export interface ShatteredParams {
+  kind: 'shattered';
+  variant: 'terran' | 'desert' | 'ice' | 'volcanic' | 'crystal';
+  /** Seeds the fracture layout and terrain. */
+  genSeed: number;
+  chunks: number;
+  /** Unit vector towards the impact (smaller fragments there, they fly further). */
+  impact: Vec3;
+  /** How far the fragments have flown (frozen mid-explosion), body units. */
+  spread: number;
+  /** Radius of the exposed core. */
+  coreR: number;
+  coreColor: Vec3;
+  coreHot: Vec3;
+  coreBright: number;
+  /** Crust palette and sea level of the (dried) oceans. */
+  crustLow: Vec3;
+  crustHigh: Vec3;
+  seabed: Vec3;
+  rock: Vec3;
+  ice: Vec3;
+  seaLevel: number;
+  iceCaps: number;
+  /** Strata bands from crust to deep mantle. */
+  strataA: Vec3;
+  strataB: Vec3;
+  strataC: Vec3;
+  /** Crack glow / hot fracture colour. */
+  glow: Vec3;
+  crystal: number;
+  fossil: number;
+  embers: number;
+  ring: { inner: number; outer: number; tiltX: number; tiltZ: number; rocks: number; dust: number } | null;
+  /** Count of loose rocks drifting around the fragments. */
+  rubble: number;
+  radiusKm: number;
+  massEarths: number;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Nebula
+
+export interface NebulaStar {
+  p: Vec3;
+  c: Vec3;
+  lum: number;
+}
+
+export interface NebulaParams {
+  kind: 'nebula';
+  variant: 'emission' | 'hubble' | 'violet' | 'emerald' | 'rose';
+  /** Main emission (Hα-like), high-ionisation core (OIII-like), reflection, dust tint, rims. */
+  cA: Vec3;
+  cB: Vec3;
+  cC: Vec3;
+  cDust: Vec3;
+  cRim: Vec3;
+  density: number;
+  dust: number;
+  warp: number;
+  freq: number;
+  aniso: Vec3;
+  offset: Vec3;
+  swirl: number;
+  cavity: number;
+  pillars: number;
+  reflection: number;
+  brightness: number;
+  stars: NebulaStar[];
+  jets: { star: number; dir: Vec3; length: number; color: Vec3 } | null;
+  massSolar: number;
+  radiusLy: number;
+}
+
+export type AnomalyParams = BlackHoleParams | ShatteredParams | NebulaParams;
+
+// ------------------------------------------------------------------------------------------------
+// helpers
+
+const srgb = (hex: number): Vec3 => {
+  const f = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return [f(((hex >> 16) & 255) / 255), f(((hex >> 8) & 255) / 255), f((hex & 255) / 255)];
+};
+const round = (x: number, d = 4) => Math.round(x * 10 ** d) / 10 ** d;
+const rv = (v: Vec3, d = 4): Vec3 => [round(v[0], d), round(v[1], d), round(v[2], d)];
+const mixv = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const scalev = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+
+function weighted<T>(rng: Rng, items: ReadonlyArray<readonly [T, number]>): T {
+  const total = items.reduce((s, [, w]) => s + w, 0);
+  let x = rng.next() * total;
+  for (const [v, w] of items) {
+    x -= w;
+    if (x <= 0) return v;
+  }
+  return items[items.length - 1][0];
+}
+
+/** How many optional traits a grade usually gets. */
+const traitBudget = (rng: Rng, grade: Grade) => (grade <= 2 ? rng.int(0, 1) : grade === 3 ? rng.int(1, 2) : rng.int(2, 3));
+
+/** Pick up to n distinct trait ids from weighted candidates. */
+function pickTraits(rng: Rng, n: number, pool: Array<[string, number]>): string[] {
+  const out: string[] = [];
+  const left = pool.filter(([, w]) => w > 0);
+  while (out.length < n && left.length) {
+    const id = weighted(rng, left);
+    out.push(id);
+    left.splice(
+      left.findIndex(([x]) => x === id),
+      1,
+    );
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------
+// builders
+
+export function buildBlackHole(seed: number, grade: Grade): BuiltBody {
+  const rng = new Rng(mixSeed(seed, 0xb1ac0e));
+  // The two showpieces are rolled first: a quasar (always with jets) or a wormhole (no disc to
+  // blaze, no jets); the remaining trait budget is filled from what fits with them.
+  const budget = traitBudget(rng, grade);
+  const special = weighted(rng, [
+    ['none', 1],
+    ['quasar', grade >= 4 ? 0.3 : 0],
+    ['wormhole', grade >= 4 ? 0.16 : grade === 3 ? 0.07 : 0],
+  ] as const);
+  const traits: string[] = special === 'quasar' ? ['quasar', 'jets'] : special === 'wormhole' ? ['wormhole'] : [];
+  traits.push(
+    ...pickTraits(rng, Math.max(special === 'none' ? 0 : 1, budget - traits.length), [
+      ['jets', special === 'none' ? 3 : 0],
+      ['companion', 2.4],
+      ['einstein_ring', 2.2],
+      ['blazing_disc', special === 'none' ? 2 : 0],
+    ]),
+  );
+
+  const has = (id: string) => traits.includes(id);
+  const variant: BlackHoleParams['variant'] = has('wormhole')
+    ? 'wormhole'
+    : has('quasar')
+      ? 'quasar'
+      : weighted(rng, [
+          ['classic', 5],
+          ['hot', 3],
+          ['ember', 2.4],
+          ['exotic', grade >= 3 ? 1.6 : 0.6],
+        ] as const);
+
+  const rs = rng.range(0.33, 0.39);
+  const spinIn = rng.range(2.35, 3.2);
+  let discOut = rng.range(2.25, 2.75) + (grade >= 4 ? 0.2 : 0);
+  let temp = rng.range(0.25, 0.55);
+  let tint: Vec3 = [1, 1, 1];
+  let bright = rng.range(0.9, 1.2);
+  let thick = rng.chance(0.25) ? rng.range(0.45, 0.85) : rng.range(0.05, 0.3);
+  let turb = rng.range(0.55, 1);
+  if (variant === 'hot') {
+    temp = rng.range(0.68, 0.9);
+    bright *= 1.1;
+  } else if (variant === 'ember') {
+    temp = rng.range(0.0, 0.18);
+    thick = Math.max(thick, rng.range(0.35, 0.7));
+    bright *= 0.95;
+  } else if (variant === 'exotic') {
+    temp = rng.range(0.35, 0.7);
+    tint = rng.pick<Vec3>([
+      [1.15, 0.55, 1.35],
+      [0.55, 1.05, 1.35],
+      [1.3, 0.62, 0.78],
+      [0.7, 1.25, 0.95],
+    ]);
+  } else if (variant === 'quasar') {
+    temp = rng.range(0.8, 1);
+    bright *= 1.35;
+    thick = Math.max(thick, 0.5);
+    discOut += 0.15;
+  }
+  if (has('blazing_disc')) {
+    temp = Math.min(1, temp + 0.3);
+    bright *= 1.45;
+  }
+  if (variant === 'wormhole') {
+    bright = 0.35;
+    thick = 0.15;
+    discOut = rng.range(1.9, 2.2);
+  }
+
+  const jets = has('jets') ? (variant === 'quasar' ? rng.range(1.6, 2.1) : rng.range(0.9, 1.3)) : 0;
+  const jetLength = jets > 0 ? discOut * rng.range(1.5, 1.9) : 0;
+  const jetColor: Vec3 = variant === 'exotic' ? rv(mixv([0.55, 0.7, 1], tint, 0.5)) : rng.pick<Vec3>([
+    [0.5, 0.68, 1.0],
+    [0.62, 0.58, 1.0],
+    [0.45, 0.85, 1.0],
+  ]);
+
+  const companion: BlackHoleCompanion | null = has('companion')
+    ? {
+        orbit: discOut * rng.range(1.08, 1.22),
+        incl: rng.range(-0.35, 0.35),
+        phase: rng.range(0, Math.PI * 2),
+        period: rng.range(70, 120),
+        radius: rng.range(0.11, 0.16),
+        color: rng.pick<Vec3>([
+          [1.0, 0.78, 0.5],
+          [0.7, 0.82, 1.0],
+          [1.0, 0.55, 0.32],
+          [1.0, 0.95, 0.85],
+        ]),
+      }
+    : null;
+
+  const lensedGalaxy = has('einstein_ring')
+    ? {
+        offset: rng.range(0.004, 0.02),
+        angle: rng.range(0, Math.PI * 2),
+        color: rng.pick<Vec3>([
+          [1.0, 0.86, 0.62],
+          [0.75, 0.85, 1.0],
+          [1.0, 0.7, 0.85],
+        ]),
+        bright: rng.range(1.4, 2.0),
+      }
+    : null;
+
+  const wormhole =
+    variant === 'wormhole'
+      ? {
+          skyA: rng.pick<Vec3>([
+            [0.25, 0.65, 1.0],
+            [1.0, 0.45, 0.25],
+            [0.45, 1.0, 0.6],
+            [0.95, 0.4, 1.0],
+          ]),
+          skyB: rng.pick<Vec3>([
+            [1.0, 0.85, 0.5],
+            [0.4, 0.5, 1.0],
+            [1.0, 0.5, 0.7],
+          ]),
+          rot: rv([rng.range(-3, 3), rng.range(-3, 3), rng.range(-3, 3)]),
+        }
+      : null;
+
+  const massSolar =
+    variant === 'quasar'
+      ? 10 ** rng.range(8.3, 9.8)
+      : grade >= 4
+        ? 10 ** rng.range(6, 9)
+        : grade === 3
+          ? 10 ** rng.range(2.5, 6.5)
+          : 10 ** rng.range(0.75, 2);
+  const params: BlackHoleParams = {
+    kind: 'blackhole',
+    variant,
+    massSolar: Number(massSolar.toPrecision(3)),
+    eddington: round(variant === 'quasar' ? rng.range(0.6, 1) : rng.range(0.03, 0.3), 3),
+    rs: round(rs),
+    discIn: round(rs * spinIn),
+    discOut: round(discOut),
+    // Biased so the usual camera views (10–15° above the stage plane) see the disc close to edge-on.
+    tiltX: round(rng.range(-0.2, 0.1)),
+    tiltZ: round(rng.range(-0.06, 0.16)),
+    temp: round(temp),
+    tint: rv(tint),
+    bright: round(bright),
+    thick: round(thick),
+    turb: round(turb),
+    arms: rng.pick([0, 2, 2, 3, 4]),
+    beaming: round(rng.range(0.55, 0.95)),
+    spin: rng.chance(0.5) ? 1 : -1,
+    jets: round(jets),
+    jetLength: round(jetLength),
+    jetColor: rv(jetColor),
+    companion: companion && { ...companion, orbit: round(companion.orbit), incl: round(companion.incl), phase: round(companion.phase), period: round(companion.period, 1), radius: round(companion.radius), color: rv(companion.color) },
+    lensedGalaxy: lensedGalaxy && { ...lensedGalaxy, offset: round(lensedGalaxy.offset), angle: round(lensedGalaxy.angle), bright: round(lensedGalaxy.bright), color: rv(lensedGalaxy.color) },
+    quasar: variant === 'quasar' ? round(rng.range(0.7, 1)) : 0,
+    wormhole,
+    noise: rv([rng.range(0, 1), rng.range(0, 1), rng.range(0, 1)]),
+  };
+  return { render: params as unknown as Record<string, unknown>, traits, civ: 0 };
+}
+
+const SHATTER_PALETTES: Record<ShatteredParams['variant'], { low: number; high: number; seabed: number; rock: number; ice: number; a: number; b: number; c: number; glow: number; core: number; hot: number }> = {
+  terran: { low: 0x5d7a3a, high: 0x8a6a48, seabed: 0xa89272, rock: 0x5f5852, ice: 0xe9f0f6, a: 0x6a5546, b: 0x8c4c31, c: 0xbf5a2c, glow: 0xff6a1e, core: 0xff7a1a, hot: 0xffe0a0 },
+  desert: { low: 0xc4884a, high: 0x8f5636, seabed: 0xd2b283, rock: 0x6c4a37, ice: 0xf2ece2, a: 0x7a4b34, b: 0xa1462a, c: 0xd8652a, glow: 0xff7a26, core: 0xff8a2a, hot: 0xfff0b0 },
+  ice: { low: 0xcfe1ef, high: 0xa3bacd, seabed: 0xe9f1f8, rock: 0x56616d, ice: 0xf6fbff, a: 0x5e6c7a, b: 0x544e6b, c: 0xa8506a, glow: 0xff6a3c, core: 0xff6040, hot: 0xffd8c0 },
+  volcanic: { low: 0x34302f, high: 0x47403c, seabed: 0x5c4b40, rock: 0x231f1f, ice: 0x9a9090, a: 0x3a2b27, b: 0x6e2b1d, c: 0xc63c14, glow: 0xff4a10, core: 0xff5010, hot: 0xffc080 },
+  crystal: { low: 0x9d90c8, high: 0xbcb4e0, seabed: 0xe0daf4, rock: 0x5d527a, ice: 0xf4f0ff, a: 0x3f3866, b: 0x4d4c90, c: 0x58b8e8, glow: 0x7af0ff, core: 0x8ff6ff, hot: 0xf4ffff },
+};
+
+export function buildShattered(seed: number, grade: Grade): BuiltBody {
+  const rng = new Rng(mixSeed(seed, 0x5a77e2));
+  const traits = pickTraits(rng, Math.max(1, traitBudget(rng, grade)), [
+    ['molten_core', 3],
+    ['debris_ring', 3],
+    ['embers', 1.6],
+    ['fossil_sea', 1.4],
+    ['crystal_heart', grade >= 3 ? 1.1 : 0.25],
+  ]);
+  const has = (id: string) => traits.includes(id);
+  const variant: ShatteredParams['variant'] = has('crystal_heart')
+    ? 'crystal'
+    : weighted(rng, [
+        ['terran', 4],
+        ['desert', 3],
+        ['ice', 2.5],
+        ['volcanic', 2.5],
+      ] as const);
+  // Crystal hearts don't burn; dried seas need a world that had seas.
+  if (variant === 'crystal' && has('molten_core')) traits.splice(traits.indexOf('molten_core'), 1);
+  if (variant === 'volcanic' && has('fossil_sea')) traits.splice(traits.indexOf('fossil_sea'), 1);
+  const pal = SHATTER_PALETTES[variant];
+  const molten = has('molten_core');
+  const ring = has('debris_ring');
+  const spread = rng.range(0.42, 0.6) + (grade >= 4 ? 0.06 : 0);
+  const ringInner = 1 + spread * 1.35 + rng.range(0.05, 0.2);
+  const params: ShatteredParams = {
+    kind: 'shattered',
+    variant,
+    genSeed: mixSeed(seed, 0x9e3779b1) >>> 0,
+    chunks: rng.int(11, 15) + (grade >= 3 ? 2 : 0) + (grade >= 4 ? 2 : 0),
+    impact: rv(rng.unitVector()),
+    spread: round(spread),
+    coreR: round(molten ? rng.range(0.4, 0.46) : rng.range(0.32, 0.38)),
+    coreColor: rv(srgb(pal.core)),
+    coreHot: rv(srgb(pal.hot)),
+    coreBright: round(molten ? rng.range(2.6, 3.4) : rng.range(1.5, 2)),
+    crustLow: rv(srgb(pal.low)),
+    crustHigh: rv(srgb(pal.high)),
+    seabed: rv(srgb(pal.seabed)),
+    rock: rv(srgb(pal.rock)),
+    ice: rv(srgb(pal.ice)),
+    seaLevel: round(has('fossil_sea') ? rng.range(0.0, 0.12) : rng.range(-0.35, -0.15)),
+    iceCaps: round(variant === 'ice' ? rng.range(0.6, 1) : variant === 'volcanic' || variant === 'desert' ? 0 : rng.range(0, 0.5)),
+    strataA: rv(srgb(pal.a)),
+    strataB: rv(srgb(pal.b)),
+    strataC: rv(srgb(pal.c)),
+    glow: rv(srgb(pal.glow)),
+    crystal: variant === 'crystal' ? 1 : 0,
+    fossil: has('fossil_sea') ? 1 : 0,
+    embers: has('embers') ? 1 : 0,
+    ring: ring
+      ? {
+          inner: round(ringInner),
+          outer: round(ringInner + rng.range(0.45, 0.7)),
+          tiltX: round(rng.range(-0.45, 0.45)),
+          tiltZ: round(rng.range(-0.3, 0.3)),
+          rocks: rng.int(700, 1100),
+          dust: round(rng.range(0.6, 1)),
+        }
+      : null,
+    rubble: rng.int(60, 110),
+    radiusKm: Math.round(rng.range(2600, 7800)),
+    massEarths: round(rng.range(0.15, 1.6), 3),
+  };
+  return { render: params as unknown as Record<string, unknown>, traits, civ: 0 };
+}
+
+const NEBULA_PALETTES: Record<NebulaParams['variant'], { a: number; b: number; c: number; dust: number; rim: number }> = {
+  emission: { a: 0xff4f78, b: 0x3fe6d6, c: 0x5c8cff, dust: 0x24130f, rim: 0xffc29a },
+  hubble: { a: 0xffa83a, b: 0x2fd2ff, c: 0x4d7bff, dust: 0x1e140c, rim: 0xffe6b8 },
+  violet: { a: 0xe048d8, b: 0x5aa8ff, c: 0x7a7cff, dust: 0x1a0f22, rim: 0xffc8ff },
+  emerald: { a: 0x1fae74, b: 0x5fc8e8, c: 0x4a8cff, dust: 0x0c1a16, rim: 0xffeaa0 },
+  rose: { a: 0xff6f8f, b: 0xb59bff, c: 0x6fa0ff, dust: 0x22121a, rim: 0xffd6c8 },
+};
+
+const STAR_COLORS: Vec3[] = [
+  [0.62, 0.74, 1.0],
+  [0.78, 0.86, 1.0],
+  [1.0, 0.97, 0.92],
+  [0.7, 0.8, 1.0],
+  [1.0, 0.86, 0.7],
+];
+
+export function buildNebula(seed: number, grade: Grade): BuiltBody {
+  const rng = new Rng(mixSeed(seed, 0x4eb01a));
+  const traits = pickTraits(rng, Math.max(1, traitBudget(rng, grade)), [
+    ['young_stars', 3],
+    ['pillars', 3],
+    ['hh_jets', 1.8],
+    ['wind_cavity', 2],
+    ['reflection', 1.8],
+  ]);
+  const has = (id: string) => traits.includes(id);
+  const variant = weighted(rng, [
+    ['emission', 4],
+    ['hubble', 3],
+    ['violet', 2],
+    ['rose', 2],
+    ['emerald', grade >= 3 ? 1.4 : 0.6],
+  ] as const);
+  const pal = NEBULA_PALETTES[variant];
+
+  // The main (most luminous) star sits near the middle; the rest scatter around it.
+  const nStars = has('young_stars') ? rng.int(6, 8) : rng.int(3, 4);
+  const stars: NebulaStar[] = [];
+  for (let i = 0; i < nStars; i++) {
+    const v = rng.unitVector();
+    const r = i === 0 ? rng.range(0.0, 0.18) : rng.range(0.22, 0.62);
+    const lum = i === 0 ? rng.range(1.6, 2.2) * (has('young_stars') ? 1.2 : 1) : rng.range(0.35, 1.0);
+    stars.push({ p: rv([v[0] * r, v[1] * r * 0.8, v[2] * r]), c: rv(rng.pick(STAR_COLORS)), lum: round(lum) });
+  }
+  const jets = has('hh_jets')
+    ? {
+        star: Math.min(nStars - 1, 1),
+        dir: rv(rng.unitVector()),
+        length: round(rng.range(0.5, 0.75)),
+        color: rv(srgb(rng.pick([0xff7aa8, 0x9fd8ff, 0xffd08a]))),
+      }
+    : null;
+
+  const params: NebulaParams = {
+    kind: 'nebula',
+    variant,
+    cA: rv(srgb(pal.a)),
+    cB: rv(srgb(pal.b)),
+    cC: rv(srgb(pal.c)),
+    cDust: rv(srgb(pal.dust)),
+    cRim: rv(srgb(pal.rim)),
+    density: round(rng.range(0.85, 1.15)),
+    dust: round(has('pillars') ? rng.range(0.75, 1) : rng.range(0.3, 0.7)),
+    warp: round(rng.range(0.6, 1.1)),
+    freq: round(rng.range(0.85, 1.2)),
+    aniso: rv([rng.range(0.9, 1.15), rng.range(0.85, 1.25), rng.range(0.9, 1.15)]),
+    offset: rv([rng.range(0, 1), rng.range(0, 1), rng.range(0, 1)]),
+    swirl: round(rng.range(0.6, 1.2) * (rng.chance(0.5) ? 1 : -1)),
+    cavity: round(has('wind_cavity') ? rng.range(0.32, 0.42) : rng.range(0.1, 0.16)),
+    pillars: has('pillars') ? 1 : 0,
+    reflection: round(has('reflection') ? 1 : rng.range(0.1, 0.3)),
+    brightness: round(rng.range(0.9, 1.15) * (grade >= 4 ? 1.1 : 1)),
+    stars,
+    jets,
+    massSolar: Math.round(10 ** rng.range(2.2, 4.2)),
+    radiusLy: round(rng.range(0.6, 3.5), 2),
+  };
+  return { render: params as unknown as Record<string, unknown>, traits, civ: 0 };
+}
+
+export { mixv, scalev };

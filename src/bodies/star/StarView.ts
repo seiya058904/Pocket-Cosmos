@@ -1,0 +1,952 @@
+import * as THREE from 'three';
+import { Rng, mixSeed } from '../../core/rng';
+import type { ViewOptions } from '../../cosmos/archetypes';
+import type { QualityLevel } from '../../render/quality';
+import type { AnchorTopic, AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../BodyView';
+import { nebulaMaxRadius, nebulaShells, starExtent, type StarRender } from './params';
+import {
+  ARC_FRAG,
+  ARC_VERT,
+  BEAM_FRAG,
+  BEAM_VERT,
+  BILLBOARD_VERT,
+  CORONA_FRAG,
+  DISC_VERT,
+  FLARE_ARC,
+  GLOW_FRAG,
+  LINE_FRAG,
+  LINE_VERT,
+  MAX_ARCS,
+  MAX_SPOTS,
+  PHOTO_FRAG,
+  PHOTO_VERT,
+  SHELL_FRAG,
+  SHELL_VERT,
+  TORUS_FRAG,
+} from './shaders';
+
+const DEG = Math.PI / 180;
+const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const smooth = (a: number, b: number, x: number) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+/** Smooth ceiling (C1): x is unchanged below m·(1 − knee), then eases asymptotically into m. */
+const softCap = (x: number, m: number, knee = 0.15) => {
+  const k = Math.max(knee * m, 1e-6);
+  const a = m - k;
+  return x <= a ? x : m - k * Math.exp(-(x - a) / k);
+};
+const DUST_COLOR = new THREE.Color('#ffb27a');
+const EMISSION: Record<StarRender['kind'], number> = { reddwarf: 6, yellowdwarf: 8, bluegiant: 10, whitedwarf: 7, pulsar: 9 };
+const easeOutBack = (t: number) => {
+  const c1 = 1.4;
+  return 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+};
+
+/** Blackbody colour (same fit as the shader), linear RGB with max channel 1. */
+export function blackbody(T: number, out: THREE.Color): THREE.Color {
+  const t = T / 100;
+  let r: number;
+  let g: number;
+  let b: number;
+  if (t <= 66) {
+    r = 1;
+    g = clamp01(0.39008157876 * Math.log(t) - 0.63184144378);
+    b = t <= 19 ? 0 : clamp01(0.54320678911 * Math.log(t - 10) - 1.19625408914);
+  } else {
+    r = clamp01(1.29293618606 * Math.pow(t - 60, -0.1332047592));
+    g = clamp01(1.12989086089 * Math.pow(t - 60, -0.0755148492));
+    b = 1;
+  }
+  out.setRGB(r ** 2.2, g ** 2.2, b ** 2.2);
+  const m = Math.max(out.r, out.g, out.b, 1e-3);
+  return out.multiplyScalar(1 / m);
+}
+
+/** Deterministic hash of (seed, k) in [0, 1). */
+function hash01(seed: number, k: number): number {
+  return mixSeed(seed, k) / 4294967296;
+}
+
+const WHITE = new THREE.Color(1, 1, 1);
+
+/** Blackbody colour pushed away from (s > 1) or towards (s < 1) grey, max channel 1. */
+function tinted(T: number, s: number, out: THREE.Color): THREE.Color {
+  blackbody(T, out);
+  const l = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
+  out.setRGB(Math.max(0, l + (out.r - l) * s), Math.max(0, l + (out.g - l) * s), Math.max(0, l + (out.b - l) * s));
+  return out.multiplyScalar(1 / Math.max(out.r, out.g, out.b, 1e-3));
+}
+
+/**
+ * The photosphere's heat ramp: cool (limb, lanes, penumbrae) → mid → hot (granule centres).
+ * Blue giants get an art-directed electric blue (a plain blackbody ramp reads pale lilac after ACES).
+ */
+function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sat: number): { uColHot: { value: THREE.Color }; uColMid: { value: THREE.Color }; uColCool: { value: THREE.Color } } {
+  const hot = new THREE.Color();
+  const mid = new THREE.Color();
+  const cool = new THREE.Color();
+  if (kind === 'bluegiant') {
+    const k = clamp01((colorTemp - 15000) / 17000);
+    cool.setRGB(0.05, 0.16, 0.95);
+    mid.setRGB(0.16 + 0.08 * k, 0.44 + 0.08 * k, 1.0);
+    hot.setRGB(0.62, 0.82, 1.0);
+  } else {
+    tinted(colorTemp * 0.72, sat * 1.15, cool);
+    tinted(colorTemp, sat, mid);
+    tinted(colorTemp * 1.12, sat * 0.85, hot).lerp(WHITE, 0.12);
+  }
+  return { uColHot: { value: hot }, uColMid: { value: mid }, uColCool: { value: cool } };
+}
+
+/** Photosphere exposure per kind (blue giants sit lower so their blue survives tone mapping). */
+const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 1, yellowdwarf: 0.9, bluegiant: 0.66, whitedwarf: 1, pulsar: 1 };
+/** Convection contrast per kind (on top of the stored granulation amount). */
+const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1, yellowdwarf: 1.15, bluegiant: 1.5, whitedwarf: 1, pulsar: 1 };
+/** Granule size per kind (red dwarfs' stored scales read as cobblestones at hero size). */
+const GRAN_SCALE: Record<StarRender['kind'], number> = { reddwarf: 1.55, yellowdwarf: 1.1, bluegiant: 1, whitedwarf: 1, pulsar: 1 };
+
+function dirOf(latDeg: number, lonDeg: number, out: THREE.Vector3): THREE.Vector3 {
+  const la = latDeg * DEG;
+  const lo = lonDeg * DEG;
+  return out.set(Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo));
+}
+
+interface Shell {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  delay: number;
+}
+
+interface AnchorDef {
+  anchor: BodyAnchor;
+  frame: 'spin' | 'body' | 'tilt' | 'companion' | 'nebula' | 'flare';
+  local: THREE.Vector3;
+}
+
+/**
+ * A star: photosphere with granulation, spots and faculae, corona and streamers, prominences and
+ * flares; white dwarfs sit in a planetary nebula, pulsars sweep lighthouse beams.
+ */
+export class StarView implements BodyView {
+  readonly family = 'star' as const;
+  readonly root = new THREE.Group();
+  readonly ready: Promise<void> = Promise.resolve();
+  readonly extent: number;
+  readonly render: StarRender;
+  private readonly traits: readonly string[];
+  private readonly hero: boolean;
+
+  private readonly body = new THREE.Group();
+  private readonly tilt = new THREE.Group();
+  private readonly spin = new THREE.Group();
+  private readonly uTime = { value: 0 };
+  private readonly R: number;
+
+  private readonly photo: THREE.Mesh;
+  private readonly photoMat: THREE.ShaderMaterial;
+  private readonly corona: THREE.Mesh;
+  private readonly coronaMat: THREE.ShaderMaterial;
+  private readonly birth: THREE.Mesh;
+  private readonly birthMat: THREE.ShaderMaterial;
+  private readonly quad = new THREE.PlaneGeometry(2, 2);
+  private readonly arcs: THREE.Mesh | null = null;
+  private readonly arcMat: THREE.ShaderMaterial | null = null;
+  private readonly compGroup = new THREE.Group();
+  private readonly comp: THREE.Mesh | null = null;
+  private readonly compMat: THREE.ShaderMaterial | null = null;
+  private readonly compGlow: THREE.Mesh | null = null;
+  private readonly compGlowMat: THREE.ShaderMaterial | null = null;
+  private readonly nebula = new THREE.Group();
+  private readonly shells: Shell[] = [];
+  private readonly shellGeo: THREE.BufferGeometry | null = null;
+  private readonly nebGlow: THREE.Mesh | null = null;
+  private readonly nebGlowMat: THREE.ShaderMaterial | null = null;
+  private readonly mag = new THREE.Group();
+  private readonly magAxis = new THREE.Group();
+  private readonly beamGeo: THREE.BufferGeometry | null = null;
+  private readonly beamMat: THREE.ShaderMaterial | null = null;
+  private readonly beams: THREE.Mesh[] = [];
+  private readonly lines: THREE.Mesh | null = null;
+  private readonly lineMat: THREE.ShaderMaterial | null = null;
+  private readonly torus: THREE.Mesh | null = null;
+  private readonly torusMat: THREE.ShaderMaterial | null = null;
+  private readonly jetGeo: THREE.BufferGeometry | null = null;
+  private readonly jetMat: THREE.ShaderMaterial | null = null;
+  private readonly jets: THREE.Mesh[] = [];
+
+  private reveal = 1;
+  private containment: number | null = null;
+  private coronaBase = 1;
+  private flareK = 1;
+  private compGrow = 1;
+  private beamK = 1;
+  private flareCycle = -1;
+  /** Containment-derived layout (pure functions of the containment radius). */
+  private nebScale = 1;
+  private nebMaxR = 1;
+  private compOrbit = 0;
+  private compSize = 0;
+  private readonly emissionOut: BodyEmission = { color: new THREE.Color(), intensity: 0 };
+  private readonly flareDir = new THREE.Vector3(1, 0, 0);
+  private readonly camLocal = new THREE.Vector3(0, 0, 1);
+  private readonly color = new THREE.Color();
+  private readonly anchorDefs: AnchorDef[] = [];
+  private readonly anchorList: BodyAnchor[] = [];
+  private readonly center = new THREE.Vector3();
+  private readonly tmpV = new THREE.Vector3();
+  private readonly tmpV2 = new THREE.Vector3();
+  private readonly tmpQ = new THREE.Quaternion();
+
+  constructor(render: StarRender, traits: readonly string[], opts: ViewOptions) {
+    this.render = render;
+    this.traits = traits;
+    this.hero = opts.role === 'hero';
+    this.extent = starExtent(render);
+    this.R = render.radius;
+    this.root.name = `Star:${render.kind}`;
+    this.root.add(this.body);
+    this.body.add(this.tilt);
+    this.tilt.add(this.spin);
+    const tiltDeg = render.pulsar ? 75 - render.pulsar.magTilt : render.tilt;
+    this.tilt.rotation.set(tiltDeg * DEG, 0, 0);
+    const seedOff = new THREE.Vector3(((render.seed % 997) / 997) * 50, ((render.seed % 389) / 389) * 50, ((render.seed % 151) / 151) * 50);
+    const ordinary = render.granAmt > 0;
+
+    // Photosphere.
+    const spots = Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(0, 1, 0, 0.1));
+    render.spots.slice(0, MAX_SPOTS).forEach((s, i) => {
+      dirOf(s.lat, s.lon, this.tmpV);
+      spots[i].set(this.tmpV.x, this.tmpV.y, this.tmpV.z, s.size);
+    });
+    this.photoMat = new THREE.ShaderMaterial({
+      name: 'StarPhotosphere',
+      defines: { GRAN: this.hero && ordinary ? 1 : 0 },
+      uniforms: {
+        uTime: this.uTime,
+        uRadius: { value: this.R },
+        ...photoRamp(render.kind, render.colorTemp, render.saturation),
+        uBright: { value: render.brightness * PHOTO_EXPOSURE[render.kind] },
+        uGranScale: { value: render.granScale * GRAN_SCALE[render.kind] },
+        uGranAmt: { value: render.granAmt * GRAN_CONTRAST[render.kind] },
+        uLimbDark: { value: render.limbDark },
+        uFaculae: { value: render.faculae },
+        uSpots: { value: spots },
+        uSpotCount: { value: Math.min(render.spots.length, MAX_SPOTS) },
+        uFlare: { value: new THREE.Vector4(1, 0, 0, 0) },
+        uSeedOff: { value: seedOff },
+        uHot: { value: 0 },
+      },
+      vertexShader: PHOTO_VERT,
+      fragmentShader: PHOTO_FRAG,
+    });
+    const seg = this.hero && ordinary ? [128, 80] : [48, 32];
+    this.photo = new THREE.Mesh(new THREE.SphereGeometry(1, seg[0], seg[1]), this.photoMat);
+    this.photo.name = 'StarPhotosphere';
+    this.spin.add(this.photo);
+
+    // Corona / glow.
+    const coronaCol = new THREE.Color(render.coronaColor);
+    this.coronaBase = render.corona * (ordinary ? 1 : 1.0);
+    this.coronaMat = new THREE.ShaderMaterial({
+      name: 'StarCorona',
+      uniforms: {
+        uTime: this.uTime,
+        uSize: { value: render.coronaSize * this.R * 1.05 },
+        uStarR: { value: this.R },
+        uColor: { value: coronaCol },
+        uIntensity: { value: this.coronaBase },
+        uStreamers: { value: render.streamers },
+        uSeed: { value: (render.seed % 1000) * 0.137 },
+        uMaxR: { value: render.coronaSize },
+        uSpread: { value: ordinary ? 1 : 3.5 },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: CORONA_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.corona = new THREE.Mesh(this.quad, this.coronaMat);
+    this.corona.name = 'StarCorona';
+    this.corona.frustumCulled = false;
+    this.corona.renderOrder = 3;
+    this.body.add(this.corona);
+
+    // Birth: collapsing dust glow and the ignition flash.
+    this.birthMat = new THREE.ShaderMaterial({
+      name: 'StarBirthGlow',
+      uniforms: {
+        uSize: { value: 2.5 },
+        uStarR: { value: 1 },
+        uColor: { value: new THREE.Color() },
+        uIntensity: { value: 0 },
+        uProfile: { value: new THREE.Vector4(2.2, 0.9, 3.5, 0.4) },
+        uMaxR: { value: 1 },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: GLOW_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.birth = new THREE.Mesh(this.quad, this.birthMat);
+    this.birth.name = 'StarBirth';
+    this.birth.frustumCulled = false;
+    this.birth.renderOrder = 8;
+    this.body.add(this.birth);
+
+    // Prominences, loop arcades and the flare loop.
+    if (ordinary) {
+      const arcA = Array.from({ length: MAX_ARCS }, () => new THREE.Vector4(1, 0, 0, 0));
+      const arcB = Array.from({ length: MAX_ARCS }, () => new THREE.Vector4(0, 0, 1, 0.01));
+      const arcC = Array.from({ length: MAX_ARCS }, () => new THREE.Vector4(0, 0, 0, 0));
+      const c = new THREE.Vector3();
+      const e = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      render.arcs.slice(0, FLARE_ARC).forEach((a, i) => {
+        dirOf(a.lat, a.lon, c);
+        e.set(-c.z, 0, c.x).normalize();
+        n.crossVectors(c, e);
+        const t = e.multiplyScalar(Math.cos(a.angle)).addScaledVector(n, Math.sin(a.angle));
+        const A = c.clone().addScaledVector(t, -a.span / 2).normalize();
+        const B = c.clone().addScaledVector(t, a.span / 2).normalize();
+        arcA[i].set(A.x, A.y, A.z, a.height);
+        arcB[i].set(B.x, B.y, B.z, a.width);
+        arcC[i].set(a.kind === 1 ? 0.55 : 0.8, a.kind, 0, 0);
+      });
+      // Loop arcades read as a few broad glowing arches (many thin strands looked like a coil).
+      const strands = render.arcs.slice(0, FLARE_ARC).map((a) => (a.kind === 1 ? Math.min(a.strands, 4) : a.strands));
+      strands[FLARE_ARC] = 3;
+      this.arcMat = new THREE.ShaderMaterial({
+        name: 'StarArcs',
+        uniforms: {
+          uTime: this.uTime,
+          uArcA: { value: arcA },
+          uArcB: { value: arcB },
+          uArcC: { value: arcC },
+          uRadius: { value: this.R },
+          uGrow: { value: 1 },
+          uMaxH: { value: 1e3 },
+          uColor: { value: new THREE.Color(render.arcColor).multiplyScalar(1.15) },
+        },
+        vertexShader: ARC_VERT,
+        fragmentShader: ARC_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      this.arcs = new THREE.Mesh(arcGeometry(strands, render.seed, this.hero ? 40 : 20), this.arcMat);
+      this.arcs.name = 'StarArcs';
+      this.arcs.frustumCulled = false;
+      this.arcs.renderOrder = 4;
+      this.spin.add(this.arcs);
+    }
+
+    // Companion star.
+    if (render.companion) {
+      const cm = render.companion;
+      this.body.add(this.compGroup);
+      this.compGroup.rotation.set(cm.incl, 0, 0);
+      this.compMat = new THREE.ShaderMaterial({
+        name: 'StarCompanion',
+        defines: { GRAN: 0 },
+        uniforms: {
+          uTime: this.uTime,
+          uRadius: { value: 1 },
+          ...photoRamp('companion', cm.tempK * 0.85, 1.6),
+          uBright: { value: 1.5 },
+          uGranScale: { value: 10 },
+          uGranAmt: { value: 0 },
+          uLimbDark: { value: 0.6 },
+          uFaculae: { value: 0 },
+          uSpots: { value: Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(0, 1, 0, 0.1)) },
+          uSpotCount: { value: 0 },
+          uFlare: { value: new THREE.Vector4(1, 0, 0, 0) },
+          uSeedOff: { value: seedOff.clone().multiplyScalar(1.7) },
+          uHot: { value: 0 },
+        },
+        vertexShader: PHOTO_VERT,
+        fragmentShader: PHOTO_FRAG,
+      });
+      this.comp = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), this.compMat);
+      this.comp.name = 'StarCompanion';
+      this.compGroup.add(this.comp);
+      this.compGlowMat = new THREE.ShaderMaterial({
+        name: 'StarCompanionGlow',
+        uniforms: {
+          uSize: { value: cm.size * 3 },
+          uStarR: { value: cm.size },
+          uColor: { value: blackbody(cm.tempK, new THREE.Color()) },
+          uIntensity: { value: 0.35 },
+          uProfile: { value: new THREE.Vector4(0.8, 0.4, 2.0, 0.4) },
+          uMaxR: { value: 3 },
+        },
+        vertexShader: BILLBOARD_VERT,
+        fragmentShader: GLOW_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.compGlow = new THREE.Mesh(this.quad, this.compGlowMat);
+      this.compGlow.frustumCulled = false;
+      this.compGlow.renderOrder = 3;
+      this.compGroup.add(this.compGlow);
+    }
+
+    // Planetary nebula.
+    const neb = render.nebula;
+    if (neb) {
+      this.body.add(this.nebula);
+      this.nebula.quaternion.setFromEuler(new THREE.Euler(neb.axisTilt * DEG, neb.axisAz * DEG, 0, 'YXZ'));
+      this.shellGeo = new THREE.IcosahedronGeometry(1, this.hero ? 28 : 14);
+      this.nebMaxR = nebulaMaxRadius(neb);
+      const col = (c: [string, number]) => new THREE.Color(c[0]).multiplyScalar(c[1]);
+      const defs = nebulaShells(neb).filter((s) => this.hero || !s.heroOnly);
+      defs.forEach((s, i) => {
+        const mat = new THREE.ShaderMaterial({
+          name: `NebulaShell${i}`,
+          uniforms: {
+            uTime: this.uTime,
+            uR: { value: s.R * neb.radius },
+            uLobe: { value: s.lobe },
+            uWaist: { value: s.waist },
+            uAxis: { value: new THREE.Vector3(0, 1, 0) },
+            uNoiseAmp: { value: s.noise },
+            uSeed: { value: neb.seed * 0.01 + i * 3.7 },
+            uGrow: { value: 1 },
+            uColA: { value: col(s.a) },
+            uColB: { value: col(s.b) },
+            uDensity: { value: s.density },
+            uFil: { value: s.fil },
+            uKnots: { value: s.knots },
+            uFade: { value: 1 },
+            uOctaves: { value: this.hero ? 3 : 2 },
+            uRimBase: { value: s.rim },
+          },
+          vertexShader: SHELL_VERT,
+          fragmentShader: SHELL_FRAG,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(this.shellGeo!, mat);
+        mesh.name = `NebulaShell${i}`;
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 2;
+        this.nebula.add(mesh);
+        this.shells.push({ mesh, mat, delay: s.delay });
+      });
+      this.nebGlowMat = new THREE.ShaderMaterial({
+        name: 'NebulaGlow',
+        uniforms: {
+          uSize: { value: neb.radius * 0.9 },
+          uStarR: { value: 1 },
+          uColor: { value: new THREE.Color(neb.inner).multiplyScalar(0.5) },
+          uIntensity: { value: 0.5 },
+          uProfile: { value: new THREE.Vector4(5, 0.7, 6, 0.35) },
+          uMaxR: { value: neb.radius * 0.9 },
+        },
+        vertexShader: BILLBOARD_VERT,
+        fragmentShader: GLOW_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.nebGlow = new THREE.Mesh(this.quad, this.nebGlowMat);
+      this.nebGlow.frustumCulled = false;
+      this.nebGlow.renderOrder = 1;
+      this.nebula.add(this.nebGlow);
+    }
+
+    // Pulsar: rotating magnetosphere with beams and field lines, wind torus.
+    const ps = render.pulsar;
+    if (ps) {
+      this.tilt.add(this.mag);
+      this.mag.add(this.magAxis);
+      this.magAxis.rotation.set(ps.magTilt * DEG, 0, 0);
+      const len = ps.beamLen;
+      const w0 = this.R * 0.9;
+      const spread = ps.beamWidth;
+      this.beamGeo = new THREE.CylinderGeometry((w0 + len * spread) * 2.6, w0 * 2.6, len, 20, 1, false);
+      this.beamGeo.translate(0, len / 2, 0);
+      this.beamMat = beamMaterial(this.uTime, len, spread, w0, new THREE.Color(ps.beamColor).multiplyScalar(1.4), 3.5);
+      this.fieldAmt = ps.fieldLines * 1.25;
+      for (const sgn of [1, -1]) {
+        const m = new THREE.Mesh(this.beamGeo, this.beamMat);
+        m.name = 'PulsarBeam';
+        m.frustumCulled = false;
+        m.renderOrder = 5;
+        if (sgn < 0) m.rotation.set(Math.PI, 0, 0);
+        this.magAxis.add(m);
+        this.beams.push(m);
+      }
+      this.lineMat = new THREE.ShaderMaterial({
+        name: 'PulsarFieldLines',
+        uniforms: { uTime: this.uTime, uWidth: { value: 0.02 }, uColor: { value: new THREE.Color(ps.fieldColor).multiplyScalar(1.3) }, uAmt: { value: this.fieldAmt } },
+        vertexShader: LINE_VERT,
+        fragmentShader: LINE_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      this.lines = new THREE.Mesh(fieldLineGeometry(render.seed, ps.fieldLines > 0.5 ? 18 : 10, this.R, this.hero ? 64 : 32), this.lineMat);
+      this.lines.name = 'PulsarFieldLines';
+      this.lines.frustumCulled = false;
+      this.lines.renderOrder = 4;
+      this.magAxis.add(this.lines);
+      if (ps.torus > 0) {
+        this.torusMat = new THREE.ShaderMaterial({
+          name: 'PulsarWindTorus',
+          uniforms: {
+            uTime: this.uTime,
+            uInner: { value: 0.02 },
+            uOuter: { value: 1.25 },
+            uR1: { value: 0.42 },
+            uR2: { value: 0.85 },
+            uColor: { value: new THREE.Color(ps.torusColor).multiplyScalar(0.9) },
+            uAmt: { value: ps.torus },
+            uMaxR: { value: 1e3 },
+          },
+          vertexShader: DISC_VERT,
+          fragmentShader: TORUS_FRAG,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        this.torus = new THREE.Mesh(discGeometry(this.hero ? 128 : 64), this.torusMat);
+        this.torus.name = 'PulsarWindTorus';
+        this.torus.frustumCulled = false;
+        this.torus.renderOrder = 1;
+        this.tilt.add(this.torus);
+      }
+    }
+
+    // Bipolar jets along the spin (pulsar) or nebula (white dwarf) axis.
+    if (render.jets > 0) {
+      const len = render.pulsar ? 1.5 : (render.nebula?.radius ?? 1) * 1.45;
+      this.jetGeo = new THREE.CylinderGeometry(0.12, 0.04, len, 16, 1, false);
+      this.jetGeo.translate(0, len / 2, 0);
+      this.jetMat = beamMaterial(this.uTime, len, 0.022, 0.008, new THREE.Color(render.jetColor).multiplyScalar(0.9), 1.6);
+      const parent = render.nebula ? this.nebula : this.tilt;
+      for (const sgn of [1, -1]) {
+        const m = new THREE.Mesh(this.jetGeo, this.jetMat);
+        m.name = 'StarJet';
+        m.frustumCulled = false;
+        m.renderOrder = 5;
+        if (sgn < 0) m.rotation.set(Math.PI, 0, 0);
+        parent.add(m);
+        this.jets.push(m);
+      }
+    }
+
+    blackbody(render.tempK, this.emissionOut.color);
+    this.setContainment(null);
+    this.buildAnchors();
+    this.setReveal(1);
+  }
+
+  setScale(scale: number): void {
+    this.body.scale.setScalar(scale);
+  }
+
+  setReveal(t: number): void {
+    const r = clamp01(t);
+    this.reveal = r;
+    // The flow owns root.visible; the reveal only toggles the inner group.
+    this.body.visible = r > 0.001;
+    const R = this.R;
+    const pu = this.photoMat.uniforms;
+    // Dust collapse → ignition flash → the photosphere settles → the corona expands.
+    const collapse = smooth(0.0, 0.32, r);
+    const flash = Math.exp(-Math.pow((r - 0.34) / 0.045, 2));
+    const grow = easeOutBack(smooth(0.3, 0.62, r));
+    pu.uRadius.value = R * Math.max(0.03, 0.12 + 0.88 * grow);
+    this.photo.visible = r > 0.3;
+    pu.uHot.value = 1 - smooth(0.36, 0.72, r);
+    pu.uGranAmt.value = this.render.granAmt * GRAN_CONTRAST[this.render.kind] * smooth(0.5, 0.85, r);
+    const cu = this.coronaMat.uniforms;
+    const corona = smooth(0.48, 0.95, r);
+    this.coronaK = corona;
+    cu.uSize.value = this.render.coronaSize * R * 1.05 * (0.35 + 0.65 * corona);
+    this.corona.visible = r > 0.3;
+    const bu = this.birthMat.uniforms;
+    const dust = (0.25 + 0.95 * collapse) * (1 - smooth(0.33, 0.42, r));
+    // The flash blooms brightly but stays compact (a full-screen white-out reads as a glitch).
+    bu.uIntensity.value = dust * smooth(0.0, 0.06, r) + 1.9 * flash;
+    bu.uSize.value = (1 - collapse) * 2.4 + 0.45 + 0.5 * flash;
+    (bu.uColor.value as THREE.Color).copy(DUST_COLOR).lerp(this.color.setRGB(1, 0.96, 0.92), Math.min(1, collapse * 0.6 + flash));
+    bu.uMaxR.value = 1e3;
+    // Heroes keep the (then zero-area) birth quad drawable so a prewarm at reveal 1 compiles it.
+    this.birth.visible = this.hero || bu.uIntensity.value > 0;
+    if (this.arcMat) {
+      this.arcMat.uniforms.uGrow.value = smooth(0.7, 1.0, r);
+      this.arcs!.visible = r > 0.7;
+    }
+    this.flareK = smooth(0.9, 1.0, r);
+    this.compGrow = smooth(0.7, 0.92, r);
+    if (this.comp) this.compGroup.visible = this.compGrow > 0.001;
+    for (let i = 0; i < this.shells.length; i++) {
+      const s = this.shells[i];
+      const a = 0.3 + s.delay;
+      s.mat.uniforms.uGrow.value = 0.12 + 0.88 * easeOutCubic(smooth(a, 0.95, r));
+      s.mat.uniforms.uFade.value = smooth(a + 0.02, a + 0.3, r) * (i === 0 ? 1 + 2 * flash : 1);
+    }
+    if (this.nebGlowMat) this.nebGlowMat.uniforms.uIntensity.value = 0.5 * smooth(0.35, 0.7, r);
+    this.beamK = smooth(0.55, 0.85, r);
+    if (this.lineMat) this.lineMat.uniforms.uAmt.value = this.fieldAmt * smooth(0.45, 0.8, r);
+    if (this.torusMat) this.torusMat.uniforms.uAmt.value = this.render.pulsar!.torus * smooth(0.7, 1.0, r);
+    if (this.jetMat) this.jetMat.uniforms.uAmt.value = 1.0 * smooth(0.75, 1.0, r);
+    this.mag.visible = r > 0.45;
+  }
+
+  private coronaK = 1;
+  private fieldAmt = 1;
+
+  /**
+   * Keep the corona, plasma arcs and flares, the nebula, beams, jets and the companion inside a
+   * glass orb of `radius` body units. A smooth, pure function of the radius (null = free).
+   */
+  setContainment(radius: number | null): void {
+    this.containment = radius !== null && radius > 0 ? radius : null;
+    const lim = this.containment ?? 1e3;
+    const R = this.R;
+    const r = this.render;
+    this.coronaMat.uniforms.uMaxR.value = softCap(r.coronaSize, lim / R, 0.2);
+    // Arcs and flare loops: apex heights (in star radii above the photosphere) ease under the glass.
+    if (this.arcMat) this.arcMat.uniforms.uMaxH.value = Math.max((lim * 0.9) / R - 1, 0.02);
+    if (r.nebula) {
+      this.nebScale = softCap(this.nebMaxR, lim * 0.95, 0.1) / this.nebMaxR;
+      this.nebula.scale.setScalar(this.nebScale);
+    }
+    if (this.beamMat) this.beamMat.uniforms.uMaxR.value = lim * 0.96;
+    if (this.jetMat) this.jetMat.uniforms.uMaxR.value = (lim * 0.96) / (r.nebula ? this.nebScale : 1);
+    if (this.torusMat) this.torusMat.uniforms.uMaxR.value = lim * 0.96;
+    // Companion: the gap between it and the star closes first, then it shrinks (to 30 %).
+    const cm = r.companion;
+    if (cm) {
+      this.compOrbit = cm.orbit;
+      this.compSize = cm.size;
+      const inner = R * 1.1;
+      const limit = Math.max(lim * 0.93, inner + 0.02);
+      if (cm.orbit + cm.size > limit) {
+        const avail = limit - inner;
+        const gap = Math.max(0, cm.orbit - cm.size - inner);
+        const kg = clamp01((avail - 2 * cm.size) / Math.max(gap, 1e-6));
+        this.compSize = cm.size * Math.max(0.3, Math.min(1, avail / (2 * cm.size)));
+        this.compOrbit = Math.min(inner + gap * kg + this.compSize, limit - this.compSize);
+      }
+    }
+  }
+
+  setSunDirection(_dir: THREE.Vector3): void {
+    // Stars are their own light.
+  }
+
+  setQuality(_level: QualityLevel): void {
+    // Detail is chosen per role at creation; nothing changes with the global level.
+  }
+
+  update(time: number, _dt: number, camera: THREE.PerspectiveCamera): void {
+    const r = this.render;
+    this.uTime.value = time;
+    this.spin.rotation.y = (r.seed % 628) / 100 + time * r.spin;
+    this.root.updateMatrixWorld(true);
+    this.center.setFromMatrixPosition(this.body.matrixWorld);
+
+    let flare = 0;
+    if (r.flares > 0 && this.arcMat) flare = this.updateFlare(time, camera);
+    this.coronaMat.uniforms.uIntensity.value = this.coronaBase * this.coronaK * (1 + 0.5 * flare);
+
+    if (r.companion && this.comp && this.compGlow && this.compMat && this.compGlowMat) {
+      const cm = r.companion;
+      const orbit = this.compOrbit;
+      const a = cm.phase + time * cm.speed;
+      const s = this.compSize * Math.max(0.02, this.compGrow);
+      this.comp.position.set(Math.cos(a) * orbit, 0, Math.sin(a) * orbit);
+      this.comp.scale.setScalar(s);
+      this.compGlow.position.copy(this.comp.position);
+      this.compMat.uniforms.uHot.value = 1 - this.compGrow;
+      this.compGlowMat.uniforms.uIntensity.value = 0.55 * this.compGrow + 2.5 * this.compGrow * (1 - this.compGrow);
+    }
+
+    if (r.pulsar && this.beamMat) {
+      const ps = r.pulsar;
+      this.mag.rotation.y = (time / ps.period) * Math.PI * 2;
+      this.mag.updateMatrixWorld(true);
+      // Lighthouse: a flash whenever a beam sweeps across the camera.
+      this.tmpV.set(0, 1, 0).transformDirection(this.magAxis.matrixWorld);
+      this.tmpV2.copy(camera.position).sub(this.center).normalize();
+      const c = this.tmpV.dot(this.tmpV2);
+      const pulse = Math.pow(Math.abs(c), 60);
+      this.beamMat.uniforms.uAmt.value = 1.1 * this.beamK;
+      this.coronaMat.uniforms.uIntensity.value *= 1 + 2.5 * pulse * this.beamK;
+      this.photoMat.uniforms.uBright.value = r.brightness * PHOTO_EXPOSURE[r.kind] * (1 + 0.8 * pulse * this.beamK);
+    }
+  }
+
+  /** Periodic flares, deterministic in time and seed; each one erupts near the visible limb. */
+  private updateFlare(time: number, camera: THREE.PerspectiveCamera): number {
+    const r = this.render;
+    const period = 16 - 8 * r.flares;
+    const t = time + (r.seed % 97) * 0.31;
+    const cycle = Math.floor(t / period);
+    const age = t - cycle * period;
+    const dur = 4.5;
+    let env = 0;
+    if (age < dur) env = smooth(0, 0.25, age) * Math.exp(-Math.max(age - 0.25, 0) / 1.3);
+    env *= this.flareK;
+    if (cycle !== this.flareCycle) {
+      this.flareCycle = cycle;
+      const base = mixSeed(r.seed, cycle + 0x71a);
+      // Camera direction in the rotating surface frame, swung towards the limb.
+      this.spin.getWorldQuaternion(this.tmpQ).invert();
+      this.tmpV.copy(camera.position).sub(this.center).applyQuaternion(this.tmpQ).normalize();
+      this.camLocal.copy(this.tmpV);
+      const lon = Math.atan2(this.tmpV.z, this.tmpV.x) + (hash01(base, 1) < 0.5 ? 1 : -1) * (1.0 + 0.25 * hash01(base, 2));
+      const lat = (-35 + 70 * hash01(base, 3)) * DEG;
+      this.flareDir.set(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
+      const u = this.arcMat!.uniforms;
+      const A = (u.uArcA.value as THREE.Vector4[])[FLARE_ARC];
+      const B = (u.uArcB.value as THREE.Vector4[])[FLARE_ARC];
+      // Footpoints across the line of sight, so the loop shows its arch (edge-on it read as a comb).
+      const ang = (hash01(base, 4) - 0.5) * 0.7;
+      this.tmpV.crossVectors(this.flareDir, this.camLocal);
+      if (this.tmpV.lengthSq() < 1e-8) this.tmpV.set(-this.flareDir.z, 0, this.flareDir.x);
+      this.tmpV.normalize();
+      this.tmpV2.crossVectors(this.flareDir, this.tmpV);
+      this.tmpV.multiplyScalar(Math.cos(ang)).addScaledVector(this.tmpV2, Math.sin(ang));
+      const span = 0.1 + 0.06 * hash01(base, 5);
+      const a = this.tmpV2.copy(this.flareDir).addScaledVector(this.tmpV, -span / 2).normalize();
+      A.set(a.x, a.y, a.z, 0.05);
+      const b = this.tmpV2.copy(this.flareDir).addScaledVector(this.tmpV, span / 2).normalize();
+      B.set(b.x, b.y, b.z, 0.022);
+    }
+    const u = this.arcMat!.uniforms;
+    (u.uArcA.value as THREE.Vector4[])[FLARE_ARC].w = 0.05 + 0.5 * smooth(0, dur, age);
+    (u.uArcC.value as THREE.Vector4[])[FLARE_ARC].set(1.4 * env, 2, 0, 0);
+    const fl = this.photoMat.uniforms.uFlare.value as THREE.Vector4;
+    fl.set(this.flareDir.x, this.flareDir.y, this.flareDir.z, env);
+    return env;
+  }
+
+  atmosphere(): AtmosphereSource | null {
+    return null;
+  }
+
+  emission(): BodyEmission | null {
+    this.emissionOut.intensity = EMISSION[this.render.kind] * smooth(0.3, 0.7, this.reveal);
+    return this.emissionOut;
+  }
+
+  private buildAnchors(): void {
+    const r = this.render;
+    const R = this.R;
+    const add = (topic: AnchorTopic, frame: AnchorDef['frame'], local: THREE.Vector3, trait?: string) =>
+      this.anchorDefs.push({ anchor: { topic, position: [0, 0, 0], trait }, frame, local });
+    const has = (t: string) => this.traits.includes(t);
+    add('scale', 'body', new THREE.Vector3(0, 0.3, 0.95).multiplyScalar(R));
+    add('energy', 'body', new THREE.Vector3(0.35, -0.2, 0.91).multiplyScalar(R * 1.01));
+    if (has('starspots') && r.spots.length) add('trait', 'spin', dirOf(r.spots[0].lat, r.spots[0].lon, new THREE.Vector3()).multiplyScalar(R * 1.01), 'starspots');
+    if (has('prominence') && r.arcs.length) {
+      const a = r.arcs.find((x) => x.kind === 0) ?? r.arcs[0];
+      add('trait', 'spin', dirOf(a.lat, a.lon, new THREE.Vector3()).multiplyScalar(R * (1 + a.height)), 'prominence');
+    }
+    if (has('magstorm')) add('trait', r.pulsar ? 'tilt' : 'spin', r.pulsar ? new THREE.Vector3(0.35, 0.3, 0.2) : dirOf(r.arcs[r.arcs.length - 1]?.lat ?? 20, r.arcs[r.arcs.length - 1]?.lon ?? 0, new THREE.Vector3()).multiplyScalar(R * 1.08), 'magstorm');
+    if (has('flare')) add('trait', 'flare', new THREE.Vector3(), 'flare');
+    if (has('streamers')) add('trait', 'body', new THREE.Vector3(0.9, 0.95, 0.2).multiplyScalar(R), 'streamers');
+    if (has('companion')) add('trait', 'companion', new THREE.Vector3(), 'companion');
+    if (r.nebula) {
+      add('trait', 'nebula', new THREE.Vector3(0, r.nebula.radius * (1 + 0.5 * r.nebula.lobes), 0), has('bipolar') ? 'bipolar' : 'nebula');
+      if (has('knots')) add('trait', 'nebula', new THREE.Vector3(r.nebula.radius * 0.6, 0, 0.2), 'knots');
+    }
+    if (has('jets')) add('trait', r.nebula ? 'nebula' : 'tilt', new THREE.Vector3(0, r.pulsar ? 1.0 : 1.2, 0), 'jets');
+    if (has('windtorus')) add('trait', 'tilt', new THREE.Vector3(0.6, 0, 0.6), 'windtorus');
+    for (const d of this.anchorDefs) this.anchorList.push(d.anchor);
+  }
+
+  anchors(): BodyAnchor[] {
+    this.root.updateMatrixWorld(true);
+    for (const d of this.anchorDefs) {
+      const v = this.tmpV;
+      switch (d.frame) {
+        case 'companion':
+          if (this.comp) this.comp.getWorldPosition(v);
+          break;
+        case 'flare':
+          v.copy(this.flareDir).multiplyScalar(this.R * 1.02).applyMatrix4(this.spin.matrixWorld);
+          break;
+        default: {
+          const node = d.frame === 'spin' ? this.spin : d.frame === 'tilt' ? this.tilt : d.frame === 'nebula' ? this.nebula : this.body;
+          v.copy(d.local).applyMatrix4(node.matrixWorld);
+        }
+      }
+      this.root.worldToLocal(v);
+      d.anchor.position[0] = v.x;
+      d.anchor.position[1] = v.y;
+      d.anchor.position[2] = v.z;
+    }
+    return this.anchorList;
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.photo.geometry.dispose();
+    this.photoMat.dispose();
+    this.quad.dispose();
+    this.coronaMat.dispose();
+    this.birthMat.dispose();
+    this.arcs?.geometry.dispose();
+    this.arcMat?.dispose();
+    this.comp?.geometry.dispose();
+    this.compMat?.dispose();
+    this.compGlowMat?.dispose();
+    this.shellGeo?.dispose();
+    for (const s of this.shells) s.mat.dispose();
+    this.nebGlowMat?.dispose();
+    this.beamGeo?.dispose();
+    this.beamMat?.dispose();
+    this.lines?.geometry.dispose();
+    this.lineMat?.dispose();
+    this.torus?.geometry.dispose();
+    this.torusMat?.dispose();
+    this.jetGeo?.dispose();
+    this.jetMat?.dispose();
+  }
+}
+
+function beamMaterial(time: { value: number }, len: number, spread: number, w0: number, color: THREE.Color, flow: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    name: 'StarBeam',
+    uniforms: {
+      uTime: time,
+      uLen: { value: len },
+      uSpread: { value: spread },
+      uW0: { value: w0 },
+      uColor: { value: color },
+      uAmt: { value: 1 },
+      uFlow: { value: flow },
+      uMaxR: { value: 1e3 },
+    },
+    vertexShader: BEAM_VERT,
+    fragmentShader: BEAM_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+/** Ribbons for every arc strand: (s along, side) with the arc index, strand offset and a seed. */
+function arcGeometry(strands: number[], seed: number, segments: number): THREE.BufferGeometry {
+  const s: number[] = [];
+  const side: number[] = [];
+  const arc: number[] = [];
+  const index: number[] = [];
+  const rng = new Rng(mixSeed(seed, 0xa4c));
+  let base = 0;
+  strands.forEach((count, i) => {
+    for (let k = 0; k < count; k++) {
+      const off = count > 1 ? -1 + (2 * k) / (count - 1) + rng.range(-0.15, 0.15) : 0;
+      const sd = rng.next();
+      for (let j = 0; j <= segments; j++) {
+        for (const sg of [-1, 1]) {
+          s.push(j / segments);
+          side.push(sg);
+          arc.push(i, off, sd);
+        }
+      }
+      for (let j = 0; j < segments; j++) {
+        const a = base + j * 2;
+        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+      base += (segments + 1) * 2;
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(s.length * 3), 3));
+  g.setAttribute('aS', new THREE.Float32BufferAttribute(s, 1));
+  g.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 1));
+  g.setAttribute('aArc', new THREE.Float32BufferAttribute(arc, 3));
+  g.setIndex(index);
+  return g;
+}
+
+/** Closed dipole field lines r = L·sin²θ around the magnetic (+y) axis. */
+function fieldLineGeometry(seed: number, count: number, rStar: number, segments: number): THREE.BufferGeometry {
+  const rng = new Rng(mixSeed(seed, 0xf1e1d));
+  const pos: number[] = [];
+  const tan: number[] = [];
+  const side: number[] = [];
+  const sArr: number[] = [];
+  const seedArr: number[] = [];
+  const index: number[] = [];
+  let base = 0;
+  for (let k = 0; k < count; k++) {
+    const L = 0.28 + 0.8 * Math.pow((k + 0.5) / count, 0.8) + rng.range(-0.04, 0.04);
+    const phi = k * 2.39996 + rng.range(-0.2, 0.2);
+    const th0 = Math.asin(Math.sqrt(Math.min(1, (rStar * 1.02) / L)));
+    const sd = rng.next();
+    for (let j = 0; j <= segments; j++) {
+      const th = th0 + ((Math.PI - 2 * th0) * j) / segments;
+      const st = Math.sin(th);
+      const ct = Math.cos(th);
+      const r = L * st * st;
+      const dr = 2 * L * st * ct;
+      const px = r * st;
+      const py = r * ct;
+      const tx = dr * st + r * ct;
+      const ty = dr * ct - r * st;
+      for (const sg of [-1, 1]) {
+        pos.push(px * Math.cos(phi), py, px * Math.sin(phi));
+        tan.push(tx * Math.cos(phi), ty, tx * Math.sin(phi));
+        side.push(sg);
+        sArr.push(j / segments);
+        seedArr.push(sd);
+      }
+    }
+    for (let j = 0; j < segments; j++) {
+      const a = base + j * 2;
+      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    base += (segments + 1) * 2;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aTangent', new THREE.Float32BufferAttribute(tan, 3));
+  g.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 1));
+  g.setAttribute('aS', new THREE.Float32BufferAttribute(sArr, 1));
+  g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seedArr, 1));
+  g.setIndex(index);
+  return g;
+}
+
+/** Annulus with per-vertex (t, angle); radii are applied in the vertex shader. */
+function discGeometry(segments: number): THREE.BufferGeometry {
+  const count = (segments + 1) * 2;
+  const t = new Float32Array(count);
+  const angle = new Float32Array(count);
+  for (let i = 0; i <= segments; i++) {
+    for (let k = 0; k < 2; k++) {
+      t[i * 2 + k] = k;
+      angle[i * 2 + k] = (i / segments) * Math.PI * 2;
+    }
+  }
+  const index: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2;
+    index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  g.setAttribute('aT', new THREE.BufferAttribute(t, 1));
+  g.setAttribute('aAngle', new THREE.BufferAttribute(angle, 1));
+  g.setIndex(index);
+  return g;
+}

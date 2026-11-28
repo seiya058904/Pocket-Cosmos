@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Pocket Cosmos · Lab</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #e8e4da; font: 12px/1.4 system-ui, 'Microsoft YaHei UI', sans-serif; }
+      #viewport { position: fixed; inset: 0; }
+      #panel { position: fixed; top: 10px; left: 10px; width: 250px; background: rgba(12, 14, 22, 0.82); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: grid; gap: 6px; z-index: 2; }
+      #panel.hidden { display: none; }
+      #panel label { display: grid; grid-template-columns: 70px 1fr 38px; align-items: center; gap: 6px; }
+      #panel select, #panel input[type=number] { background: #1a1d29; color: inherit; border: 1px solid #2c3142; border-radius: 4px; padding: 2px 4px; min-width: 0; }
+      #panel .row { display: flex; gap: 6px; flex-wrap: wrap; }
+      #panel button { background: #262b3b; color: inherit; border: 1px solid #39405a; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+      #panel output { font-variant-numeric: tabular-nums; opacity: 0.7; }
+      #info { position: fixed; bottom: 8px; left: 10px; opacity: 0.6; font-variant-numeric: tabular-nums; z-index: 2; white-space: pre; }
+      .stage-canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="panel"></div>
+    <div id="info"></div>
+    <script type="module" src="/src/lab/lab.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,362 @@
+/*
+ * The renderer, camera, post-processing chain and frame loop for Pocket Cosmos.
+ * Frame pacing, adaptive resolution, view insets and context-loss handling are adapted from
+ * Tiny Planet's App (src/app/App.ts); see NOTICE.md.
+ */
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GlobeControls } from '../app/GlobeControls';
+import type { AtmosphereSource, BodyView } from '../bodies/BodyView';
+import { GLASS_LAYER, PostFX } from '../render/PostFX';
+import { qualitySettings, type QualityLevel, type QualitySettings } from '../render/quality';
+import { SpaceBackground } from '../render/SpaceBackground';
+
+/** Anything with per-frame animation that is not a body (pods, particles, orbs, UI anchors…). */
+export interface Animated {
+  update(time: number, dt: number): void;
+}
+
+export const FOV = 35;
+/** The observatory's sky: a faint violet nebula band (chosen from a few candidates). */
+export const SKY_SEED = 23;
+
+export class Stage {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly controls: GlobeControls;
+  readonly post: PostFX;
+  readonly space: SpaceBackground;
+  /** Key light shared by every body and standard material (world space, normalised). */
+  readonly sunDir = new THREE.Vector3(0.62, 0.3, 0.72).normalize();
+  readonly sunColor = new THREE.Color(1.0, 0.96, 0.9).multiplyScalar(2.4);
+  readonly keyLight: THREE.DirectionalLight;
+  readonly fillLight: THREE.HemisphereLight;
+  /** Shared time uniform (seconds) for background and effects. */
+  readonly timeUniform = { value: 0 };
+  readonly bodies = new Set<BodyView>();
+  readonly animated = new Set<Animated>();
+  /** The body that casts sun shadows and is framed by the free camera. */
+  hero: BodyView | null = null;
+  /** When false, the stage leaves the camera alone (a director drives it). */
+  freeCamera = true;
+  quality: QualitySettings;
+  /** Called after updates and before rendering each frame. */
+  onBeforeRender: ((time: number, dt: number) => void) | null = null;
+
+  private readonly container: HTMLElement;
+  private pixelRatio = 1;
+  private maxPixelRatio = 2;
+  private readonly timer = new THREE.Timer();
+  private time = 0;
+  private frameTimes: number[] = [];
+  private lastAdapt = 0;
+  private viewW = 1;
+  private viewH = 1;
+  private insets = { right: 0, bottom: 0 };
+  private targetInsets = { right: 0, bottom: 0 };
+  private paused = false;
+  private disposed = false;
+  private glassVisible = false;
+  private readonly atmospheres: AtmosphereSource[] = [];
+  private resizeObserver: ResizeObserver | null = null;
+  /** Set to render frames on demand only (tests / screenshots). */
+  manualFrames = false;
+
+  constructor(container: HTMLElement, level: QualityLevel) {
+    this.container = container;
+    this.quality = qualitySettings(level);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    this.renderer.setClearColor(0x000000, 1);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.domElement.classList.add('stage-canvas');
+    container.appendChild(this.renderer.domElement);
+
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 3000);
+    this.camera.position.set(0, 1.4, 6.2);
+    this.camera.layers.enable(GLASS_LAYER);
+
+    this.controls = new GlobeControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.07;
+    this.controls.rotateSpeed = 0.55;
+    this.controls.zoomSpeed = 0.9;
+    this.controls.minDistance = 1.35;
+    this.controls.maxDistance = 30;
+
+    // Standard materials (pods, stands, glass) get the same key light as the planet shaders.
+    this.keyLight = new THREE.DirectionalLight(0xfff3e6, 2.6);
+    this.keyLight.position.copy(this.sunDir).multiplyScalar(50);
+    this.fillLight = new THREE.HemisphereLight(0x8fa6ff, 0x120e18, 0.35);
+    this.scene.add(this.keyLight, this.fillLight);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.35;
+    pmrem.dispose();
+
+    this.space = new SpaceBackground(this.timeUniform);
+    this.scene.add(this.space.group);
+
+    this.post = new PostFX(this.renderer, { dir: this.sunDir, color: this.sunColor }, this.quality);
+    this.post.setLook(0.55, 3.4);
+    this.space.build(this.renderer, this.scene, SKY_SEED);
+    this.space.setSun(this.sunDir, new THREE.Color(1, 0.95, 0.88), 1.2);
+
+    window.addEventListener('resize', this.onResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (container.clientWidth !== this.viewW || container.clientHeight !== this.viewH) this.onResize();
+      });
+      this.resizeObserver.observe(container);
+    }
+    document.addEventListener('visibilitychange', this.onVisibility);
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.paused = true;
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.space.build(this.renderer, this.scene, SKY_SEED, true);
+      this.paused = document.hidden;
+      this.timer.reset();
+    });
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    this.onResize();
+  }
+
+  get elapsed(): number {
+    return this.time;
+  }
+
+  get viewport(): { width: number; height: number } {
+    return { width: this.viewW, height: this.viewH };
+  }
+
+  start(): void {
+    this.timer.connect(document);
+    this.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+  addBody(body: BodyView, hero = false): void {
+    this.bodies.add(body);
+    body.setSunDirection(this.sunDir);
+    if (!body.root.parent) this.scene.add(body.root);
+    if (hero) this.hero = body;
+  }
+
+  removeBody(body: BodyView, dispose = true): void {
+    this.bodies.delete(body);
+    if (this.hero === body) this.hero = null;
+    body.root.removeFromParent();
+    if (dispose) body.dispose();
+  }
+
+  /**
+   * Compile the shader programs of `objects` off screen (in a scratch scene, against the HDR
+   * scene target and this stage's lights), so their first visible frame doesn't stall on a
+   * synchronous compile. Each object goes back to its parent (or stays detached) and keeps its
+   * visibility; bodies are kept out of the atmosphere list meanwhile.
+   */
+  async precompile(objects: readonly THREE.Object3D[], bodies: readonly BodyView[] = []): Promise<void> {
+    const scratch = new THREE.Scene();
+    const restore = objects.map((o) => ({ o, parent: o.parent, visible: o.visible }));
+    const listed = bodies.filter((b) => this.bodies.delete(b));
+    for (const o of objects) {
+      scratch.add(o);
+      o.visible = true;
+    }
+    try {
+      // Program parameters are fixed synchronously inside the call, against the current target.
+      const r = this.renderer;
+      const prev = r.getRenderTarget();
+      r.setRenderTarget(this.post.sceneTarget);
+      const done = r.compileAsync(scratch, this.camera, this.scene);
+      r.setRenderTarget(prev);
+      await done;
+    } catch (err) {
+      console.warn('Shader prewarm failed', err);
+    } finally {
+      for (const { o, parent, visible } of restore) {
+        // Removed meanwhile (e.g. its body was disposed): leave it detached.
+        if (o.parent !== scratch) continue;
+        o.visible = visible;
+        if (parent) parent.add(o);
+        else o.removeFromParent();
+      }
+      for (const b of listed) if (b.root.parent) this.bodies.add(b);
+    }
+  }
+
+  /** Point the key light somewhere else (all bodies and standard materials follow). */
+  setSunDirection(dir: THREE.Vector3): void {
+    this.sunDir.copy(dir).normalize();
+    this.keyLight.position.copy(this.sunDir).multiplyScalar(50);
+    this.space.setSun(this.sunDir, new THREE.Color(1, 0.95, 0.88), 1.2);
+    for (const b of this.bodies) b.setSunDirection(this.sunDir);
+  }
+
+  /** Mark whether glass objects are on screen this frame (skips the glass pass otherwise). */
+  setGlassVisible(visible: boolean): void {
+    this.glassVisible = visible;
+  }
+
+  setQuality(level: QualityLevel): void {
+    if (level === this.quality.level) return;
+    this.quality = qualitySettings(level);
+    this.post.setQuality(this.quality);
+    for (const b of this.bodies) b.setQuality(level);
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    this.pixelRatio = this.maxPixelRatio;
+    this.onResize();
+  }
+
+  /** Render one frame immediately (tests, thumbnails). */
+  renderOnce(dt = 0): void {
+    this.step(dt);
+  }
+
+  private frame(timestamp: number): void {
+    if (this.disposed || this.paused) return;
+    this.timer.update(timestamp);
+    const dt = Math.min(this.timer.getDelta(), 0.1);
+    if (this.manualFrames) return;
+    this.animateInsets(dt);
+    this.step(dt);
+    this.adaptResolution(dt);
+  }
+
+  private step(dt: number): void {
+    this.time += dt;
+    const time = this.time;
+    this.timeUniform.value = time;
+    for (const a of this.animated) a.update(time, dt);
+    if (this.freeCamera) this.controls.update(dt);
+    this.camera.updateMatrixWorld();
+    for (const b of this.bodies) b.update(time, dt, this.camera);
+    this.onBeforeRender?.(time, dt);
+    this.hero?.prerender?.(this.renderer, this.scene);
+    this.atmospheres.length = 0;
+    for (const b of this.bodies) {
+      // A body hidden through a parent (a detached museum slot, the museum ring while away) must
+      // not leave a ghost atmosphere behind.
+      if (!shownInScene(b.root)) continue;
+      const a = b.atmosphere();
+      if (a) this.atmospheres.push(a);
+    }
+    this.post.render(this.scene, this.camera, dt, this.atmospheres, this.glassVisible);
+  }
+
+  /** Reserve screen space (px) covered by UI so the subject stays centred in the visible area. */
+  setViewInsets(right: number, bottom: number): void {
+    this.targetInsets = { right: Math.max(0, right), bottom: Math.max(0, bottom) };
+  }
+
+  private animateInsets(dt: number): void {
+    const t = this.targetInsets;
+    const c = this.insets;
+    if (Math.abs(t.right - c.right) < 0.5 && Math.abs(t.bottom - c.bottom) < 0.5) {
+      if (c.right !== t.right || c.bottom !== t.bottom) {
+        this.insets = { ...t };
+        this.applyView();
+      }
+      return;
+    }
+    const k = 1 - Math.exp(-dt * 9);
+    c.right += (t.right - c.right) * k;
+    c.bottom += (t.bottom - c.bottom) * k;
+    this.applyView();
+  }
+
+  /** Base vertical field of view (degrees); the view offset for insets is derived from it. */
+  fov = FOV;
+
+  applyView(): void {
+    const W = this.viewW;
+    const H = this.viewH;
+    const r = Math.min(this.insets.right, W * 0.6);
+    const b = Math.min(this.insets.bottom, H * 0.7);
+    const tanHalf = Math.tan((this.fov * Math.PI) / 360);
+    this.camera.fov = (Math.atan(tanHalf * ((H + b) / H)) * 360) / Math.PI;
+    this.camera.aspect = (W + r) / (H + b);
+    if (r > 0 || b > 0) this.camera.setViewOffset(W + r, H + b, r, b, W, H);
+    else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Camera distance that frames a sphere of `radius` with some margin in the visible area. */
+  fitDistance(radius: number, fill = 0.72): number {
+    const tanHalf = Math.tan((this.fov * Math.PI) / 360);
+    const visH = Math.max(0.25, (this.viewH - Math.min(this.insets.bottom, this.viewH * 0.7)) / this.viewH);
+    const visW = Math.max(0.25, (this.viewW - Math.min(this.insets.right, this.viewW * 0.6)) / this.viewH);
+    return Math.max(radius / (tanHalf * visH * fill), radius / (tanHalf * visW * Math.min(fill * 1.17, 0.95)));
+  }
+
+  private readonly onVisibility = () => {
+    this.paused = document.hidden;
+    if (!this.paused) this.timer.reset();
+  };
+
+  private readonly onResize = () => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    this.pixelRatio = Math.min(this.pixelRatio, this.maxPixelRatio);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = `${w}px`;
+    this.renderer.domElement.style.height = `${h}px`;
+    this.viewW = w;
+    this.viewH = h;
+    this.post.setSize(w * this.pixelRatio, h * this.pixelRatio);
+    this.space.setPixelRatio(this.pixelRatio);
+    this.applyView();
+  };
+
+  /** Lower the render resolution if the device can't keep up (and raise it again if it can). */
+  private adaptResolution(dt: number): void {
+    this.frameTimes.push(dt);
+    if (this.frameTimes.length < 90) return;
+    const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+    this.frameTimes.length = 0;
+    const now = performance.now();
+    if (now - this.lastAdapt < 2500) return;
+    let next = this.pixelRatio;
+    // Thresholds tolerate 30 Hz display caps (e.g. iOS Low Power Mode) without degrading resolution.
+    if (avg > 1 / 28 && this.pixelRatio > 0.75) next = Math.max(0.75, this.pixelRatio - 0.25);
+    else if (avg < 1 / 55 && this.pixelRatio < this.maxPixelRatio) next = Math.min(this.maxPixelRatio, this.pixelRatio + 0.25);
+    if (next !== this.pixelRatio) {
+      this.pixelRatio = next;
+      this.lastAdapt = now;
+      this.onResize();
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.renderer.setAnimationLoop(null);
+    this.timer.dispose();
+    window.removeEventListener('resize', this.onResize);
+    this.resizeObserver?.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    for (const b of this.bodies) b.dispose();
+    this.bodies.clear();
+    this.space.dispose();
+    this.post.dispose();
+    this.controls.dispose();
+    this.renderer.dispose();
+  }
+}
+
+/** True if the object and all of its ancestors are visible. */
+function shownInScene(o: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false;
+  return true;
+}

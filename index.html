@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#060918" />
+    <meta name="description" content="口袋宇宙：开启探索舱，鉴定从星尘中诞生的天体，把它们封进玻璃球，收藏在你的私人宇宙里。" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="口袋宇宙" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <title>口袋宇宙 Pocket Cosmos</title>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="ui"></div>
+    <noscript><p style="text-align:center;margin-top:40vh;color:#9098b8">口袋宇宙需要启用 JavaScript 与 WebGL 2。</p></noscript>
+    <div id="loader" aria-live="polite">
+      <div class="mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><circle cx="12" cy="12" r="4.2" /><ellipse cx="12" cy="12" rx="10.5" ry="3.6" transform="rotate(-24 12 12)" /><circle cx="20.6" cy="7.6" r="1.1" fill="currentColor" stroke="none" /></svg>
+        <span>星尘汇聚中</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

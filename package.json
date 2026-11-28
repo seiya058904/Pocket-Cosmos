@@ -1,0 +1,22 @@
+{
+  "name": "pocket-cosmos",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pocket Cosmos: open exploration pods, appraise procedurally generated celestial bodies and keep them in glass orbs. Built on the Tiny Planet generator.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/three": "^0.186.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4"
+  }
+}

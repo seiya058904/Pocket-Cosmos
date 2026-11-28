@@ -1,0 +1,87 @@
+/**
+ * Terrain generation worker for Pocket Cosmos: runs Tiny Planet's DOM-free generator off the main
+ * thread. Unlike the upstream single-flight worker, every job carries its own id and an optional
+ * fixed mesh frequency, so many bodies (hero, museum orbs, appraisal meshes) can be generated
+ * concurrently and deterministically. Props and landmarks are placed here too, so the main thread
+ * never stalls on placement during a birth sequence.
+ */
+import { generateMoons, generateTerrain, type MeshData, type MoonResult, type TerrainResult } from '../../planet/generator';
+import { findLandmarks, type Landmarks } from '../../planet/landmarks';
+import { effectiveHeightScale, type PlanetParams, type ShapeParams } from '../../planet/params';
+import { placeProps, type PropPlacement } from '../../planet/props';
+
+export interface TerrainJob {
+  id: number;
+  shape: ShapeParams;
+  terrain: boolean;
+  moons: boolean;
+  preview: boolean;
+  /** Fixed icosphere frequency (ignores detail/quality), e.g. for appraisal measurements. */
+  frequency?: number;
+  /** Place surface props on the new mesh with these parameters and instance budget. */
+  props?: { params: PlanetParams; maxInstances: number };
+}
+
+export interface TerrainJobResult {
+  id: number;
+  ok: boolean;
+  ms: number;
+  error?: string;
+  terrain?: TerrainResult;
+  moons?: MoonResult[];
+  props?: PropPlacement;
+  landmarks?: Landmarks;
+}
+
+interface WorkerScope {
+  onmessage: ((event: MessageEvent<TerrainJob>) => void) | null;
+  postMessage(message: TerrainJobResult, transfer?: Transferable[]): void;
+}
+
+/** Runs one job (also used by the main-thread fallback). */
+export function runTerrainJob(job: TerrainJob, transfer: Transferable[] | null): TerrainJobResult {
+  const t0 = performance.now();
+  const res: TerrainJobResult = { id: job.id, ok: true, ms: 0 };
+  if (job.terrain) {
+    res.terrain = generateTerrain(job.shape, job.preview, job.frequency);
+    if (job.props) {
+      const mesh = res.terrain.mesh;
+      res.props = placeProps(mesh, job.props.params, job.props.maxInstances);
+      res.landmarks = findLandmarks(mesh, res.props, job.props.params, effectiveHeightScale(job.shape));
+    }
+    if (transfer) transferMesh(res.terrain.mesh, transfer);
+  }
+  if (job.moons) {
+    res.moons = generateMoons(job.shape.seed, job.shape.moons, job.shape.lowPoly);
+    if (transfer) for (const m of res.moons) transferMesh(m.mesh, transfer);
+  }
+  if (transfer && res.props) {
+    for (const s of res.props.sets) {
+      transfer.push(s.positions.buffer, s.ups.buffer, s.forwards.buffer, s.scales.buffer, s.colors.buffer, s.colors2.buffer, s.variants.buffer, s.births.buffer);
+    }
+  }
+  res.ms = performance.now() - t0;
+  return res;
+}
+
+function transferMesh(mesh: MeshData, out: Transferable[]): void {
+  out.push(mesh.positions.buffer, mesh.normals.buffer, mesh.data.buffer, mesh.ao.buffer);
+  if (mesh.indices) out.push(mesh.indices.buffer);
+}
+
+// Only install the message handler inside a worker (the module is also imported by the fallback).
+const isWorker = typeof (globalThis as { document?: unknown }).document === 'undefined' && typeof self !== 'undefined';
+if (isWorker) {
+  const ctx = self as unknown as WorkerScope;
+  ctx.onmessage = (event: MessageEvent<TerrainJob>) => {
+    const job = event.data;
+    const t0 = performance.now();
+    try {
+      const transfer: Transferable[] = [];
+      const res = runTerrainJob(job, transfer);
+      ctx.postMessage(res, transfer);
+    } catch (err) {
+      ctx.postMessage({ id: job.id, ok: false, ms: performance.now() - t0, error: String(err) });
+    }
+  };
+}

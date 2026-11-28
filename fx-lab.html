@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Pocket Cosmos · FX Lab</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #e8e4da; font: 12px/1.4 system-ui, 'Microsoft YaHei UI', sans-serif; }
+      #viewport { position: fixed; inset: 0; }
+      #panel { position: fixed; top: 10px; left: 10px; width: 270px; max-height: calc(100% - 40px); overflow-y: auto; background: rgba(12, 14, 22, 0.84); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: grid; gap: 6px; z-index: 2; }
+      #panel.hidden { display: none; }
+      #panel h3 { margin: 6px 0 0; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; opacity: 0.6; text-transform: uppercase; }
+      #panel label { display: grid; grid-template-columns: 74px 1fr 38px; align-items: center; gap: 6px; }
+      #panel label.pick { grid-template-columns: 74px 1fr; }
+      #panel select, #panel input[type=number] { background: #1a1d29; color: inherit; border: 1px solid #2c3142; border-radius: 4px; padding: 2px 4px; min-width: 0; }
+      #panel .row { display: flex; gap: 6px; flex-wrap: wrap; }
+      #panel button { background: #262b3b; color: inherit; border: 1px solid #39405a; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+      #panel button.on { background: #3a4466; }
+      #panel output { font-variant-numeric: tabular-nums; opacity: 0.7; }
+      #panel section { display: grid; gap: 6px; }
+      #panel section.off { display: none; }
+      #info { position: fixed; bottom: 8px; left: 10px; opacity: 0.6; font-variant-numeric: tabular-nums; z-index: 2; white-space: pre; }
+      #balance { position: fixed; z-index: 2; transform: translate(-50%, -50%); color: #ede6d6; font: 300 15px/1 system-ui, 'Microsoft YaHei UI', sans-serif; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; pointer-events: none; display: none; }
+      .stage-canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="panel"></div>
+    <div id="balance">✦ 0</div>
+    <div id="info"></div>
+    <script type="module" src="/src/fx/lab.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,52 @@
+/** Tiny DOM helpers and the game's icon set (inline SVG, currentColor). */
+
+type Props = Record<string, unknown> & { class?: string; style?: string; text?: string; html?: string };
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...children: Array<Node | string | null | undefined | false>): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = String(v);
+    else if (k === 'style') el.setAttribute('style', String(v));
+    else if (k === 'text') el.textContent = String(v);
+    else if (k === 'html') el.innerHTML = String(v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, ...children: SVGElement[]): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const c of children) el.append(c);
+  return el;
+}
+
+/** Parse an SVG snippet (trusted, from this file) into an element. */
+export function icon(markup: string, cls = ''): SVGSVGElement {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = markup.trim();
+  const el = tpl.content.firstElementChild as SVGSVGElement;
+  if (cls) el.classList.add(...cls.split(' '));
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+export const ICONS = {
+  /** Wordmark mark: a planet on a tilted orbit, drawn like an engraving. */
+  orbit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="12" cy="12" r="4.2"/><ellipse cx="12" cy="12" rx="10.5" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="20.6" cy="7.6" r="1.1" fill="currentColor" stroke="none"/></svg>`,
+  /** Stardust: a four-pointed spark. */
+  dust: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0c.5 3.9 2.1 5.5 8 8-5.9 2.5-7.5 4.1-8 8-.5-3.9-2.1-5.5-8-8 5.9-2.5 7.5-4.1 8-8z"/></svg>`,
+  back: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>`,
+  prev: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M14.5 6l-6 6 6 6"/></svg>`,
+  next: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9.5 6l6 6-6 6"/></svg>`,
+  soundOn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/></svg>`,
+  soundOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>`,
+  settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.2" stroke-dasharray="2.2 2.1"/></svg>`,
+  museum: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="6" cy="10" r="3"/><circle cx="12" cy="8" r="3"/><circle cx="18" cy="10" r="3"/><path d="M2.5 17.5c6-3.2 13-3.2 19 0"/></svg>`,
+} as const;

@@ -1,0 +1,146 @@
+import './ui/ui.css';
+import { detectDefaultQuality, type QualityLevel } from './render/quality';
+import { Flow } from './stage/Flow';
+import { createFxKit } from './stage/fxKit';
+import { GameSystemsKit } from './cosmos/gameKit';
+import { createAudioKit } from './audio/audioKit';
+import type { AudioKit, FxKit, GameKit } from './stage/kits';
+import { Stage } from './stage/Stage';
+import { UI, type SettingsView, type UIHandlers } from './ui/UI';
+
+function supportsWebGL2(): boolean {
+  try {
+    return !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+
+if (!supportsWebGL2()) {
+  document.getElementById('loader')?.remove();
+  const msg = document.createElement('div');
+  msg.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;text-align:center;color:#9098b8;padding:24px';
+  msg.innerHTML = '<p>口袋宇宙需要 WebGL 2。<br>请使用新版 Chrome、Edge、Safari 或 Firefox。</p>';
+  document.body.appendChild(msg);
+  throw new Error('WebGL2 not supported');
+}
+
+const SETTINGS_KEY = 'pocketcosmos.settings';
+
+function loadSettings(): SettingsView {
+  const search = new URLSearchParams(location.search);
+  const q = search.get('quality');
+  const base: SettingsView = { master: 0.8, music: 0.7, sfx: 0.9, quality: detectDefaultQuality(), quickShows: false };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<SettingsView>;
+    if (typeof raw.master === 'number') base.master = raw.master;
+    if (typeof raw.music === 'number') base.music = raw.music;
+    if (typeof raw.sfx === 'number') base.sfx = raw.sfx;
+    if (raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high') base.quality = raw.quality;
+    if (typeof raw.quickShows === 'boolean') base.quickShows = raw.quickShows;
+  } catch {
+    /* storage unavailable or corrupt: defaults */
+  }
+  if (q === 'low' || q === 'medium' || q === 'high') base.quality = q as QualityLevel;
+  return base;
+}
+
+function saveSettings(s: SettingsView): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  } catch {
+    /* ignore */
+  }
+}
+
+const settings = loadSettings();
+const stage = new Stage(document.getElementById('viewport')!, settings.quality);
+// Dev aid: preview another sky (?sky=<seed>).
+const skySeed = Number(new URLSearchParams(location.search).get('sky'));
+if (import.meta.env.DEV && Number.isFinite(skySeed) && skySeed > 0) stage.space.build(stage.renderer, stage.scene, skySeed, true);
+
+const fx: FxKit = createFxKit(stage);
+// Every sound is synthesized; calls are silent no-ops until the first user gesture.
+const audio: AudioKit = createAudioKit();
+
+let flow: Flow;
+const handlers: UIHandlers = {
+  onSelectTier: (t) => flow.selectTier(t),
+  onOpenPod: () => void flow.openPod(),
+  onCollect: () => flow.collect(),
+  onSell: () => flow.sell(),
+  onMuseum: () => flow.openMuseum(),
+  onCodex: () => ui.openCodex(game.codex()),
+  onBack: () => flow.back(),
+  onMuseumStep: (d) => flow.museumStep(d),
+  onMuseumTakeOut: () => flow.takeOut(),
+  onMuseumSell: () => flow.sellInspected(),
+  onMuseumPutBack: () => flow.putBack(),
+  onFilter: (f) => flow.museumFilterChange(f),
+  onToggleSound: () => {
+    audio.unlock();
+    audio.setMuted(!audio.muted());
+    ui.setMuted(audio.muted());
+  },
+  onSkip: () => flow.hurry(),
+  onSetting: (key, value) => {
+    (settings as unknown as Record<string, unknown>)[key] = value;
+    saveSettings(settings);
+    if (key === 'quality') stage.setQuality(settings.quality);
+    flow.onSettingsChanged();
+  },
+  onExportSave: () => {
+    const blob = new Blob([game.exportSave()], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `pocket-cosmos-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    ui.toast('存档已导出');
+  },
+  onImportSave: (text) => {
+    if (game.importSave(text)) location.reload();
+    else ui.toast('无法读取这个存档文件');
+  },
+  onResetSave: () => {
+    game.resetSave();
+    location.reload();
+  },
+  getSettings: () => settings,
+};
+const ui = new UI(document.getElementById('ui')!, handlers);
+// The game model loads the catalog and the local save (the loader stays up meanwhile).
+const game: GameKit = await GameSystemsKit.create();
+ui.setMuted(audio.muted());
+audio.setVolumes(settings.master, settings.music, settings.sfx);
+flow = new Flow(stage, ui, game, fx, audio, settings);
+
+// Every button answers with a soft click.
+document.addEventListener('click', (e) => {
+  if ((e.target as Element | null)?.closest?.('button')) {
+    audio.unlock();
+    audio.ui('tap');
+  }
+});
+
+stage.start();
+void flow.start().then(() => {
+  document.getElementById('loader')?.classList.add('done');
+  document.body.classList.add('ready');
+  window.setTimeout(() => document.getElementById('loader')?.remove(), 1400);
+});
+
+// Offline support in production builds. A new version installs in the background and takes over
+// on the next launch (never mid-session, so lazy chunks always match the running build).
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker registration failed', err));
+  });
+}
+
+declare global {
+  interface Window {
+    __pc?: { stage: Stage; ui: UI; flow: Flow; game: GameKit };
+  }
+}
+window.__pc = { stage, ui, flow, game };
