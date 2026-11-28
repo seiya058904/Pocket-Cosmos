@@ -57,48 +57,9 @@ Known: on a cold browser profile the first appraisal still shows 2–4 GPU-side 
 70–130 ms (no main-thread work; Chrome compiles its own UI shaders once and caches them), and
 creating the AudioContext inside the first gesture costs ~0.2–0.3 s in headless Chrome.
 
-## Flagship iteration (in progress, 2026-11-29) — hand-off
+## Flagship iteration (in progress) — hand-off
 
-Plan: [`FLAGSHIP-PLAN.md`](FLAGSHIP-PLAN.md) (gap analysis, art direction, workstreams A–E + QA,
-acceptance criteria; in Chinese). Shared agent brief: [`FLAGSHIP-BRIEF.md`](FLAGSHIP-BRIEF.md)
-(its scratchpad paths are from the old session: recreate a frozen Vite server and use
-`scripts/qa/shoot-lab.mjs` / `contact.mjs`).
+Read [`HANDOFF.md`](HANDOFF.md) first. It holds the current progress, how to resume (the unfinished
+work is on branch `wip/flagship-round1`) and the full approved plan, all in Chinese.
 
-Where it stands (plan §四): phase 0 (baseline) done; phase 1 (first parallel round) was interrupted
-by the usage limit after a partial pass.
-
-- **On `master` (verified):** local git with a baseline commit; `__lab.bench(frames)` gives median GPU
-  ms per frame; lab `zoom=` / `sun=` query options; structures: anti-aliased procedural lines
-  (fwidth/footprint fades) and per-palette craft materials (enamel, plique-à-jour, obsidian mirror,
-  faceted gem glass, studio reflections).
-- **On branch `wip/flagship-round1` (unfinished, unreviewed; typecheck + 24 tests pass, all 23
-  archetypes render without errors):**
-  - A, terrestrial: first shading edits in `terrain.ts`, `ocean.ts`, `clouds.ts` and `shaders/common.ts`.
-    The barren world shows an over-exposed glare at the limb that needs fixing.
-  - B, giants: structural params and shader work in `giant/params.ts`, `shaders.ts` and `GiantView.ts`
-    (aimed at exoticgiant identity, ring azimuth and flow pulse).
-  - C, black hole: structural-variant edits in `BlackHoleView.ts`, cut off mid-edit. There is a
-    visible white glare that needs a review.
-  - D, UI: motion tokens (`src/ui/motion.ts`, `Timeline.ts` eases), a large `ui.css`/`UI.ts` pass,
-    `Flow.ts` fixes, and frame-rate-independent museum swipe velocity (`Museum.ts`). This has not
-    been checked in the real game yet. The pod tier crossfade had not started.
-
-How to resume: `git diff master..wip/flagship-round1` and review each workstream against the
-baseline renders (shoot all 23 archetypes on master and on the branch, then compare). Keep what
-is good, fix the glare issues, then merge into master. Next, continue plan §三/§四: finish A
-(per-pixel height cube map, archetype reshapes), B (stars), C (nebula, shattered), and D (P0/P1
-list in the plan §一.2). Then run E (performance) and QA. Commit each finished increment.
-
-Still open from before: a frame-time quality fallback for weak GPUs (part of workstream E). Before
-sharing: confirm reuse permission with the Tiny Planet author (see `NOTICE.md`).
-
-## Testing notes
-
-- Automated runs need a frozen dev server (no HMR): a Vite config with
-  `server: { hmr: false, watch: null }`, restarted to pick up changes.
-- `window.__pc` exposes `stage`, `ui`, `flow`, `game` in the running game; `flow.debugState()`,
-  `flow.hurry()`, `stage.manualFrames` + `stage.renderOnce(dt)` give deterministic frame stepping.
-- To force a body in the real flow, wrap `window.__pc.game.game.openPod` and overwrite the
-  returned pending spec with `catalog.archetype(id).build(seed, grade)` (the codex history keeps
-  the original roll, so codex counts are not meaningful in such runs).
-- `window.__lab` (lab.html) and `window.__fx` (fx-lab.html) drive single bodies and effects.
+Still open from before: before sharing, confirm reuse permission with the Tiny Planet author (see `NOTICE.md`).

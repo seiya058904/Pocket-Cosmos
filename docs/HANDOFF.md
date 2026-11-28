@@ -1,10 +1,54 @@
-# Pocket Cosmos · 旗舰级美术与交互迭代 — 实施计划
+# Pocket Cosmos · 旗舰迭代接手文档
 
-## Context
+> 下一位接手者请先读本文。第一部分是当前进度与接手步骤，第二部分是完整实施计划（已获批准）。
+> 给 Sub-agent 的统一任务说明见 [`FLAGSHIP-BRIEF.md`](FLAGSHIP-BRIEF.md)。
+
+## 第一部分 · 接手说明（2026-11-29）
+
+### 当前进度
+- 阶段 0（基线）：已完成。
+- 阶段 1（第一轮并行）：四个 Sub-agent（A 地表美术、B 巨星与恒星、C 巨构与异象、D 交互动效）因额度用尽中途中断。
+- 阶段 2–4（集成审查、第二轮、终验）：未开始。E（性能）和 Q（质检）尚未启动。
+
+### `master` 分支（已验证：类型检查通过、24/24 测试通过、23 个原型渲染无错误）
+- 本地 git，有基线提交和若干检查点。
+- lab 页 `__lab.bench(frames)`：返回每帧 GPU 耗时中位数；lab 支持 `zoom=`（近景）和 `sun=`（侧光）查询参数。
+- 巨构（C 已完成的一步）：程序线条抗锯齿；每套配色有自己的材质（珐琅、透窗珐琅、黑曜石镜面、刻面宝石玻璃），带工作室环境反射。
+- 截图脚本在 `scripts/qa/`：`shoot-lab.mjs`、`contact.mjs`。
+
+### `wip/flagship-round1` 分支（未完成、未审查；类型检查和测试通过，23 个原型都能渲染）
+- A 地表：`terrain.ts`、`ocean.ts`、`clouds.ts`、`shaders/common.ts` 的光照改了一部分。荒芜岩星边缘出现过曝眩光，需修复。
+- B 巨行星：`giant/params.ts`、`shaders.ts`、`GiantView.ts` 刚开始改（瑰丽巨星独立结构、行星环方位细节、云带周期性闪动）。恒星尚未动。
+- C 黑洞：`BlackHoleView.ts` 的变体改造在编辑中途被打断，画面有白色眩光，需审查。星云和碎裂星尚未动。
+- D UI：动效令牌（`src/ui/motion.ts`、`Timeline.ts` 缓动）、大规模 `ui.css`/`UI.ts` 修改、`Flow.ts` 修复、馆内滑动速度与帧率解耦（`Museum.ts`）。尚未在真实游戏里验证；切舱过渡还没开始。
+
+### 接手步骤
+1. 起冻结的 dev server：`server: { hmr: false, watch: null }` 的临时 Vite 配置，端口自定。
+2. 在 `master` 和 `wip/flagship-round1` 上分别用 `scripts/qa/shoot-lab.mjs` 截 23 个原型，再用 `contact.mjs` 拼图逐一对比；同时审 `git diff master..wip/flagship-round1`。
+3. 保留好的部分，修掉两处眩光，D 的改动在真实游戏中走一遍全流程，然后合入 `master`。
+4. 按第二部分的计划继续：
+   1. A：逐像素高度立方体贴图，重塑较弱的原型。
+   2. B：恒星。
+   3. C：星云和碎裂星。
+   4. D：P0/P1 清单（§一.2）。
+   5. E：性能。
+   6. Q：完整质检。
+5. 每完成一步就提交（只在本地，不推送）。各 agent 进度记在各自的 `PROGRESS.md`，注意 Windows 上的换行符改动（提交前用 `git diff --numstat` 确认没有整文件改动）。
+
+### 约束
+- 本项目仅限本地私用（见 `NOTICE.md`），不得推送或部署。
+- 存档兼容：原型 ID 和特质 ID 不删；新的结构性参数都是可选字段，缺省时走旧结构。
+
+---
+
+## 第二部分 · 实施计划
+
+
+### Context
 
 Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、存档与经济系统，功能完备、构建干净（24/24 测试）。本轮目标不是加功能，而是品质跃升：星球美术显著超越原项目 Tiny Planet、交互动效达到 iOS 原生级成熟度、性能不退化。三路只读调研（地表星球 vs 原项目、其余四家族、UI/动效/性能）结论如下。
 
-## 一、现状差距（调研结论）
+### 一、现状差距（调研结论）
 
 ### 1. 星球美术
 - **地表 9 原型共用一个高度场生成器**（`src/planet/generator.ts`），`crystalTerrain / volcanoes / dunes / city` 从不进入生成器，只进 shader 或道具 → 结构差异弱。
@@ -25,7 +69,7 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 - 自适应只调分辨率，演出期不冻结，着色器编译卡顿会拉低分辨率；每次调整重分配所有 RT。
 - 大气 pass 无大气时仍全分辨率运行；多处 `backdrop-filter` 叠在每帧重绘的画布上；隐藏但已加载的馆内天体仍每帧 update；馆内加载无队列/取消；画质切换会把馆内 low 天体升级；若干每帧分配。
 
-## 二、设计方向（统一艺术语言）
+### 二、设计方向（统一艺术语言）
 
 **北极星：「微缩宇宙标本」**：保留原项目的玩具立体模型魅力（块状地形、低多边形道具、蓬松云），叠加博物馆标本的材质真实感与光的考究。每个家族一种材质语言，在统一的光照/色调/调色体系下成立：
 
@@ -53,7 +97,7 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 - 规则：进入用位移+透明度+轻微缩放，退出更快；按压 `:active` 缩放 0.97 即时反馈；所有显隐走 transition + `inert`；不使用 `display` 瞬切；可中断动画从当前值继续（不 snap）；相机飞行与 UI 进出同步编排；减少动态模式统一由 JS `matchMedia` 驱动 Flow/CameraDirector/PostFX。
 - 视觉系统回归 DESIGN §9：象牙文字、8–12% 象牙细线、+0.04em 字距、模块化字号（12/13/15/17/21/28/40/56）、8pt 间距尺度、颜色单一来源（CSS 令牌 → JS 读取）。
 
-## 三、团队分工（Sub-agents，按目录所有权避免冲突）
+### 三、团队分工（Sub-agents，按目录所有权避免冲突）
 
 主 Agent（我）：定方向、写各 agent 任务书、合并集成、`Flow.ts`/`Stage.ts` 契约层仲裁、最终验收与文档。
 
@@ -69,7 +113,7 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 
 跨界改动：只做最小增量并在报告中说明；`Flow.ts` 由 D 主改，E 需要的 Flow 钩子由主 Agent 合并。
 
-## 四、执行节奏
+### 四、执行节奏
 
 **阶段 0 · 基线（主 Agent）**
 1. `git init` + 基线提交（本地检查点，便于每轮回滚与审查 diff；不推送）。
@@ -85,7 +129,7 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 
 **阶段 4 · 终验**：Q 最终回归；主 Agent 逐场景体验验收；更新 `docs/DESIGN.md`（§9 动效语言、各家族材质语言）、`docs/STATUS.md`、`docs/ARCHITECTURE.md`、`docs/research/` 对标报告。每个审查环最多 2 轮，未收敛项向你汇报决策。
 
-## 五、技术要点
+### 五、技术要点
 
 - **存档兼容**：`BodySpec.render` 已完全解析。shader 级升级让已收藏天体同步变美（规格不变）；结构性新参数作为可选字段，缺省走旧结构，仅新生成天体获得；`measure()` 对旧规格结果不变。原型 ID 全部保留。若 measure 分布变化，重跑 `scripts/sim` 校准经济并更新 `src/cosmos/calibration.ts`。
 - **逐像素地形**：worker 内（`terrainWorker.ts`/`TerrainService.ts`）用同一噪声烘焙 6×512²（low 256²）高度/岩石立方体贴图，`PlanetView.setTerrain` 上传；`terrain.ts` 法线/坡度、`ocean.ts` 深度改为采样；网格仅负责轮廓。馆内 f=36 同样受益。
@@ -94,7 +138,7 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 - **确定性与契约**：`Rng/mixSeed`、`setReveal` 纯函数、`setContainment`、`dispose` 全部遵守 `docs/ARCHITECTURE.md`。
 - **机械守卫（防回归）**：新增测试 ① 每个原型多种子 build→JSON 往返→measure 全有限；② 旧规格夹具（当前版本导出的样本）仍可 build/measure 且值不变；③ CSS 动效令牌检查（`ui.css` 中不得出现裸时长/裸 cubic-bezier）；④ 原型变体结构性差异声明检查（每个变体须声明非调色板的结构/材质键）。
 
-## 六、验收标准
+### 六、验收标准
 
 **美术**
 - 23 原型 × 4 种子接触图：馆内尺寸盲测可一眼辨认原型；无仅换色的变体；对标原项目同场景并排，主观评审明显优于原项目（细节、质感、层次、光影）。
@@ -113,14 +157,14 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 **工程**
 - `npm run build` 干净；全部测试（现有 24 + 新守卫）通过；最终 diff 与 git status 审查；文档同步更新。
 
-## 七、验证方式
+### 七、验证方式
 
 - dev server（冻结）+ 无头 Chromium 真实 GPU（`--use-angle=d3d11 --enable-gpu --ignore-gpu-blocklist`，playwright-core 路径见 ARCHITECTURE）；lab：`/lab.html?arch=&seed=&grade=&reveal=&scale=`、`?grid=`；`window.__lab / __pc / __fx`；`stage.manualFrames + renderOnce` 做确定性逐帧。
 - 视觉：前后对比接触图、流程帧序列、近景/馆内尺寸三档。
 - 性能：`__lab.frameMs()`、GPU 计时、rAF 间隔记录、压力脚本。
 - 交互：playwright 脚本覆盖键盘/触摸/快速切换/中途打断/筛选/设置/图鉴/开箱—封装—出售—取出全路径，录制关键帧序列审查节奏。
 
-## 风险与成本
+### 风险与成本
 
 - 规模大：预计 5–6 个 sub-agent、3 轮，token/时长消耗高；每轮结束我给出检查点摘要。
 - 逐像素高度贴图是最大技术改动（worker、内存：6×512² 单通道 half ≈ 3 MB/hero），失败可回退到仅着色升级。
