@@ -8,7 +8,7 @@ export async function newGame(browser, url, report, settings = {}) {
   });
   const page = await context.newPage();
   await observePage(page, report.issues, report.notes);
-  await page.addInitScript(({ quick, seed, monitorServiceWorker }) => {
+  await page.addInitScript(({ quick, seed, monitorServiceWorker, monitorAudio }) => {
     // A new isolated profile generates a repeatable game through the real new-save path.
     const original = crypto.getRandomValues.bind(crypto);
     crypto.getRandomValues = (array) => {
@@ -20,6 +20,19 @@ export async function newGame(browser, url, report, settings = {}) {
     };
     if (quick && !localStorage.getItem('pocketcosmos.settings')) {
       localStorage.setItem('pocketcosmos.settings', JSON.stringify({ quickShows: true }));
+    }
+    if (monitorAudio && window.AudioContext) {
+      window.__qaAudioContextMs = [];
+      window.AudioContext = new Proxy(window.AudioContext, {
+        construct(target, args, receiver) {
+          const start = performance.now();
+          try {
+            return Reflect.construct(target, args, receiver);
+          } finally {
+            window.__qaAudioContextMs.push(performance.now() - start);
+          }
+        },
+      });
     }
     if (monitorServiceWorker && 'serviceWorker' in navigator) {
       const worker = navigator.serviceWorker;
@@ -42,7 +55,7 @@ export async function newGame(browser, url, report, settings = {}) {
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
-  }, { quick, seed, monitorServiceWorker: !!settings.monitorServiceWorker });
+  }, { quick, seed, monitorServiceWorker: !!settings.monitorServiceWorker, monitorAudio: !!settings.monitorAudio });
   const start = new URL(url);
   if (settings.quality) start.searchParams.set('quality', settings.quality);
   await page.goto(start.href);

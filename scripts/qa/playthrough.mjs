@@ -9,7 +9,7 @@ if (opts.stress) {
   await import('./stress.mjs');
 } else if (opts.pods) {
   await run('pod-switch', opts, async ({ browser, url, report }) => {
-    const { page, context, renderer } = await newGame(browser, url, report, { quick: true, quality: opts.quality });
+    const { page, context, renderer } = await newGame(browser, url, report, { quick: true, quality: opts.quality, monitorAudio: true });
     const track = () => page.evaluate(() => {
       const { flow, stage } = window.__pc;
       const pod = flow.fx.pod;
@@ -18,6 +18,14 @@ if (opts.stress) {
     });
     try {
       await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
+      // The first gesture creates Web Audio on this browser. Measure it in settings so the
+      // four first-visible pod tiers are timed independently of cold audio initialization.
+      await page.evaluate(() => { window.__qaFrames = []; window.__qaTicking = true; });
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await page.getByRole('dialog', { name: '设置' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog', { name: '设置' }).waitFor({ state: 'hidden' });
+      const cold = await page.evaluate(() => ({ frames: window.__qaFrames, audioContextMs: window.__qaAudioContextMs ?? [] }));
       const arrow = await page.getByRole('button', { name: '下一个探索舱', exact: true }).boundingBox();
       if (!arrow) throw new Error('Pod tier control is not visible');
       const x = arrow.x + arrow.width / 2;
@@ -35,7 +43,7 @@ if (opts.stress) {
       }
       const after = await track();
       const intervals = await page.evaluate(() => { window.__qaTicking = false; return window.__qaFrames; });
-      report.result = { renderer, before, after, seen, frames: summarize(intervals) };
+      report.result = { renderer, before, after, seen, frames: summarize(intervals), coldGesture: { audioContextMs: cold.audioContextMs, frames: summarize(cold.frames) } };
       assert.equal(before.models.length, 4);
       assert.deepEqual(after, before);
       assert.equal(report.result.frames.above50, 0);
