@@ -186,28 +186,20 @@ body.ready .stage-canvas {
 }
 
 .btn::before {
+  /* One filled outline, inset 1px across both the straight and diagonal edges. */
+  --inner-cut: calc(var(--cut) + 0.414px);
   content: '';
   position: absolute;
   inset: 0;
-  border: 1px solid var(--brass-soft);
-  clip-path: inherit;
+  background-color: var(--brass-soft);
+  clip-path: polygon(evenodd,
+    0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    var(--inner-cut) 1px, calc(100% - var(--inner-cut)) 1px,
+    calc(100% - 1px) var(--inner-cut), calc(100% - 1px) calc(100% - var(--inner-cut)),
+    calc(100% - var(--inner-cut)) calc(100% - 1px), var(--inner-cut) calc(100% - 1px),
+    1px calc(100% - var(--inner-cut)), 1px var(--inner-cut), var(--inner-cut) 1px
+  );
   pointer-events: none;
-  transition: border-color var(--dur-quick) var(--ease-standard);
-}
-
-.btn::after {
-  /* the chamfer edges need their own strokes: a 1px band on each corner's diagonal */
-  --d: calc(var(--cut) * 0.7071);
-  --band: transparent calc(var(--d) - 0.7px), var(--brass-soft) calc(var(--d) - 0.7px), var(--brass-soft) calc(var(--d) + 0.5px), transparent calc(var(--d) + 0.5px);
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(135deg, var(--band)) top left / var(--cut) var(--cut) no-repeat,
-    linear-gradient(225deg, var(--band)) top right / var(--cut) var(--cut) no-repeat,
-    linear-gradient(45deg, var(--band)) bottom left / var(--cut) var(--cut) no-repeat,
-    linear-gradient(315deg, var(--band)) bottom right / var(--cut) var(--cut) no-repeat;
 }
 
 .btn:active {
@@ -230,8 +222,7 @@ body.ready .stage-canvas {
   font-weight: 600;
 }
 
-.btn.primary::before,
-.btn.primary::after {
+.btn.primary::before {
   display: none;
 }
 

@@ -4,9 +4,9 @@
  * glue compressor → soft limiter), one shared space reverb, the generative music and every
  * sound effect. See docs/AUDIO.md.
  *
- * Before the first user gesture no context exists and every call is a silent no-op; nothing
- * here ever throws to the caller. Pass `{ context }` (e.g. an OfflineAudioContext) to render
- * deterministically for tests; then call `pump()` as rendering advances.
+ * Before the first user gesture the live graph is dormant and sound calls are silent. Pass
+ * `{ context }` (e.g. an OfflineAudioContext) to render deterministically for tests; then call
+ * `pump()` as rendering advances.
  */
 import { makeNoise, makeSpaceIR, softLimitCurve, type NoiseColor } from './impulse';
 import { MoodLayer, MOODS } from './music';
@@ -31,7 +31,7 @@ export interface AudioSettings {
 }
 
 export interface EngineOptions {
-  /** Render into this context instead of creating one on the first gesture (tests, offline). */
+  /** Render into this context instead of creating a live one (tests, offline). */
   context?: BaseAudioContext;
   /** Seed for every random choice (music walk, grain scatter, IR). Default: random per session. */
   seed?: number;
@@ -86,7 +86,7 @@ function glide(p: AudioParam, target: number, at: number, tau: number): void {
 export class AudioEngine {
   private static instance: AudioEngine | null = null;
 
-  /** The game's engine (created lazily, context created on the first gesture). */
+  /** The game's lazily created engine. */
   static shared(): AudioEngine {
     return (AudioEngine.instance ??= new AudioEngine());
   }
@@ -144,32 +144,56 @@ export class AudioEngine {
 
   /** Create/resume the context. Call from a user gesture; safe to call any number of times. */
   unlock(): void {
+    if (!this.realtime || typeof window === 'undefined' || document.hidden) return;
     try {
-      if (this.ctx) {
-        const c = this.ctx as AudioContext;
-        if (this.realtime && c.state !== 'running' && !(typeof document !== 'undefined' && document.hidden)) void c.resume?.().catch(() => {});
-        return;
+      let ctx = this.ctx as AudioContext | null;
+      if (ctx?.state === 'closed') {
+        this.releaseContext();
+        ctx = null;
       }
-      if (!this.realtime || typeof window === 'undefined') return;
-      const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      // A fixed rate, so buffers computed by prepare() fit (the browser resamples to the device).
-      const ctx = new AC({ latencyHint: 'interactive', sampleRate: PREPARED_RATE });
-      this.ctx = ctx;
-      this.build();
-      void ctx.resume().catch(() => {});
-      this.timer = setInterval(() => this.pump(), 100);
+      ctx ??= this.createRealtimeContext();
+      if (!ctx) return;
+      const first = !this.graph;
+      if (first) {
+        this.ctx = ctx;
+        try {
+          this.build();
+        } catch (err) {
+          this.releaseContext();
+          throw err;
+        }
+        this.timer = setInterval(() => this.pump(), 100);
+      }
+      // Activation must occur in this call stack, including after an asynchronous prepare/suspend.
+      if (first || ctx.state !== 'running') void ctx.resume().catch(() => {});
     } catch (err) {
       this.warn(err);
     }
   }
 
-  /**
-   * Compute the reverb impulse and the noise loops now (call while a loader is up): built inside
-   * the first gesture they cost ~150 ms of main thread, right as the first pod starts to open.
-   */
+  private createRealtimeContext(): AudioContext | null {
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    // The browser resamples for the device; the convolver and prepared buffers use this rate.
+    return AC ? new AC({ latencyHint: 'interactive', sampleRate: PREPARED_RATE }) : null;
+  }
+
+  /** Prepare the buffers and a dormant context while the loader is still covering the scene. */
   prepare(): void {
-    if (this.prepared || this.graph || !this.realtime || typeof AudioBuffer === 'undefined') return;
+    if (!this.realtime || this.graph) return;
+    if (!this.prepared && typeof AudioBuffer !== 'undefined') this.prepareBuffers();
+    if (this.ctx || typeof window === 'undefined' || document.hidden) return;
+    try {
+      const ctx = this.createRealtimeContext();
+      this.ctx = ctx;
+      // Keep the device idle on sites that already have autoplay permission. No nodes are
+      // connected and no sound is scheduled until unlock() runs in a user gesture.
+      if (ctx?.state === 'running') void ctx.suspend().catch(() => {});
+    } catch {
+      // Browsers that require a gesture at construction can still create it in unlock().
+    }
+  }
+
+  private prepareBuffers(): void {
     try {
       const ahead = {
         sampleRate: PREPARED_RATE,
@@ -190,18 +214,32 @@ export class AudioEngine {
 
   /** Stop everything and release the context (tests, teardown). */
   dispose(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
     if (typeof window !== 'undefined') {
       for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchend']) window.removeEventListener(ev, this.onGesture, { capture: true });
       document.removeEventListener('visibilitychange', this.onVisibility);
     }
+    this.releaseContext();
+    this.prepared = null;
+    if (AudioEngine.instance === this) AudioEngine.instance = null;
+  }
+
+  private releaseContext(): void {
+    if (this.timer) clearInterval(this.timer);
+    if (this.suspendTimer) clearTimeout(this.suspendTimer);
+    this.timer = this.suspendTimer = null;
     for (const v of this.voices) v.dispose();
     this.voices = [];
-    if (this.realtime) void (this.ctx as AudioContext | null)?.close?.().catch(() => {});
+    const ctx = this.ctx as AudioContext | null;
+    if (this.realtime && ctx && ctx.state !== 'closed') void ctx.close().catch(() => {});
     this.graph = null;
     this.ctx = null;
-    if (AudioEngine.instance === this) AudioEngine.instance = null;
+    this.staticNodes = 0;
+    this.layers = [];
+    this.dying = [];
+    this.groups = [];
+    this.cur = { id: 0, kind: 'none', owner: null, voices: [] };
+    this.playing = 'silence';
+    this.lastAt.clear();
   }
 
   private readonly onGesture = (): void => this.unlock();
@@ -265,7 +303,6 @@ export class AudioEngine {
     rvHp.frequency.value = 140;
     // Buffers from prepare() when they match this context (the convolver needs the same rate).
     const pre = this.prepared?.ir.sampleRate === ctx.sampleRate ? this.prepared : null;
-    this.prepared = null;
     const conv = node(ctx.createConvolver());
     conv.normalize = false;
     conv.buffer = pre?.ir ?? makeSpaceIR(ctx, REVERB_SECONDS, this.seed);
@@ -298,6 +335,7 @@ export class AudioEngine {
       brown: makeNoise(ctx, 'brown', 3, this.seed + 3),
     };
     this.graph = { buses, bedDuck, bedVis, reverbDuck, master, noise };
+    this.prepared = null;
     this.applyVolumes(0.02);
     const m = this.wanted;
     this.wanted = 'silence';

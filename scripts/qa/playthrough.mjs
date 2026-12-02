@@ -16,16 +16,26 @@ if (opts.stress) {
       return { tier: pod.pod.tier, models: pod.compileObjects.map((o) => o.uuid),
         programs: stage.renderer.info.programs.map((p) => p.id), geometries: stage.renderer.info.memory.geometries };
     });
+    const audioState = () => page.evaluate(() => {
+      const engine = window.__pc.flow.audio.engine;
+      return { constructMs: [...window.__qaAudioContextMs], unlocked: engine.unlocked,
+        state: engine.ctx?.state ?? null, time: engine.ctx?.currentTime ?? 0, voices: engine.stats().voices };
+    });
     try {
       await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
-      // The first gesture creates Web Audio on this browser. Measure it in settings so the
-      // four first-visible pod tiers are timed independently of cold audio initialization.
+      // Measure first audio activation in settings, independently of the four pod tiers.
+      const audioBefore = await audioState();
       await page.evaluate(() => { window.__qaFrames = []; window.__qaTicking = true; });
       await page.getByRole('button', { name: '设置', exact: true }).click();
       await page.getByRole('dialog', { name: '设置' }).waitFor();
       await page.keyboard.press('Escape');
       await page.getByRole('dialog', { name: '设置' }).waitFor({ state: 'hidden' });
-      const cold = await page.evaluate(() => ({ frames: window.__qaFrames, audioContextMs: window.__qaAudioContextMs ?? [] }));
+      const coldFrames = await page.evaluate(() => { window.__qaTicking = false; return window.__qaFrames; });
+      await page.waitForFunction(() => {
+        const engine = window.__pc.flow.audio.engine;
+        return engine.unlocked && engine.ctx?.state === 'running' && engine.ctx.currentTime > 0 && engine.stats().voices > 0;
+      }, null, { timeout: 8_000 });
+      const audioAfter = await audioState();
       const arrow = await page.getByRole('button', { name: '下一个探索舱', exact: true }).boundingBox();
       if (!arrow) throw new Error('Pod tier control is not visible');
       const x = arrow.x + arrow.width / 2;
@@ -43,7 +53,11 @@ if (opts.stress) {
       }
       const after = await track();
       const intervals = await page.evaluate(() => { window.__qaTicking = false; return window.__qaFrames; });
-      report.result = { renderer, before, after, seen, frames: summarize(intervals), coldGesture: { audioContextMs: cold.audioContextMs, frames: summarize(cold.frames) } };
+      report.result = { renderer, before, after, seen, frames: summarize(intervals), coldGesture: {
+        audioBefore, audioAfter, audioContextMs: audioAfter.constructMs.slice(audioBefore.constructMs.length), frames: summarize(coldFrames),
+      } };
+      assert.equal(audioBefore.unlocked, false);
+      assert.equal(audioBefore.voices, 0);
       assert.equal(before.models.length, 4);
       assert.deepEqual(after, before);
       assert.equal(report.result.frames.above50, 0);

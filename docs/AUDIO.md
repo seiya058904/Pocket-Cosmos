@@ -24,12 +24,11 @@ import { createAudioKit } from './audio/audioKit';
 const audio = createAudioKit(); // replaces `new SilentAudio()` in main.ts
 ```
 
-Every call is safe at any time. Before the first gesture (`pointerdown`, `pointerup`, `keydown`,
-`touchend`, captured on `window`) no context exists and calls are silent no-ops. A mood
-requested before then starts when the context unlocks. Nothing throws to the caller: errors are
-caught and, in dev, logged as `[audio]` warnings. The live context runs at a fixed 48 kHz, so
-`prepare()` (called while the loader is up) can compute the reverb impulse and the noise loops
-ahead of time; otherwise they would cost ~150 ms inside the first gesture.
+`prepare()` runs under the loader. It generates the reverb impulse and noise loops and attempts
+to create a dormant 48 kHz `AudioContext`. The first user gesture builds the mix graph, resumes
+the context and starts the requested mood. If the browser requires a gesture to construct the
+context, the gesture also creates it. Sound calls before activation stay silent. Errors are
+caught and logged as `[audio]` warnings in development builds.
 
 `AudioKit` mapping notes:
 

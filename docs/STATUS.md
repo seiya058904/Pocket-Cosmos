@@ -53,9 +53,9 @@ the loader (`FamilyModule.prepare`); audio buffers are prepared behind the loade
 the Dyson 'ivory-rose' palette became garnet glass with a rose-gold sheen (the saturated pink
 read as candy); pins and plaques are placed without per-frame allocations.
 
-Known: on a cold browser profile the first appraisal still shows 2–4 GPU-side stalls of
-70–130 ms (no main-thread work; Chrome compiles its own UI shaders once and caches them), and
-creating the AudioContext inside the first gesture costs ~0.2–0.3 s in headless Chrome.
+This run recorded 70–130 ms stalls during the first appraisal and 0.2–0.3 s for the first
+AudioContext construction in headless Chrome. See the later cold-start comparison in
+[HANDOFF.md](HANDOFF.md).
 
 ## Flagship iteration — local candidate (2026-12-02)
 
