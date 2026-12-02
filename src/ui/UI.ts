@@ -174,9 +174,8 @@ export class UI {
   private readonly skip: HTMLElement;
   private readonly label: HTMLElement;
   private readonly pinsLayer: HTMLElement;
-  private pins = new Map<string, HTMLElement>();
+  private readonly pins = new Map<string, { el: HTMLElement; width: number; height: number }>();
   /** Pin widths, measured once when a pin is created (placing them must not force layout). */
-  private pinWidths = new Map<string, number>();
   private dials: Dial[] = [];
   private labelParts: { items: HTMLElement[]; seal: HTMLElement; amount: HTMLElement; view: AppraisalView } | null = null;
   private revealTimers: number[] = [];
@@ -266,6 +265,9 @@ export class UI {
 
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     this.hint = h('div', { class: 'hint is-hidden' });
+    window.addEventListener('resize', () => {
+      if (!this.hint.classList.contains('is-hidden') || this.hintBounds) this.positionHint();
+    });
 
     root.append(
       this.pinsLayer,
@@ -514,8 +516,7 @@ export class UI {
       h('button', { class: 'btn primary interactive', text: opts.collectLabel ?? '收藏', onclick: () => this.handlers.onCollect() }),
       h('button', { class: 'btn interactive', onclick: () => this.handlers.onSell() }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'price', text: `✦ ${formatNumber(v.value)}` })),
     );
-    this.label.replaceChildren(head, dials, facts, valueRow, actions);
-    this.label.scrollTop = 0;
+    this.label.replaceChildren(h('div', { class: 'details' }, head, dials, facts, valueRow), actions);
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
     items.unshift(head);
@@ -590,37 +591,38 @@ export class UI {
   // ---------------------------------------------------------------- pins
 
   showPin(p: PinView): void {
-    let el = this.pins.get(p.key);
-    if (!el) {
-      el = h('div', { class: 'pin' }, h('span', { class: 'dot' }), h('span', { class: 'stem' }), h('span', { class: 'text' }, p.text, p.value ? h('span', { class: 'num', text: p.value }) : null));
+    let pin = this.pins.get(p.key);
+    if (!pin) {
+      const el = h('div', { class: 'pin' }, h('span', { class: 'dot' }), h('span', { class: 'stem' }), h('span', { class: 'text' }, p.text, p.value ? h('span', { class: 'num', text: p.value }) : null));
       this.pinsLayer.append(el);
-      this.pins.set(p.key, el);
-      this.pinWidths.set(p.key, el.offsetWidth);
+      pin = { el, width: el.offsetWidth, height: el.offsetHeight };
+      this.pins.set(p.key, pin);
     }
-    const pin = el;
-    requestAnimationFrame(() => pin.classList.add('shown'));
+    const { el } = pin;
+    requestAnimationFrame(() => el.classList.add('shown'));
   }
 
   /** Position a pin at screen coordinates; `visible` false hides it (e.g. behind the body). */
   placePin(key: string, x: number, y: number, visible: boolean, flip: boolean, viewportWidth: number): void {
-    const el = this.pins.get(key);
-    if (!el) return;
-    const w = this.pinWidths.get(key) ?? 0;
+    const pin = this.pins.get(key);
+    if (!pin) return;
+    const { el, width: w, height: h } = pin;
     if (!flip && x + w > viewportWidth - 8 && x - w >= 8) flip = true;
     else if (flip && x - w < 8 && x + w <= viewportWidth - 8) flip = false;
     const dx = flip ? -w + 4.5 : -4.5;
+    const top = y - h / 2;
     const hint = this.hintBounds;
     const overlapsHint = hint && x + dx < hint.right + 4 && x + dx + w > hint.left - 4
-      && y + 9 > hint.top - 4 && y - 9 < hint.bottom + 4;
-    el.classList.toggle('hidden-behind', !visible || Boolean(overlapsHint));
+      && top + h > hint.top - 4 && top < hint.bottom + 4;
+    el.classList.toggle('hidden-behind', !visible);
+    el.classList.toggle('hidden-under-hint', Boolean(overlapsHint));
     el.classList.toggle('flip', flip);
-    el.style.transform = `translate(${(x + dx).toFixed(1)}px, ${(y - 9).toFixed(1)}px)`;
+    el.style.transform = `translate(${(x + dx).toFixed(1)}px, ${top.toFixed(1)}px)`;
   }
 
   clearPins(): void {
-    for (const el of this.pins.values()) el.remove();
+    for (const { el } of this.pins.values()) el.remove();
     this.pins.clear();
-    this.pinWidths.clear();
   }
 
   get pinKeys(): string[] {
@@ -699,26 +701,33 @@ export class UI {
     const visible = !this.hint.classList.contains('is-hidden');
     if (!text) {
       this.hint.classList.add('is-hidden');
-      this.hintBounds = null;
+      if (this.hintBounds) {
+        this.hintSwap = window.setTimeout(() => { this.hintBounds = null; }, exitMs('base'));
+      }
       return;
     }
     const apply = () => {
       this.hint.textContent = text;
-      // In the observatory the hint sits in the gap between the pod and the picker.
-      if (this.mode === 'observatory') this.root.style.setProperty('--hint-bottom', `${Math.round(this.observatoryInset() + 10)}px`);
-      // Narrow appraisal: just above the label card at the bottom (wide screens ignore the variable).
-      if (this.mode === 'appraisal' || this.mode === 'inspect') {
-        const top = this.label.getBoundingClientRect().top;
-        if (top > window.innerHeight * 0.3) this.root.style.setProperty('--hint-bottom', `${Math.round(window.innerHeight - top + 12)}px`);
-      }
       this.hint.classList.remove('is-hidden');
-      this.hintBounds = this.mode === 'appraisal' || this.mode === 'inspect' ? this.hint.getBoundingClientRect() : null;
+      this.positionHint();
     };
     if (visible && this.hint.textContent !== text) {
       this.hint.classList.add('is-hidden');
       this.hintSwap = window.setTimeout(apply, exitMs('base'));
     } else {
       apply();
+    }
+  }
+
+  private positionHint(): void {
+    if (this.mode === 'observatory') this.root.style.setProperty('--hint-bottom', `${Math.round(this.observatoryInset() + 10)}px`);
+    if (this.mode === 'appraisal' || this.mode === 'inspect') {
+      const top = this.label.getBoundingClientRect().top;
+      if (top > window.innerHeight * 0.3) this.root.style.setProperty('--hint-bottom', `${Math.round(window.innerHeight - top + 12)}px`);
+      else this.root.style.removeProperty('--hint-bottom');
+      this.hintBounds = this.hint.getBoundingClientRect();
+    } else {
+      this.hintBounds = null;
     }
   }
 

@@ -834,6 +834,10 @@ body.ready .stage-canvas {
   opacity: 0 !important;
 }
 
+.pin.hidden-under-hint {
+  visibility: hidden;
+}
+
 .pin .dot {
   width: 9px;
   height: 9px;
@@ -1267,7 +1271,39 @@ body.ready .stage-canvas {
   }
 }
 
-/* ---------- small screens ---------- */
+/* ---------- compact viewports ---------- */
+
+@media (max-width: 760px), (max-aspect-ratio: 4/5), (max-height: 640px) {
+  .label {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .label .details {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .label .actions {
+    flex: none;
+  }
+
+  .label .head {
+    min-height: 0;
+  }
+
+  .label .name {
+    font-size: var(--fs-display-s);
+  }
+
+  .label .dials {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .label .dial svg {
+    max-width: 100%;
+  }
+}
 
 @media (max-width: 760px), (max-aspect-ratio: 4/5) {
   /* The label card covers the lower half on narrow screens: the hint sits just above it. */
@@ -1286,19 +1322,10 @@ body.ready .stage-canvas {
     width: 100%;
     padding: 18px 20px calc(var(--sp-4) + var(--safe-bottom));
     max-height: 56vh;
-    overflow-y: auto;
   }
 
   .label.is-hidden {
     transform: translateY(calc(var(--shift) * 2)) !important;
-  }
-
-  .label .head {
-    min-height: 0;
-  }
-
-  .label .name {
-    font-size: var(--fs-display-s);
   }
 
   .label .seal-slot {
@@ -1338,6 +1365,19 @@ body.ready .stage-canvas {
   /* Below the two-row museum header. */
   #ui[data-mode='museum'] .toasts {
     top: calc(var(--safe-top) + 112px);
+  }
+}
+
+@media (max-height: 640px) and (min-width: 761px) and (min-aspect-ratio: 4/5) {
+  .label {
+    top: calc(var(--safe-top) + 56px);
+    bottom: calc(var(--safe-bottom) + var(--sp-2));
+    transform: none;
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .label.is-hidden {
+    transform: translateX(calc(var(--shift) * 1.5)) !important;
   }
 }
 
