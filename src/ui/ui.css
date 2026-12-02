@@ -1288,12 +1288,25 @@ body.ready .stage-canvas {
     flex: none;
   }
 
+  .label .actions .btn {
+    padding-inline: var(--sp-1);
+    gap: var(--sp-1);
+    letter-spacing: var(--track-label);
+    text-indent: 0;
+    white-space: nowrap;
+  }
+
   .label .head {
     min-height: 0;
   }
 
   .label .name {
     font-size: var(--fs-display-s);
+  }
+
+  .label .seal-slot {
+    top: var(--sp-1);
+    right: var(--sp-1);
   }
 
   .label .dials {
