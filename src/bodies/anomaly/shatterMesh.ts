@@ -60,13 +60,30 @@ export function buildShatter(p: ShatteredParams, museum: boolean): ShatterBuild 
   const chunks: ChunkInfo[] = [];
   const sea = p.seaLevel;
 
+  const craterRng = new Rng(p.genSeed ^ 0xc8a7e12);
+  const craterCount = { terran: 6, desert: 9, ice: 4, volcanic: 6, crystal: 3 }[p.variant];
+  const craters = p.fractureProfile ? Array.from({ length: craterCount }, () => ({
+    axis: new THREE.Vector3(...craterRng.unitVector()),
+    rim: 1 - Math.cos(craterRng.range(0.095, 0.22)),
+    depth: craterRng.range(0.15, 0.45),
+  })) : [];
+  const elevOf = (d: THREE.Vector3) => {
+    let elevation = crustElevation(noise, d);
+    for (const crater of craters) {
+      const t = (1 - d.dot(crater.axis)) / crater.rim;
+      if (t >= 1.45) continue;
+      const floor = 1 - THREE.MathUtils.smoothstep(t, 0.1, 0.95);
+      const lip = 1 - THREE.MathUtils.smoothstep(Math.abs(t - 0.95), 0, 0.5);
+      elevation += crater.depth * (0.34 * lip - floor);
+    }
+    return elevation;
+  };
   const outerR = (d: THREE.Vector3) => {
-    const e = crustElevation(noise, d);
+    const e = elevOf(d);
     // Dried seas are flat basins below the old shoreline.
     const h = e < sea ? sea - 0.12 - (sea - e) * 0.15 : e;
     return 1 + h * RELIEF;
   };
-  const elevOf = (d: THREE.Vector3) => crustElevation(noise, d);
 
   cells.forEach((poly, ci) => {
     const s = seeds[ci];

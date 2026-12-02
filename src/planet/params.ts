@@ -27,6 +27,16 @@ export interface PlanetParams {
   warp: number;
   terraces: number;
   craters: number;
+  /** Regional basalt-filled impact basins. Absent on existing specimens. */
+  mareBasins?: number;
+  /** Width and depth of the transition between coast and deep ocean. */
+  oceanShelves?: number;
+  /** Glacial flow troughs and pressure ridges. */
+  glacialRelief?: number;
+  /** Raised shield volcanoes with inset summit calderas. */
+  calderaRelief?: number;
+  /** Clustered angular outcrops, distinct from crystal shading. */
+  crystalRelief?: number;
 
   // climate
   seaLevel: number;
@@ -116,6 +126,8 @@ export interface PlanetParams {
   civ: number;
   /** Planet-wide city surface (ecumenopolis): street grid by day, dense lights by night. */
   city: number;
+  /** Architectural grid pitch multiplier for newly generated city variants. */
+  cityGridScale?: number;
   /** Orbital ring and satellites (civilisation stage 5). */
   orbital: number;
   /** Volcano props with glowing craters and ash plumes. */
@@ -164,6 +176,11 @@ export const SHAPE_KEYS: ReadonlySet<ParamKey> = new Set<ParamKey>([
   'warp',
   'terraces',
   'craters',
+  'mareBasins',
+  'oceanShelves',
+  'glacialRelief',
+  'calderaRelief',
+  'crystalRelief',
   'moons',
 ]);
 
@@ -216,6 +233,11 @@ export const DEFAULT_PARAMS: PlanetParams = {
   warp: 0.6,
   terraces: 0,
   craters: 0,
+  mareBasins: 0,
+  oceanShelves: 0,
+  glacialRelief: 0,
+  calderaRelief: 0,
+  crystalRelief: 0,
 
   seaLevel: 0.05,
   temperature: 0,
@@ -288,6 +310,7 @@ export const DEFAULT_PARAMS: PlanetParams = {
 
   civ: 0,
   city: 0,
+  cityGridScale: 1,
   orbital: 0,
   volcanoes: 0,
   volcanism: 0,
@@ -305,7 +328,7 @@ export const DEFAULT_PARAMS: PlanetParams = {
   cCrystal: '#9fd8ff',
 };
 
-type NumericKeys = { [K in ParamKey]: PlanetParams[K] extends number ? K : never }[ParamKey];
+type NumericKeys = { [K in ParamKey]-?: Exclude<PlanetParams[K], undefined> extends number ? K : never }[ParamKey];
 
 /** Valid ranges for numeric parameters (used for sanitising and by the UI). */
 export const RANGES: Record<NumericKeys, [number, number]> = {
@@ -320,6 +343,11 @@ export const RANGES: Record<NumericKeys, [number, number]> = {
   warp: [0, 1.5],
   terraces: [0, 1],
   craters: [0, 1],
+  mareBasins: [0, 1],
+  oceanShelves: [0, 1],
+  glacialRelief: [0, 1],
+  calderaRelief: [0, 1],
+  crystalRelief: [0, 1],
   seaLevel: [-0.8, 1],
   temperature: [-0.7, 0.7],
   humidity: [-0.7, 0.7],
@@ -358,6 +386,7 @@ export const RANGES: Record<NumericKeys, [number, number]> = {
   exposure: [0.3, 2.5],
   civ: [0, 6],
   city: [0, 1],
+  cityGridScale: [0.4, 2],
   orbital: [0, 1],
   volcanoes: [0, 1],
   volcanism: [0, 1],
@@ -422,6 +451,11 @@ export interface ShapeParams {
   warp: number;
   terraces: number;
   craters: number;
+  mareBasins?: number;
+  oceanShelves?: number;
+  glacialRelief?: number;
+  calderaRelief?: number;
+  crystalRelief?: number;
   seaLevel: number;
   hasOcean: boolean;
   moons: number;
@@ -443,6 +477,11 @@ export function shapeParamsOf(p: PlanetParams, maxFrequency: number): ShapeParam
     warp: p.warp,
     terraces: p.terraces,
     craters: p.craters,
+    mareBasins: p.mareBasins,
+    oceanShelves: p.oceanShelves,
+    glacialRelief: p.glacialRelief,
+    calderaRelief: p.calderaRelief,
+    crystalRelief: p.crystalRelief,
     seaLevel: p.seaLevel,
     hasOcean: p.liquid !== 'none',
     moons: p.moons,

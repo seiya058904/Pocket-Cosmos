@@ -86,7 +86,6 @@ const handlers: UIHandlers = {
   onSetting: (key, value) => {
     (settings as unknown as Record<string, unknown>)[key] = value;
     saveSettings(settings);
-    if (key === 'quality') stage.setQuality(settings.quality);
     flow.onSettingsChanged();
   },
   onExportSave: () => {
@@ -99,12 +98,13 @@ const handlers: UIHandlers = {
     ui.toast('存档已导出');
   },
   onImportSave: (text) => {
-    if (game.importSave(text)) location.reload();
-    else ui.toast('无法读取这个存档文件');
+    const result = game.importSave(text);
+    if (result === 'ok') location.reload();
+    else ui.toast(result === 'storage' ? '无法保存导入进度，当前进度已保留' : '无法读取这个存档文件');
   },
   onResetSave: () => {
-    game.resetSave();
-    location.reload();
+    if (game.resetSave()) location.reload();
+    else ui.toast('无法重置存档，当前进度已保留');
   },
   getSettings: () => settings,
 };
@@ -133,9 +133,11 @@ void flow.start().then(() => {
 // Offline support in production builds. A new version installs in the background and takes over
 // on the next launch (never mid-session, so lazy chunks always match the running build).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
+  const registerServiceWorker = () => {
     navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker registration failed', err));
-  });
+  };
+  if (document.readyState === 'complete') registerServiceWorker();
+  else window.addEventListener('load', registerServiceWorker, { once: true });
 }
 
 declare global {

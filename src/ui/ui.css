@@ -1,37 +1,85 @@
 /*
  * Pocket Cosmos UI. Visual language: an antique star chart and an astronomer's instruments —
- * deep chart-blue, engraved brass numerals and dials, and one cinnabar appraisal seal.
+ * deep chart-blue, warm ivory type, engraved brass controls and one cinnabar appraisal seal.
  * The celestial body is always the subject; the UI frames it from the edges.
+ *
+ * Every duration and easing comes from the motion tokens below (tests/motion-tokens.test.ts fails
+ * on raw values elsewhere). Grade colours and the cinnabar ink are set from widgets.ts at startup.
  */
+
+/* @tokens */
 :root {
-  --abyss: #060918;
-  --chart: rgba(13, 20, 48, 0.74);
+  /* motion: same values as DUR / EASE_CURVES in src/stage/Timeline.ts */
+  --dur-instant: 120ms;
+  --dur-quick: 200ms;
+  --dur-base: 320ms;
+  --dur-slow: 480ms;
+  --dur-scene: 720ms;
+  /* exits: 0.7 × the entrance */
+  --dur-quick-exit: 140ms;
+  --dur-base-exit: 224ms;
+  --dur-slow-exit: 336ms;
+  --dur-scene-exit: 504ms;
+  /* ambient loop (the loader's orbit mark) */
+  --dur-orbit: 9s;
+  --dur-none: 0ms;
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.3, 0.65, 0.8, 1);
+  --ease-inout: cubic-bezier(0.37, 0, 0.63, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* 1 = travel with transitions; 0 under reduced motion (fades stay, movement goes) */
+  --motion-dist: 1;
+}
+/* @end-tokens */
+
+:root {
+  /* colour */
+  --abyss: #05060c;
+  --chart: rgba(13, 20, 48, 0.76);
   --chart-solid: #0d1430;
+  --ivory: #ede6d6;
+  --mist: rgba(237, 230, 214, 0.62);
+  --mist-dim: rgba(237, 230, 214, 0.4);
+  --hairline: rgba(237, 230, 214, 0.1);
+  --hairline-strong: rgba(237, 230, 214, 0.12);
   --brass: #d9bc82;
+  --brass-bright: #e7cd96;
   --brass-soft: rgba(217, 188, 130, 0.42);
-  --brass-faint: rgba(217, 188, 130, 0.16);
-  --star: #edf0f8;
-  --mist: #9098b8;
-  --mist-dim: rgba(144, 152, 184, 0.55);
-  --cinnabar: #cf4436;
-  --g0: #a9b6c6;
-  --g1: #86d4b4;
-  --g2: #78a8ff;
-  --g3: #b991ff;
-  --g4: #f2c46d;
+  --brass-wash: rgba(217, 188, 130, 0.12);
+  --press: rgba(237, 230, 214, 0.08);
   --accent: var(--brass);
 
+  /* type */
   --font-ui: 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --font-name: 'Songti SC', 'STSong', 'Source Han Serif SC', 'Noto Serif SC', 'Source Han Serif', 'KaiTi', 'STKaiti', serif;
   --font-num: 'Bahnschrift', 'DIN Alternate', 'DIN Condensed', 'Roboto Condensed', 'Segoe UI', system-ui, sans-serif;
+  --fs-caption: 12px;
+  --fs-small: 13px;
+  --fs-body: 15px;
+  --fs-title: 17px;
+  --fs-heading: 21px;
+  --fs-display-s: 28px;
+  --fs-display: 40px;
+  --fs-hero: 56px;
+  --track-body: 0.02em;
+  --track-label: 0.04em;
+  --track-caps: 0.12em;
+  --track-display: 0.24em;
 
+  /* space */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --edge: clamp(16px, 3.2vw, 36px);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  --shift: calc(12px * var(--motion-dist));
 }
 
 * {
@@ -44,11 +92,11 @@ body {
   height: 100%;
   overflow: hidden;
   background: var(--abyss);
-  color: var(--star);
+  color: var(--ivory);
   font-family: var(--font-ui);
-  font-size: 15px;
+  font-size: var(--fs-body);
   line-height: 1.55;
-  letter-spacing: 0.02em;
+  letter-spacing: var(--track-body);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
@@ -64,7 +112,7 @@ body {
 .stage-canvas {
   display: block;
   opacity: 0;
-  transition: opacity 1.6s var(--ease-out);
+  transition: opacity var(--dur-scene) var(--ease-standard);
 }
 
 body.ready .stage-canvas {
@@ -99,7 +147,7 @@ body.ready .stage-canvas {
 .body-name {
   font-family: var(--font-name);
   font-weight: 400;
-  letter-spacing: 0.18em;
+  letter-spacing: var(--track-caps);
   line-height: 1.15;
 }
 
@@ -107,7 +155,8 @@ body.ready .stage-canvas {
   color: var(--mist);
 }
 
-/* ---------- buttons: engraved instrument plates ---------- */
+/* ---------- buttons: engraved instrument plates ----------
+ * Press is immediate (instant, standard), release springs back (base, spring). */
 
 .btn {
   --cut: 7px;
@@ -120,14 +169,18 @@ body.ready .stage-canvas {
   padding: 0 1.4em;
   border: 0;
   background: none;
-  color: var(--star);
+  color: var(--ivory);
   font: inherit;
-  font-size: 15px;
-  letter-spacing: 0.24em;
-  text-indent: 0.24em;
+  font-size: var(--fs-body);
+  letter-spacing: var(--track-caps);
+  text-indent: var(--track-caps);
   cursor: pointer;
   clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
-  transition: color 0.25s, background-color 0.25s, transform 0.18s var(--ease-out);
+  transition:
+    color var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard),
+    opacity var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-spring);
 }
 
 .btn::before {
@@ -137,7 +190,7 @@ body.ready .stage-canvas {
   border: 1px solid var(--brass-soft);
   clip-path: inherit;
   pointer-events: none;
-  transition: border-color 0.25s;
+  transition: border-color var(--dur-quick) var(--ease-standard);
 }
 
 .btn::after {
@@ -155,15 +208,16 @@ body.ready .stage-canvas {
     linear-gradient(315deg, var(--band)) bottom right / var(--cut) var(--cut) no-repeat;
 }
 
-.btn:hover {
-  background-color: var(--brass-faint);
-}
-
 .btn:active {
+  background-color: var(--brass-wash);
   transform: scale(0.97);
+  transition-duration: var(--dur-instant);
+  transition-timing-function: var(--ease-standard);
 }
 
-.btn:focus-visible {
+.btn:focus-visible,
+.text-btn:focus-visible,
+.icon-btn:focus-visible {
   outline: 2px solid var(--brass);
   outline-offset: 3px;
 }
@@ -179,12 +233,13 @@ body.ready .stage-canvas {
   display: none;
 }
 
-.btn.primary:hover {
-  background-color: #e7cd96;
+.btn.primary:active {
+  background-color: var(--brass-bright);
 }
 
 .btn[disabled] {
   opacity: 0.38;
+  cursor: default;
   pointer-events: none;
 }
 
@@ -196,24 +251,31 @@ body.ready .stage-canvas {
 }
 
 .text-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   border: 0;
   background: none;
   color: var(--mist);
   font: inherit;
-  letter-spacing: 0.16em;
-  padding: 10px 6px;
+  letter-spacing: var(--track-label);
+  padding: 0 var(--sp-2);
   cursor: pointer;
-  transition: color 0.2s;
+  box-shadow: inset 0 -1px 0 transparent;
+  transition:
+    color var(--dur-quick) var(--ease-standard),
+    opacity var(--dur-quick) var(--ease-standard),
+    box-shadow var(--dur-quick) var(--ease-standard);
 }
 
-.text-btn:hover,
 .text-btn[aria-pressed='true'] {
-  color: var(--star);
+  color: var(--ivory);
+  box-shadow: inset 0 -1px 0 var(--brass);
 }
 
-.text-btn:focus-visible {
-  outline: 2px solid var(--brass);
-  outline-offset: 2px;
+.text-btn:active {
+  opacity: 0.6;
+  transition-duration: var(--dur-instant);
 }
 
 .icon-btn {
@@ -226,17 +288,73 @@ body.ready .stage-canvas {
   color: var(--mist);
   cursor: pointer;
   border-radius: 50%;
-  transition: color 0.2s, background-color 0.2s;
+  transition:
+    color var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-spring);
 }
 
-.icon-btn:hover {
-  color: var(--star);
-  background-color: rgba(237, 240, 248, 0.06);
+.icon-btn:active {
+  color: var(--ivory);
+  background-color: var(--press);
+  transform: scale(0.92);
+  transition-duration: var(--dur-instant);
+  transition-timing-function: var(--ease-standard);
 }
 
 .icon-btn svg {
   width: 22px;
   height: 22px;
+}
+
+/* Hover only where a pointer can hover (no sticky hover after a tap). */
+@media (hover: hover) {
+  .btn:hover {
+    background-color: var(--brass-wash);
+  }
+
+  .btn.primary:hover {
+    background-color: var(--brass-bright);
+  }
+
+  .text-btn:hover {
+    color: var(--ivory);
+  }
+
+  .icon-btn:hover {
+    color: var(--ivory);
+    background-color: var(--press);
+  }
+}
+
+/* ---------- regions that come and go ----------
+ * Hidden regions are also `inert` (set by UI.ts): out of the tab order and the a11y tree.
+ * Entrances use the region's own transition; exits are shorter and accelerate away. */
+
+.region {
+  transition:
+    opacity var(--dur-slow) var(--ease-standard),
+    transform var(--dur-slow) var(--ease-standard);
+}
+
+.is-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition-duration: var(--dur-base-exit) !important;
+  transition-delay: var(--dur-none) !important;
+  transition-timing-function: var(--ease-exit) !important;
+}
+
+.is-hidden * {
+  pointer-events: none !important;
+}
+
+.slide-down.is-hidden {
+  transform: translateX(-50%) translateY(var(--shift)) !important;
+}
+
+.slide-up.is-hidden {
+  transform: translateY(calc(var(--shift) * -1)) !important;
 }
 
 /* ---------- HUD ---------- */
@@ -249,33 +367,29 @@ body.ready .stage-canvas {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out);
+  gap: var(--sp-4);
 }
 
 .wordmark {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.6em;
-  color: var(--star);
+  color: var(--ivory);
 }
 
 .wordmark .zh {
   font-family: var(--font-name);
-  font-size: 19px;
-  letter-spacing: 0.42em;
+  font-size: var(--fs-title);
+  letter-spacing: var(--track-display);
 }
 
 .wordmark .orbit-mark {
   width: 22px;
   height: 22px;
-  align-self: center;
   color: var(--brass);
 }
 
 .back-link {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
 }
 
@@ -287,15 +401,24 @@ body.ready .stage-canvas {
 .balance {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
+}
+
+/* The settings button steps aside during cinematics (quality can't change mid-sequence). */
+.balance .settings-btn {
+  transition:
+    opacity var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-spring);
 }
 
 .stardust {
   display: inline-flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--sp-2);
   color: var(--brass);
-  font-size: 22px;
+  font-size: var(--fs-heading);
   line-height: 1;
 }
 
@@ -306,12 +429,12 @@ body.ready .stage-canvas {
 }
 
 .stardust.bump {
-  animation: bump 0.32s var(--ease-out);
+  animation: bump var(--dur-base) var(--ease-standard);
 }
 
 @keyframes bump {
   40% {
-    transform: scale(1.12);
+    transform: scale(1.1);
     color: #fff3d8;
   }
 }
@@ -326,9 +449,8 @@ body.ready .stage-canvas {
   width: min(560px, calc(100vw - var(--edge) * 2));
   display: grid;
   justify-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   text-align: center;
-  transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out);
 }
 
 .pod-picker .tier-row {
@@ -339,16 +461,16 @@ body.ready .stage-canvas {
 
 .pod-picker .tier-name {
   min-width: 9em;
-  font-size: 21px;
-  letter-spacing: 0.3em;
-  text-indent: 0.3em;
+  font-size: var(--fs-heading);
+  letter-spacing: var(--track-display);
+  text-indent: var(--track-display);
 }
 
 .pod-picker .tier-desc {
   min-height: 1.55em;
   color: var(--mist);
-  font-size: 13.5px;
-  letter-spacing: 0.08em;
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-label);
 }
 
 .pod-picker .tier-dots {
@@ -361,7 +483,7 @@ body.ready .stage-canvas {
   height: 6px;
   border: 1px solid var(--brass-soft);
   transform: rotate(45deg);
-  transition: background-color 0.3s;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .pod-picker .tier-dots span.on {
@@ -377,13 +499,15 @@ body.ready .stage-canvas {
   margin-top: 6px;
   min-width: 13em;
   min-height: 50px;
-  font-size: 17px;
+  font-size: var(--fs-title);
 }
 
+/* Always one line tall, so the picker never changes height between tiers. */
 .pod-picker .lock-note {
+  min-height: 1.55em;
   color: var(--mist);
-  font-size: 13.5px;
-  letter-spacing: 0.08em;
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-label);
 }
 
 .corner {
@@ -391,8 +515,7 @@ body.ready .stage-canvas {
   bottom: calc(var(--safe-bottom) + var(--edge) * 0.8);
   display: flex;
   align-items: center;
-  gap: 4px;
-  transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out);
+  gap: var(--sp-1);
 }
 
 .corner.left {
@@ -401,6 +524,7 @@ body.ready .stage-canvas {
 
 .corner.right {
   right: calc(var(--safe-right) + var(--edge) * 0.7);
+  font-size: var(--fs-small);
 }
 
 .museum-link .count {
@@ -418,17 +542,24 @@ body.ready .stage-canvas {
   right: calc(var(--safe-right) + var(--edge));
   transform: translateY(-50%);
   width: min(380px, 34vw);
-  padding: 26px 28px 24px;
+  padding: 26px 28px var(--sp-5);
   background: var(--chart);
   backdrop-filter: blur(14px) saturate(1.1);
   -webkit-backdrop-filter: blur(14px) saturate(1.1);
-  box-shadow: inset 0 0 0 1px var(--brass-faint);
-  transition: opacity 0.7s var(--ease-out), transform 0.7s var(--ease-out);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  /* The card arrives as the camera settles onto the body. */
+  transition:
+    opacity var(--dur-scene) var(--ease-emphasized) var(--dur-quick),
+    transform var(--dur-scene) var(--ease-emphasized) var(--dur-quick);
+}
+
+.label.is-hidden {
+  transform: translateY(-50%) translateX(calc(var(--shift) * 1.5)) !important;
 }
 
 .label .serial {
   color: var(--mist);
-  font-size: 13px;
+  font-size: var(--fs-small);
 }
 
 .label .head {
@@ -438,14 +569,14 @@ body.ready .stage-canvas {
 }
 
 .label .name {
-  margin: 8px 0 4px;
-  font-size: 40px;
+  margin: var(--sp-2) 0 var(--sp-1);
+  font-size: var(--fs-display);
 }
 
 .label .kind {
   color: var(--mist);
-  font-size: 14px;
-  letter-spacing: 0.22em;
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-caps);
 }
 
 .label .seal-slot {
@@ -459,8 +590,8 @@ body.ready .stage-canvas {
 .label .dials {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 22px 0 12px;
+  gap: var(--sp-2);
+  margin: 22px 0 var(--sp-3);
 }
 
 .dial {
@@ -477,7 +608,7 @@ body.ready .stage-canvas {
 
 .dial .track {
   fill: none;
-  stroke: var(--brass-faint);
+  stroke: var(--hairline-strong);
   stroke-width: 3;
 }
 
@@ -494,13 +625,13 @@ body.ready .stage-canvas {
 }
 
 .dial .needle {
-  stroke: var(--star);
+  stroke: var(--ivory);
   stroke-width: 1.5;
   stroke-linecap: round;
 }
 
 .dial .value {
-  font-size: 22px;
+  font-size: var(--fs-heading);
   line-height: 1;
   margin-top: -12px;
 }
@@ -517,15 +648,15 @@ body.ready .stage-canvas {
 
 .dial.na .value {
   color: var(--mist);
-  font-size: 17px;
+  font-size: var(--fs-title);
   margin-top: -9px;
 }
 
 .dial .caption {
   color: var(--mist);
-  font-size: 12.5px;
-  letter-spacing: 0.3em;
-  text-indent: 0.3em;
+  font-size: var(--fs-caption);
+  letter-spacing: var(--track-display);
+  text-indent: var(--track-display);
 }
 
 .facts {
@@ -539,14 +670,14 @@ body.ready .stage-canvas {
   display: grid;
   grid-template-columns: 3.2em 1fr;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--sp-3);
   margin: 0;
 }
 
 .fact dt {
   color: var(--mist);
-  font-size: 13px;
-  letter-spacing: 0.3em;
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-caps);
 }
 
 .fact dd {
@@ -563,7 +694,7 @@ body.ready .stage-canvas {
 .civ-scale i {
   width: 12px;
   height: 4px;
-  background: var(--brass-faint);
+  background: var(--hairline-strong);
 }
 
 .civ-scale i.on {
@@ -596,26 +727,26 @@ body.ready .stage-canvas {
   align-items: baseline;
   justify-content: space-between;
   margin: 20px 0 18px;
-  padding-top: 16px;
-  box-shadow: 0 -1px 0 var(--brass-faint);
+  padding-top: var(--sp-4);
+  box-shadow: 0 -1px 0 var(--hairline);
 }
 
 .value-row .caption {
   color: var(--mist);
-  letter-spacing: 0.3em;
-  font-size: 13px;
+  letter-spacing: var(--track-caps);
+  font-size: var(--fs-small);
 }
 
 .value-row .amount {
   color: var(--brass);
-  font-size: 34px;
+  font-size: var(--fs-display-s);
   line-height: 1;
 }
 
 .value-row .amount .glyph {
   width: 16px;
   height: 16px;
-  margin-right: 8px;
+  margin-right: var(--sp-2);
   vertical-align: 0.12em;
 }
 
@@ -627,8 +758,10 @@ body.ready .stage-canvas {
 
 .label .reveal-item {
   opacity: 0;
-  transform: translateY(6px);
-  transition: opacity 0.5s var(--ease-out), transform 0.5s var(--ease-out);
+  transform: translateY(calc(var(--shift) * 0.5));
+  transition:
+    opacity var(--dur-slow) var(--ease-standard),
+    transform var(--dur-slow) var(--ease-standard);
 }
 
 .label .reveal-item.shown {
@@ -643,11 +776,14 @@ body.ready .stage-canvas {
   height: 100%;
   opacity: 0;
   transform: scale(1.8) rotate(-8deg);
-  filter: drop-shadow(0 0 0 transparent);
+}
+
+.seal .ink {
+  fill: var(--cinnabar, #cf4436);
 }
 
 .seal.stamped {
-  animation: stamp 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.15) forwards;
+  animation: stamp var(--dur-slow) var(--ease-emphasized) forwards;
 }
 
 @keyframes stamp {
@@ -678,13 +814,13 @@ body.ready .stage-canvas {
   top: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   white-space: nowrap;
-  font-size: 13px;
-  letter-spacing: 0.14em;
-  color: var(--star);
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-label);
+  color: var(--ivory);
   opacity: 0;
-  transition: opacity 0.45s var(--ease-out);
+  transition: opacity var(--dur-base) var(--ease-standard);
   will-change: transform;
 }
 
@@ -708,7 +844,8 @@ body.ready .stage-canvas {
 .pin .stem {
   width: 26px;
   height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
+  background: var(--accent);
+  opacity: 0.6;
   flex: none;
 }
 
@@ -719,10 +856,6 @@ body.ready .stage-canvas {
 
 .pin.flip {
   flex-direction: row-reverse;
-}
-
-.pin.flip .stem {
-  background: linear-gradient(270deg, var(--accent), transparent);
 }
 
 /* ---------- museum ---------- */
@@ -736,18 +869,17 @@ body.ready .stage-canvas {
   align-items: center;
   gap: 18px;
   white-space: nowrap;
-  transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out);
 }
 
 .museum-bar .title {
   font-family: var(--font-name);
-  font-size: 19px;
-  letter-spacing: 0.42em;
+  font-size: var(--fs-title);
+  letter-spacing: var(--track-display);
 }
 
 .museum-bar .stats {
   color: var(--mist);
-  font-size: 13.5px;
+  font-size: var(--fs-small);
 }
 
 .museum-bar .stats .num {
@@ -766,32 +898,52 @@ body.ready .stage-canvas {
   inset: 0;
 }
 
+/* The outer plaque is placed every frame by script (transform + opacity, no transition); the
+ * card inside owns the entrance and exit, so the two never fight. */
 .plaque {
   position: absolute;
   left: 0;
   top: 0;
+  transform-origin: 50% 0;
+  will-change: transform, opacity;
+}
+
+.plaque-card {
   display: grid;
   justify-items: center;
   gap: 2px;
   text-align: center;
-  transform-origin: 50% 0;
-  transition: opacity 0.4s var(--ease-out);
-  will-change: transform, opacity;
+  animation: plaque-in var(--dur-slow) var(--ease-standard) both;
+  transition:
+    opacity var(--dur-base-exit) var(--ease-exit),
+    transform var(--dur-base-exit) var(--ease-exit);
+}
+
+.plaque.out .plaque-card {
+  opacity: 0;
+  transform: translateY(calc(var(--shift) * 0.5));
+}
+
+@keyframes plaque-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--shift) * 0.5));
+  }
 }
 
 .plaque .name {
   font-family: var(--font-name);
-  font-size: 17px;
-  letter-spacing: 0.2em;
-  text-indent: 0.2em;
+  font-size: var(--fs-title);
+  letter-spacing: var(--track-caps);
+  text-indent: var(--track-caps);
 }
 
 .plaque .meta {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   align-items: center;
   color: var(--mist);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .plaque .grade-chip {
@@ -805,9 +957,8 @@ body.ready .stage-canvas {
   bottom: calc(var(--safe-bottom) + var(--edge) * 1.1);
   transform: translateX(-50%);
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   white-space: nowrap;
-  transition: opacity 0.5s var(--ease-out), transform 0.5s var(--ease-out);
 }
 
 .museum-empty {
@@ -820,11 +971,18 @@ body.ready .stage-canvas {
   gap: 18px;
   justify-items: center;
   color: var(--mist);
+  transition:
+    opacity var(--dur-slow) var(--ease-standard) var(--dur-quick),
+    transform var(--dur-slow) var(--ease-standard) var(--dur-quick);
+}
+
+.museum-empty.is-hidden {
+  transform: translate(-50%, calc(-50% + var(--shift) * 0.5)) !important;
 }
 
 .museum-empty p {
   margin: 0;
-  letter-spacing: 0.12em;
+  letter-spacing: var(--track-label);
 }
 
 /* ---------- hints, toasts, sheets ---------- */
@@ -835,11 +993,11 @@ body.ready .stage-canvas {
   top: calc(var(--safe-top) + 18%);
   transform: translateX(-50%);
   color: var(--mist);
-  font-size: 13.5px;
-  letter-spacing: 0.2em;
-  text-indent: 0.2em;
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-caps);
+  text-indent: var(--track-caps);
   white-space: nowrap;
-  transition: opacity 0.8s var(--ease-out);
+  transition: opacity var(--dur-slow) var(--ease-standard);
 }
 
 /* Hints never sit on the subject: above the picker in the observatory, under the body while appraising. */
@@ -848,7 +1006,8 @@ body.ready .stage-canvas {
   bottom: var(--hint-bottom, 32%);
 }
 
-#ui[data-mode='appraisal'] .hint {
+#ui[data-mode='appraisal'] .hint,
+#ui[data-mode='inspect'] .hint {
   top: auto;
   bottom: calc(var(--safe-bottom) + 4.5%);
 }
@@ -859,7 +1018,7 @@ body.ready .stage-canvas {
   top: calc(var(--safe-top) + 74px);
   transform: translateX(-50%);
   display: grid;
-  gap: 8px;
+  gap: var(--sp-2);
   justify-items: center;
 }
 
@@ -868,22 +1027,25 @@ body.ready .stage-canvas {
   background: var(--chart);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px var(--brass-faint);
-  letter-spacing: 0.1em;
-  font-size: 14px;
-  animation: toast-in 0.45s var(--ease-out);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  letter-spacing: var(--track-label);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  animation: toast-in var(--dur-base) var(--ease-standard);
+  transition:
+    opacity var(--dur-base-exit) var(--ease-exit),
+    transform var(--dur-base-exit) var(--ease-exit);
 }
 
 .toast.out {
   opacity: 0;
-  transform: translateY(-6px);
-  transition: opacity 0.4s, transform 0.4s;
+  transform: translateY(calc(var(--shift) * -0.5));
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translateY(calc(var(--shift) * -0.6));
   }
 }
 
@@ -893,10 +1055,10 @@ body.ready .stage-canvas {
   left: 50%;
   transform: translateX(-50%);
   color: var(--mist-dim);
-  font-size: 12.5px;
-  letter-spacing: 0.24em;
-  text-indent: 0.24em;
-  transition: opacity 0.6s;
+  font-size: var(--fs-caption);
+  letter-spacing: var(--track-caps);
+  text-indent: var(--track-caps);
+  transition: opacity var(--dur-slow) var(--ease-standard);
 }
 
 .title-card {
@@ -913,43 +1075,53 @@ body.ready .stage-canvas {
 
 .title-card .found {
   color: var(--mist);
-  font-size: 13px;
-  letter-spacing: 0.5em;
-  text-indent: 0.5em;
+  font-size: var(--fs-small);
+  letter-spacing: var(--track-display);
+  text-indent: var(--track-display);
 }
 
 .title-card .name {
-  font-size: clamp(40px, 6vw, 64px);
+  font-size: var(--fs-hero);
+  letter-spacing: var(--track-display);
+  text-indent: var(--track-display);
 }
 
 .title-card .kind {
   color: var(--accent);
-  letter-spacing: 0.4em;
-  text-indent: 0.4em;
-  font-size: 14px;
+  letter-spacing: var(--track-display);
+  text-indent: var(--track-display);
+  font-size: var(--fs-small);
 }
 
 .title-card > * {
   opacity: 0;
-  transform: translateY(10px);
+  transform: translateY(calc(var(--shift) * 0.8));
   filter: blur(6px);
-  transition: opacity 1s var(--ease-out), transform 1s var(--ease-out), filter 1s var(--ease-out);
+  transition:
+    opacity var(--dur-base-exit) var(--ease-exit),
+    transform var(--dur-base-exit) var(--ease-exit),
+    filter var(--dur-base-exit) var(--ease-exit);
 }
 
 .title-card.shown > * {
   opacity: 1;
   transform: none;
   filter: none;
+  transition:
+    opacity var(--dur-scene) var(--ease-emphasized),
+    transform var(--dur-scene) var(--ease-emphasized),
+    filter var(--dur-scene) var(--ease-emphasized);
 }
 
 .title-card.shown > *:nth-child(2) {
-  transition-delay: 0.15s;
+  transition-delay: var(--dur-instant);
 }
 
 .title-card.shown > *:nth-child(3) {
-  transition-delay: 0.35s;
+  transition-delay: var(--dur-base);
 }
 
+/* Modal sheets (settings) and the codex: emphasized entrance, quicker exit (.closing). */
 .sheet {
   position: absolute;
   inset: 0;
@@ -958,36 +1130,82 @@ body.ready .stage-canvas {
   background: rgba(4, 6, 16, 0.55);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  animation: fade-in 0.35s var(--ease-out);
+  animation: fade-in var(--dur-base) var(--ease-standard);
 }
 
 .sheet .panel {
   width: min(420px, calc(100vw - 32px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
   padding: 26px 28px;
   background: var(--chart-solid);
-  box-shadow: inset 0 0 0 1px var(--brass-faint);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
   display: grid;
-  gap: 16px;
+  gap: var(--sp-4);
+  animation: panel-in var(--dur-slow) var(--ease-emphasized);
+}
+
+.sheet.closing,
+.codex.closing {
+  animation: fade-out var(--dur-base-exit) var(--ease-exit) forwards;
+  pointer-events: none !important;
+}
+
+.sheet.closing .panel {
+  animation: panel-out var(--dur-base-exit) var(--ease-exit) forwards;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--shift)) scale(0.98);
+  }
+}
+
+@keyframes panel-out {
+  to {
+    opacity: 0;
+    transform: translateY(calc(var(--shift) * 0.5)) scale(0.99);
+  }
+}
+
+.sheet .panel:focus {
+  outline: none;
 }
 
 .sheet h2 {
   margin: 0;
   font-family: var(--font-name);
   font-weight: 400;
-  font-size: 22px;
-  letter-spacing: 0.3em;
+  font-size: var(--fs-heading);
+  letter-spacing: var(--track-display);
 }
 
 .setting-row {
   display: grid;
   grid-template-columns: 5em 1fr auto;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
+}
+
+.setting-row .note {
+  color: var(--mist);
+  font-size: var(--fs-small);
 }
 
 .setting-row input[type='range'] {
   accent-color: var(--brass);
   width: 100%;
+}
+
+.setting-row input[type='range']:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 4px;
+}
+
+.setting-row [role='group'] .text-btn[disabled] {
+  opacity: 0.38;
+  pointer-events: none;
 }
 
 @keyframes fade-in {
@@ -996,21 +1214,10 @@ body.ready .stage-canvas {
   }
 }
 
-.is-hidden {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-.is-hidden * {
-  pointer-events: none !important;
-}
-
-.slide-down.is-hidden {
-  transform: translateX(-50%) translateY(16px) !important;
-}
-
-.slide-up.is-hidden {
-  transform: translateY(-12px) !important;
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
 }
 
 /* ---------- loader ---------- */
@@ -1022,7 +1229,7 @@ body.ready .stage-canvas {
   display: grid;
   place-items: center;
   background: var(--abyss);
-  transition: opacity 1.2s var(--ease-out);
+  transition: opacity var(--dur-slow) var(--ease-exit);
 }
 
 #loader.done {
@@ -1035,16 +1242,16 @@ body.ready .stage-canvas {
   justify-items: center;
   gap: 18px;
   color: var(--mist);
-  letter-spacing: 0.4em;
-  text-indent: 0.4em;
-  font-size: 13px;
+  letter-spacing: var(--track-display);
+  text-indent: var(--track-display);
+  font-size: var(--fs-small);
 }
 
 #loader svg {
   width: 56px;
   height: 56px;
   color: var(--brass);
-  animation: spin 9s linear infinite;
+  animation: spin var(--dur-orbit) linear infinite;
 }
 
 @keyframes spin {
@@ -1057,7 +1264,8 @@ body.ready .stage-canvas {
 
 @media (max-width: 760px), (max-aspect-ratio: 4/5) {
   /* The label card covers the lower half on narrow screens: the hint sits just above it. */
-  #ui[data-mode='appraisal'] .hint {
+  #ui[data-mode='appraisal'] .hint,
+  #ui[data-mode='inspect'] .hint {
     top: auto;
     bottom: var(--hint-bottom, 58%);
   }
@@ -1069,9 +1277,13 @@ body.ready .stage-canvas {
     bottom: 0;
     transform: none;
     width: 100%;
-    padding: 18px 20px calc(16px + var(--safe-bottom));
+    padding: 18px 20px calc(var(--sp-4) + var(--safe-bottom));
     max-height: 56vh;
     overflow-y: auto;
+  }
+
+  .label.is-hidden {
+    transform: translateY(calc(var(--shift) * 2)) !important;
   }
 
   .label .head {
@@ -1079,7 +1291,7 @@ body.ready .stage-canvas {
   }
 
   .label .name {
-    font-size: 30px;
+    font-size: var(--fs-display-s);
   }
 
   .label .seal-slot {
@@ -1088,16 +1300,15 @@ body.ready .stage-canvas {
   }
 
   .label .dials {
-    margin: 12px 0 6px;
+    margin: var(--sp-3) 0 6px;
   }
 
   .value-row {
-    margin: 12px 0;
+    margin: var(--sp-3) 0;
   }
 
   .wordmark .zh {
-    font-size: 16px;
-    letter-spacing: 0.3em;
+    font-size: var(--fs-body);
   }
 
   .museum-bar .stats {
@@ -1107,13 +1318,8 @@ body.ready .stage-canvas {
   /* Title row, then the filters on their own row (they don't fit beside it on a phone). */
   .museum-bar {
     flex-wrap: wrap;
-    row-gap: 10px;
+    row-gap: 2px;
     column-gap: 14px;
-  }
-
-  .museum-bar .title {
-    font-size: 17px;
-    letter-spacing: 0.3em;
   }
 
   .museum-bar .filters {
@@ -1128,10 +1334,33 @@ body.ready .stage-canvas {
   }
 }
 
+/* Reduced motion: fades stay (they carry state), travel and bounce go. Script calms the 3D side. */
 @media (prefers-reduced-motion: reduce) {
-  * {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+  /* @tokens */
+  :root {
+    --motion-dist: 0;
+    --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  /* @end-tokens */
+
+  .seal.stamped {
+    animation-name: fade-in;
+    transform: rotate(-4deg);
+    opacity: 1;
+  }
+
+  .stardust.bump,
+  #loader svg {
+    animation: none;
+  }
+
+  .btn:active,
+  .icon-btn:active {
+    transform: none;
+  }
+
+  .title-card > * {
+    filter: none;
   }
 }
 
@@ -1141,11 +1370,27 @@ body.ready .stage-canvas {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  background: rgba(5, 8, 22, 0.86);
+  background: rgba(5, 8, 22, 0.88);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  animation: fade-in 0.4s var(--ease-out);
+  animation: fade-in var(--dur-base) var(--ease-standard);
   padding: calc(var(--safe-top) + 28px) calc(var(--safe-right) + var(--edge)) calc(var(--safe-bottom) + 40px) calc(var(--safe-left) + var(--edge));
+}
+
+.codex:focus {
+  outline: none;
+}
+
+.codex > section {
+  animation: plaque-in var(--dur-slow) var(--ease-emphasized) both;
+}
+
+.codex > section:nth-of-type(2) {
+  animation-delay: calc(var(--dur-instant) * 0.5);
+}
+
+.codex > section:nth-of-type(n + 3) {
+  animation-delay: var(--dur-instant);
 }
 
 /* The head stays pinned so 关闭 is always in reach on a long atlas (phones have no Esc). */
@@ -1160,21 +1405,22 @@ body.ready .stage-canvas {
   flex-wrap: wrap;
   max-width: 1080px;
   margin: -14px auto 14px;
-  padding: 14px 0 12px;
-  background: linear-gradient(rgba(5, 8, 22, 0.97) 78%, rgba(5, 8, 22, 0));
+  padding: 14px 0 var(--sp-3);
+  background: rgb(5, 8, 22);
+  box-shadow: 0 1px 0 var(--hairline);
 }
 
 .codex h2 {
   margin: 0;
   font-family: var(--font-name);
   font-weight: 400;
-  font-size: 26px;
-  letter-spacing: 0.4em;
+  font-size: var(--fs-heading);
+  letter-spacing: var(--track-display);
 }
 
 .codex .progress {
   color: var(--mist);
-  font-size: 13.5px;
+  font-size: var(--fs-small);
 }
 
 .codex .progress .num {
@@ -1192,11 +1438,11 @@ body.ready .stage-canvas {
 }
 
 .codex h3 {
-  margin: 0 0 12px;
+  margin: 0 0 var(--sp-3);
   font-weight: 400;
-  font-size: 14px;
+  font-size: var(--fs-small);
   color: var(--mist);
-  letter-spacing: 0.32em;
+  letter-spacing: var(--track-display);
 }
 
 .codex .plates {
@@ -1209,9 +1455,9 @@ body.ready .stage-canvas {
   display: grid;
   grid-template-columns: 46px 1fr auto;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  box-shadow: inset 0 0 0 1px var(--brass-faint);
+  gap: var(--sp-3);
+  padding: var(--sp-3) 14px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
   background: rgba(13, 20, 48, 0.55);
 }
 
@@ -1236,13 +1482,13 @@ body.ready .stage-canvas {
 
 .plate .title .zh {
   font-family: var(--font-name);
-  font-size: 17px;
-  letter-spacing: 0.16em;
+  font-size: var(--fs-title);
+  letter-spacing: var(--track-caps);
 }
 
 .plate .title .sub {
   color: var(--mist);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1255,9 +1501,9 @@ body.ready .stage-canvas {
 .plate .meta {
   display: grid;
   justify-items: end;
-  gap: 4px;
+  gap: var(--sp-1);
   color: var(--mist);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .plate .meta svg {
@@ -1268,16 +1514,16 @@ body.ready .stage-canvas {
 .codex .trait-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: var(--sp-2) 10px;
 }
 
 .codex .trait-chip {
-  padding: 6px 12px;
-  font-size: 13px;
-  box-shadow: inset 0 0 0 1px var(--brass-faint);
+  padding: 6px var(--sp-3);
+  font-size: var(--fs-small);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
 }
 
 .codex .trait-chip.unseen {
   color: var(--mist-dim);
-  box-shadow: inset 0 0 0 1px rgba(144, 152, 184, 0.18);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }

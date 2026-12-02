@@ -149,6 +149,7 @@ export class RingworldView extends StructureBase {
         uNoiseOff: { value: new THREE.Vector3(...r.noiseOff) },
         uRingW: { value: r.width },
         uSea: { value: (r.seaLevel - 0.5) * 0.9 },
+        uTerrainPattern: { value: r.surfacePattern ? { canals: 1, ridges: 2, islands: 3, rifts: 4 }[r.surfacePattern] : 0 },
         uCloud: { value: r.cloudCover * 0.32 },
         uLife: { value: r.life },
         uCities: { value: r.cities },

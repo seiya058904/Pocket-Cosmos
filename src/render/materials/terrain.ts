@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { COMMON_GLSL } from '../shaders/common';
 import { NOISE_GLSL } from '../shaders/noise';
+import { HEIGHT_FIELD_GLSL } from '../shaders/heightField';
 import type { QualityDefines } from '../quality';
 
 const VERT = /* glsl */ `
@@ -41,9 +42,27 @@ void main() {
 const FRAG = /* glsl */ `
 ${NOISE_GLSL}
 ${COMMON_GLSL}
+${HEIGHT_FIELD_GLSL}
 
 uniform sampler2D uBiomeLUT;
+uniform float uHeightFieldRelief;
+uniform float uRise;
+#ifdef HEIGHT_FIELD
+uniform highp sampler2DArray uMicroTerrain;
+
+float materialGrain(vec3 dir, float layer) {
+  vec3 p = dir * 32.0;
+  vec3 w = pow(abs(dir), vec3(4.0));
+  w /= dot(w, vec3(1.0));
+  return dot(w, vec3(texture(uMicroTerrain, vec3(p.yz, layer)).r,
+                     texture(uMicroTerrain, vec3(p.xz, layer)).r,
+                     texture(uMicroTerrain, vec3(p.xy, layer)).r)) - 0.5;
+}
+#endif
 uniform float uLapse;
+uniform float uMareBasins;
+uniform float uGlacialRelief;
+uniform float uAlienFlora;
 uniform vec3 uSnowColor;
 uniform vec3 uRockColor;
 uniform vec3 uSandColor;
@@ -87,6 +106,22 @@ vec3 heatColor(float h) {
   return vec3(1.0, 0.22, 0.03) * smoothstep(0.0, 0.35, h)
        + vec3(0.0, 0.48, 0.1) * smoothstep(0.3, 0.75, h)
        + vec3(0.0, 0.25, 0.5) * smoothstep(0.7, 1.0, h);
+}
+
+// Combine orthogonal projections with smooth weights: roads never jump to a
+// new coordinate system at a cube edge, and grazing projections vanish.
+vec3 cityPattern(vec2 g, vec2 seed) {
+  vec2 cell = floor(g);
+  vec2 f = fract(g);
+  float hb = hash12(cell + seed);
+  float pixel = length(fwidth(g));
+  float blockEdge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  vec2 district = fract(g * 0.125);
+  float districtEdge = min(min(district.x, 1.0 - district.x), min(district.y, 1.0 - district.y));
+  float street = 1.0 - smoothstep(0.06, 0.09 + min(0.08, pixel), blockEdge);
+  float arterial = 1.0 - smoothstep(0.012, 0.022 + min(0.01, pixel * 0.125), districtEdge);
+  float detail = clamp(1.6 - pixel * 2.2, 0.0, 1.0);
+  return vec3(mix(0.5, hb, detail), max(street, arterial) * detail, arterial * detail);
 }
 
 float hash13(vec3 p) {
@@ -218,9 +253,19 @@ void main() {
   float n2 = snoise(np * 2.9 + 13.0);
   // Extra micro detail fades in as the camera gets close.
   float boost = clamp(uDetailBoost, 0.0, 1.0);
+#ifndef HEIGHT_FIELD
   if (boost > 0.0) n2 = mix(n2, n2 * 0.7 + snoise(np * 8.1 - 3.0) * 0.45, boost);
 #endif
+#endif
   float nd = n1 * 0.65 + n2 * 0.35;
+  vec2 relief = vData.xw;
+#ifdef HEIGHT_FIELD
+  relief = sampleHeightField(dir);
+  // Correct only the residual from the coarse mesh so the silhouette and depth
+  // still belong to the real geometry. Fade the residual with the rising crust.
+  float reliefError = clamp(relief.x - vData.x, -0.16, 0.16);
+  N = perturbNormal(P, N, reliefError * uHeightFieldRelief * uRise);
+#endif
   float slope = 1.0 - max(dot(N, up), 0.0);
 
   vec3 albedo;
@@ -245,7 +290,7 @@ void main() {
   albedo = uMoonColor * 0.62 * mix(1.0, 0.45, mare) * (0.85 + 0.3 * (n1 * 0.5 + 0.5));
   albedo *= 1.0 + vData.w * 0.4;
 #else
-  float h = vData.x;
+  float h = relief.x;
   // Climate follows the final sea level; shores, seabed and caustics follow the water line
   // (the two only differ while the oceans flood in during the formation).
   float landElev = h - uSeaLevel;
@@ -259,7 +304,7 @@ void main() {
   albedo *= 0.9 + 0.2 * (n2 * 0.5 + 0.5);
 
   // Bare rock on steep slopes and mountain ridges.
-  rockAmt = max(smoothstep(0.09, 0.2, slope + nd * 0.03), smoothstep(0.35, 0.85, vData.w + nd * 0.12));
+  rockAmt = max(smoothstep(0.09, 0.2, slope + nd * 0.03), smoothstep(0.35, 0.85, relief.y + nd * 0.12));
 
   if (uVillageCount > 0 && elev > 0.0 && uCivOn > 0.0) {
     vec3 ground;
@@ -269,6 +314,14 @@ void main() {
     albedo = mix(albedo, ground, vg * (1.0 - rockAmt) * uCivOn);
   }
   albedo = mix(albedo, uRockColor * (0.85 + 0.3 * (n1 * 0.5 + 0.5)), rockAmt);
+  if (uMareBasins > 0.001) {
+    // The dry regolith follows the relief, from dark level maria to bright ejecta.
+    float lowland = (1.0 - smoothstep(-0.38, -0.18, h)) * (1.0 - smoothstep(0.012, 0.07, slope));
+    float ejecta = smoothstep(0.1, 0.58, relief.y) * (0.58 + 0.28 * n1);
+    vec3 regolith = mix(uSandColor * 0.82, uRockColor * 0.54, lowland);
+    regolith = mix(regolith, uSandColor * 1.13, ejecta);
+    albedo = mix(albedo, regolith * (0.91 + 0.17 * n2), uMareBasins);
+  }
 
   if (uHasOcean > 0.5) {
 #ifdef FLAT_SHADED
@@ -293,7 +346,10 @@ void main() {
         float warpD = snoise(dir * 2.7 + uSeedOffset * 0.13);
         float crest = 1.0 - abs(snoise(dir * vec3(5.0, 12.0, 5.0) * (uDetailFreq / 21.0) + uSeedOffset * 0.21 + warpD * 0.7));
         float big = pow(crest, 3.0);
-        float ripple = sin(dot(dir, vec3(0.83, 0.21, 0.52)) * 240.0 * (uDetailFreq / 21.0) + warpD * 9.0 + snoise(dir * 23.0) * 2.0);
+        vec3 wind = normalize(vec3(0.83, 0.21, 0.52) + uSeedOffset * 0.012);
+        float bed = dot(dir, wind) + warpD * 0.16 + snoise(dir * 8.7 + uSeedOffset * 0.17) * 0.052;
+        float phase = bed * 230.0 * (uDetailFreq / 21.0);
+        float ripple = sin(phase) * (1.0 - smoothstep(0.85, 2.2, fwidth(phase)));
         albedo *= 1.0 + sandy * (0.22 * big - 0.08 + 0.05 * ripple);
         featBump += sandy * (big * 0.0045 + ripple * 0.0005);
       }
@@ -314,29 +370,38 @@ void main() {
     if (uCity > 0.0) {
       cityMask = uCity * (1.0 - snow) * (1.0 - smoothstep(0.32, 0.6, landElev)) * (1.0 - rockAmt * 0.6) * smoothstep(0.004, 0.02, elev);
       if (cityMask > 0.01) {
-        vec3 ad = abs(dir);
-        vec2 uv = ad.x > ad.y && ad.x > ad.z ? dir.yz / ad.x : (ad.y > ad.z ? dir.xz / ad.y : dir.xy / ad.z);
-        vec2 g = uv * uCityFreq;
-        vec2 cell = floor(g);
-        vec2 f = fract(g);
-        float hb = hash12(cell + uSeedOffset.xy);
-        float street = 1.0 - smoothstep(0.07, 0.11, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
-        vec2 G = fract(uv * uCityFreq * 0.125);
-        float hwy = 1.0 - smoothstep(0.014, 0.024, min(min(G.x, 1.0 - G.x), min(G.y, 1.0 - G.y)));
-        float park = step(hb, 0.06 + 0.12 * smoothstep(0.3, 0.8, moist));
-        vec3 roof = mix(vec3(0.2, 0.21, 0.23), vec3(0.42, 0.4, 0.37), hash12(cell * 1.7 + 3.1));
+        vec3 w = pow(abs(dir), vec3(6.0));
+        w /= dot(w, vec3(1.0));
+        vec3 cityGrid = cityPattern(dir.yz * uCityFreq, uSeedOffset.xy) * w.x
+                    + cityPattern(dir.zx * uCityFreq, uSeedOffset.yz) * w.y
+                    + cityPattern(dir.xy * uCityFreq, uSeedOffset.zx) * w.z;
+        float hb = cityGrid.x;
+        float street = cityGrid.y;
+        float arterial = cityGrid.z;
+        float park = 1.0 - smoothstep(0.07, 0.2 + 0.16 * moist, hb);
+        vec3 roof = mix(vec3(0.2, 0.21, 0.23), vec3(0.42, 0.4, 0.37), hb);
         roof = mix(roof, uSandColor * 0.5, 0.15);
-        float px = length(fwidth(g));
-        float detail = clamp(1.6 - px * 2.2, 0.0, 1.0);
-        vec3 ground = mix(roof * (0.75 + 0.5 * hb), albedo * 0.9, park);
-        ground = mix(ground, vec3(0.13, 0.13, 0.15), max(street, hwy));
-        ground = mix(mix(vec3(0.24, 0.235, 0.23), albedo, 0.12), ground, detail);
+        vec3 ground = mix(roof, albedo * 0.9, park);
+        ground = mix(ground, vec3(0.10, 0.10, 0.13), street);
         albedo = mix(albedo, ground, cityMask);
-        featBump += cityMask * detail * (1.0 - max(street, hwy)) * (1.0 - park) * (0.0003 + 0.0011 * hb);
-        float lit = step(0.22, hb) * (1.0 - park) * (0.45 + 0.55 * hash12(floor(g * 4.0) + 1.3));
-        cityLight = uCityColor * lit * (1.0 - street) * 0.8 + vec3(1.0, 0.82, 0.55) * hwy * 1.7 + uCityColor * street * 0.3;
-        cityLight = mix(uCityColor * 0.5, cityLight, detail) * cityMask;
+        featBump += cityMask * (1.0 - street) * (1.0 - park) * (0.0003 + 0.0007 * hb);
+        float lit = (0.3 + 0.65 * hb) * (1.0 - park);
+        cityLight = (uCityColor * lit * (1.0 - street) + vec3(1.0, 0.82, 0.55) * arterial * 1.7) * cityMask;
       }
+    }
+    if (uAlienFlora > 0.0) {
+      float root = snoise(dir * 9.0 + uSeedOffset * 0.1);
+      float trace = abs(root + 0.17 * snoise(dir * 28.0 - uSeedOffset * 0.13));
+      float width = max(0.012, fwidth(trace));
+      float filaments = 1.0 - smoothstep(width, width * 2.6, trace);
+      float coverage = smoothstep(0.28, 0.66, moist) * (1.0 - rockAmt * 0.65) * (1.0 - snow);
+      float strata = smoothstep(-0.35, 0.5, sin(h * 20.0 + root * 4.0));
+      float canopy = coverage * uAlienFlora;
+      vec3 upper = mix(albedo, uSandColor * 0.66, strata * 0.45);
+      albedo = mix(albedo, upper * (0.75 + root * 0.18), canopy * 0.8);
+      float shade = 1.0 - smoothstep(-0.05, 0.30, dot(up, uSunDir));
+      featEmit += uGlowColor * filaments * canopy * (0.10 + shade * 0.43);
+      featBump += filaments * canopy * 0.0011;
     }
     if (uVolcanism > 0.0) {
       float region = smoothstep(-0.15, 0.4, snoise(dir * 2.2 + uSeedOffset.yzx * 0.15));
@@ -371,7 +436,14 @@ void main() {
       albedo = mix(albedo, coral, band * mix(0.35, 1.0, heads) * uReefs);
     }
   }
-  albedo = mix(albedo, uSnowColor, snow);
+  vec3 snowColor = uSnowColor;
+  if (uGlacialRelief > 0.001) {
+    float pressure = relief.y * (0.7 + 0.3 * n1);
+    float ridge = smoothstep(0.14, 0.45, pressure + n2 * 0.09);
+    vec3 blueIce = snowColor * vec3(0.50, 0.77, 0.94);
+    snowColor = mix(snowColor * (0.91 + 0.09 * n2), blueIce, ridge * 0.75 * uGlacialRelief);
+  }
+  albedo = mix(albedo, snowColor, snow);
 
   if (uFormOn > 0.5) {
     // Where the young crust has formed: 0 where the front starts (uFormDir), 1 on the far side.
@@ -416,6 +488,23 @@ void main() {
   float bump = n1 * uDetailBump;
 #else
   float bump = (n1 * 0.6 + n2 * 0.4) * uDetailBump * (underwater ? 0.3 : 1.0) * (1.0 - snow * 0.5) + featBump;
+#ifdef HEIGHT_FIELD
+  if (boost > 0.0) {
+    // Fade grain near boundaries between materials, where changing array layers
+    // would otherwise create a fine discontinuity in the derived normal.
+    float layer = 2.0;
+    float strength = 1.0;
+    if (uAtmoOn < 0.5) layer = 4.0;
+    else if (snow > 0.5) { layer = 3.0; strength = smoothstep(0.5, 0.7, snow); }
+    else if (rockAmt > 0.5) { layer = 0.0; strength = smoothstep(0.5, 0.7, rockAmt); }
+    else if (moist < 0.27 || underwater) { layer = 1.0; strength = underwater ? 0.3 : 1.0 - smoothstep(0.18, 0.27, moist); }
+    else strength = smoothstep(0.27, 0.34, moist) * (1.0 - smoothstep(0.32, 0.5, rockAmt));
+    strength *= (snow > 0.5) ? 1.0 : 1.0 - smoothstep(0.32, 0.5, snow);
+    float micro = materialGrain(dir, layer) * strength * boost * uRise;
+    bump += micro * 0.00012;
+    albedo *= 1.0 + micro * 0.18;
+  }
+#endif
 #endif
   N = perturbNormal(P, N, bump);
 #endif
@@ -449,12 +538,25 @@ void main() {
 #else
   vec3 sky = skyLight(N, up, sunDot);
 #endif
+  if (uMareBasins > 0.001) {
+    // Bounded single-scattering term for the porous regolith. Keep the
+    // terminator dim so grazing angles do not become a specular rim.
+    float angle = max(dot(N, normalize(camP - P)), 0.0);
+    float regolithDiffuse = 1.15 * diff / max(0.52, diff + angle);
+    diff = mix(diff, regolithDiffuse, uMareBasins * 0.52);
+  }
   // Baked cavity occlusion: darker valleys, slightly brighter ridges.
   vec3 col = albedo * (sunLight * diff * mix(1.0, vAO, 0.45) + (ambient + sky) * vAO);
 
   vec3 V = normalize(camP - P);
   vec3 H = normalize(L + V);
+#if !defined(MOON) && !defined(FLAT_SHADED)
+  float rough = mix(0.76, 0.56, max(rockAmt * 0.5, snow * 0.75));
+  rough = mix(rough, 0.31, max(wet, crystalAmt));
+  float spec = boundedSunSpecular(N, V, L, rough, 0.024 + 0.04 * crystalAmt);
+#else
   float spec = pow(max(dot(N, H), 0.0), 40.0) * (0.22 * snow + 0.03) + pow(max(dot(N, H), 0.0), 90.0) * (wet * 0.5 + crystalAmt * 0.55);
+#endif
   col += sunLight * spec;
   col += albedo * sunLight * caustic * 1.6;
 
@@ -507,6 +609,8 @@ void main() {
     float crack = 1.0 - abs(snoise(dir * 34.0 + uSeedOffset * 0.37 + vec3(0.0, uTime * 0.01, 0.0)));
     float glow = smoothstep(0.9, 0.995, crack) * nearLava;
     col += uLavaColor * glow * uLava * 1.4;
+    float bounce = nearLava * nearLava * max(dot(N, up) * 0.5 + 0.5, 0.0);
+    col += albedo * uLavaColor * bounce * uLava * 0.82;
   }
   col += formGlow;
 #endif
@@ -525,7 +629,11 @@ export function createTerrainMaterial(
   const uniforms: Record<string, THREE.IUniform> = {
     ...shared,
     uBiomeLUT: { value: null },
+    uMicroTerrain: { value: null },
     uLapse: { value: 0.45 },
+    uMareBasins: { value: 0 },
+    uGlacialRelief: { value: 0 },
+    uAlienFlora: { value: 0 },
     uSnowColor: { value: new THREE.Color() },
     uRockColor: { value: new THREE.Color() },
     uSandColor: { value: new THREE.Color() },

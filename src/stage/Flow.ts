@@ -5,13 +5,15 @@ import { buildSpec } from '../cosmos/buildSpec';
 import type { BodySpec } from '../cosmos/spec';
 import type { AppraisalView, SettingsView, UI } from '../ui/UI';
 import { GRADE_COLORS } from '../ui/widgets';
+import { reducedMotion } from '../ui/motion';
+import type { QualityLevel } from '../render/quality';
 import { CameraDirector, cloneShot, orbitShot, type Shot } from './CameraDirector';
 import type { AudioKit, CollectionEntry, FxKit, GameKit, GlassFx } from './kits';
 import { Museum, ORB_RADIUS } from './Museum';
 import { ScanRing } from './ScanRing';
 import type { Stage } from './Stage';
 import { birthPlan, sampleBirth, sellPlan, type BirthSample } from '../fx/timeline';
-import { ease, span, Timeline } from './Timeline';
+import { DUR, ease, motion, span, Timeline } from './Timeline';
 
 type State = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'travel' | 'inspect';
 
@@ -49,6 +51,8 @@ export class Flow {
   private readonly ovB = new THREE.Vector3();
   private museumFilter = 'all';
   private dragX: number | null = null;
+  private dragTime = 0;
+  private pendingQuality: QualityLevel | null = null;
   /** Real seconds the current timeline has spent held at a gate (keeps ambient motion alive). */
   private heldSeconds = 0;
   /** The pod's current depart amount (0 = in place, 1 = gone), so re-forming resumes smoothly. */
@@ -143,7 +147,6 @@ export class Flow {
   back(): void {
     if (this.state === 'museum') this.leaveMuseum();
     else if (this.state === 'inspect') this.putBack();
-    else if (this.state === 'appraisal') this.ui.toast('先收藏或出售这颗天体');
   }
 
   openMuseum(): void {
@@ -160,8 +163,13 @@ export class Flow {
   }
 
   museumFilterChange(filter: string): void {
+    if (filter === this.museumFilter) return;
     this.museumFilter = filter;
-    this.museum.setItems(this.filteredCollection());
+    if (this.state !== 'museum') return;
+    const focusedId = this.museum.focusedItem?.id;
+    const items = this.filteredCollection();
+    this.museum.setItems(items, items.some((item) => item.id === focusedId) ? focusedId : items.at(-1)?.id);
+    this.ui.setPlaques(items.map((item) => ({ id: item.id, name: item.name, code: item.code, grade: item.grade })));
     this.syncPlaques();
   }
 
@@ -188,19 +196,27 @@ export class Flow {
 
   /** Tap during a sequence: hurry it along. */
   hurry(): void {
-    if (this.timeline && !this.timeline.done && (this.state === 'birth' || this.state === 'sealing' || this.state === 'selling' || this.state === 'travel')) {
+    if (this.timeline && !this.timeline.done && (this.state === 'birth' || this.state === 'appraisal' || this.state === 'sealing' || this.state === 'selling' || this.state === 'travel')) {
       if (this.timeline.speed < 3.2) this.audio.hurry?.();
       this.timeline.speed = Math.max(this.timeline.speed, 3.2);
+      this.audio.setTimeScale?.(this.timeline.speed);
     }
   }
 
   onSettingsChanged(): void {
     this.audio.setVolumes(this.settings.master, this.settings.music, this.settings.sfx);
+    if (this.settings.quality !== this.stage.quality.level) this.pendingQuality = this.settings.quality;
+    else this.pendingQuality = null;
   }
 
   // ------------------------------------------------------------------ frame
 
   private update(time: number, dt: number): void {
+    this.stage.resolutionLocked = this.timeline !== null;
+    if (this.pendingQuality && !this.timeline && (this.state === 'observatory' || this.state === 'museum')) {
+      this.stage.setQuality(this.pendingQuality);
+      this.pendingQuality = null;
+    }
     this.fx.pod.update(time, dt);
     this.fx.dust.update(time, dt);
     this.scan.update(time);
@@ -228,13 +244,13 @@ export class Flow {
     });
   }
 
-  private run(tl: Timeline): Promise<void> {
-    this.timeline?.finish();
-    if (this.settings.quickShows) tl.speed = 2;
+  private run(tl: Timeline): Promise<boolean> {
+    this.timeline?.cancel();
+    tl.speed = (this.settings.quickShows ? 2 : 1) * (reducedMotion() ? 1.6 : 1);
     this.audio.setTimeScale?.(tl.speed);
     this.timeline = tl;
     return new Promise((resolve) => {
-      tl.onFinish = () => resolve();
+      tl.onFinish = () => resolve(!tl.cancelled);
     });
   }
 
@@ -260,10 +276,11 @@ export class Flow {
     const from = cloneShot(this.director.current);
     const to = this.observatoryShot();
     const tl = new Timeline();
-    tl.tween(0, first ? 3.6 : 1.6, (p) => this.director.blend(from, to, p, 'orbit'), first ? ease.inOutSine : ease.inOutCubic);
+    const lead = first ? DUR.slow : 0;
+    tl.tween(lead, first ? 3.6 : 1.6, (p) => this.director.blend(from, to, p, 'orbit'), motion.inout);
     // The pod rises back into place.
     const d0 = this.podDepart;
-    if (first) tl.tween(0.9, 2.2, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
+    if (first) tl.tween(lead + 0.9, 2.2, (p) => this.setPodDepart(d0 * (1 - p)), motion.standard);
     else if (d0 > 0) tl.tween(0, 1.4 * d0, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
     void this.run(tl);
     this.director.drift = 0.02;
@@ -340,13 +357,14 @@ export class Flow {
     } catch (err) {
       console.warn('Warm-up skipped', err);
     } finally {
-      view?.dispose();
+      if (view) this.stage.removeBody(view);
     }
     // Effects that first appear mid-sequence (dust burst, glass, scanner) and families' shared data.
     const orbs = [this.fx.createOrb(4, 'hero'), this.fx.createOrb(4, 'museum')];
     for (const o of orbs) o.setForm(1);
     try {
-      await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object, this.fx.pod.object]);
+      const podObjects = this.fx.pod.compileObjects ?? [this.fx.pod.object];
+      await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object, ...podObjects]);
     } finally {
       for (const o of orbs) o.dispose();
     }
@@ -357,7 +375,7 @@ export class Flow {
   private followShot(a: Shot, b: Shot, orbPos: THREE.Vector3, p: number, lift: number): void {
     this.director.blend(a, b, p, 'linear');
     const c = this.director.current;
-    c.position.y += Math.sin(Math.PI * p) * lift * 0.7;
+    if (!reducedMotion()) c.position.y += Math.sin(Math.PI * p) * lift * 0.7;
     // Keep the orb in the middle of the frame, landing exactly on the destination framing.
     const k = THREE.MathUtils.smoothstep(p, 0.72, 1);
     c.target.lerpVectors(orbPos, b.target, k);
@@ -477,7 +495,7 @@ export class Flow {
     tl.gate(ignite - 0.05, () => bodyReady);
     tl.at(ignite, () => {
       this.audio.ignite(g);
-      if (drama) this.director.shake(unique ? 0.018 : 0.01);
+      if (drama && !reducedMotion()) this.director.shake(unique ? 0.018 : 0.01);
       // Warm white at the core, tinted towards the grade accent.
       post.flashColor.setRGB(1, 0.96, 0.9).lerp(accent, 0.55);
       const c = this.tmp.copy(ORIGIN).project(this.stage.camera);
@@ -485,12 +503,12 @@ export class Flow {
     });
     // A whisper of light for common finds, a real burst only for 绝品/孤品.
     const flashPeak = [0.025, 0.045, 0.14, 0.55, 1.2][g] ?? 0.1;
-    tl.tween(ignite, drama ? 1.4 : 0.7, (p) => (post.flash = (1 - p) * flashPeak), ease.outCubic);
+    tl.tween(ignite, drama ? 1.4 : 0.7, (p) => (post.flash = reducedMotion() ? 0 : (1 - p) * flashPeak), ease.outCubic);
     // 孤品: the burst splits into a prism (colour fringes in the halo and across the frame).
     if (unique) {
       tl.tween(ignite, 1.6, (p) => {
-        post.prism = (1 - p) * (1 - p);
-        post.aberration = (1 - p) * (1 - p) * 0.012;
+        post.prism = reducedMotion() ? 0 : (1 - p) * (1 - p);
+        post.aberration = post.prism * 0.012;
       }, ease.linear);
     }
     // Formation: the world builds itself while the camera drifts around it.
@@ -501,13 +519,14 @@ export class Flow {
     tl.at(ignite + formLen - 0.4, () => this.audio.stinger(g));
     tl.at(ignite + formLen - 0.2, () => this.ui.showTitle(spec.name || '无名天体', this.kindName(hero), g));
     tl.hold(ignite + formLen + 1.4);
-    await Promise.all([
+    const [completed] = await Promise.all([
       this.run(tl),
       this.game.appraise(spec).then((a) => (hero.appraisal = a)),
       Promise.resolve(hero.view.ready).then(() => {
         if (this.hero === hero) return this.prewarm(hero.view);
       }).then(() => (bodyReady = true)),
     ]);
+    if (!completed) return;
     post.fade = 0;
     post.flash = 0;
     post.prism = 0;
@@ -541,7 +560,6 @@ export class Flow {
     this.state = inspect ? 'inspect' : 'appraisal';
     this.ui.setMode(inspect ? 'inspect' : 'appraisal');
     if (inspect) {
-      this.ui.setInspectSellPrice(hero.appraisal.value);
       this.ui.showAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售' });
     } else {
       this.ui.showAppraisal(hero.appraisal);
@@ -574,7 +592,7 @@ export class Flow {
       // The name arrives with the card (an empty card reads as unfinished); the rest follows the scan.
       for (let i = 0; i < steps; i++) {
         tl.at(i === 0 ? 0.12 : scanStart + 0.15 + ((i - 1) * scanLen) / Math.max(1, steps - 1), () => {
-          this.ui.revealStep(i, (s) => this.audio.tick(s));
+          this.ui.revealStep(i, (s) => this.audio.tick(s), tl.speed);
           this.audio.tick(i);
         });
       }
@@ -590,7 +608,7 @@ export class Flow {
         this.ui.setLabelBusy(false);
       });
     }
-    await this.run(tl);
+    if (!(await this.run(tl))) return;
     this.scan.set(0, 1, 0);
     this.director.release(Math.max(1.2, extent * 0.85), dist * 2.6);
     this.firstTimeHint('hint.inspect', '拖动旋转，滚轮或双指缩放');
@@ -607,8 +625,12 @@ export class Flow {
       return;
     }
     this.ui.showHint(text);
-    const hide = () => this.ui.showHint(null);
-    window.setTimeout(hide, 5200);
+    const hide = () => {
+      window.clearTimeout(timer);
+      this.stage.controls.removeEventListener('start', hide);
+      this.ui.showHint(null);
+    };
+    const timer = window.setTimeout(hide, 5200);
     this.stage.controls.addEventListener('start', hide);
   }
 
@@ -651,7 +673,7 @@ export class Flow {
   private showPin(a: BodyAnchor, i: number): void {
     const key = `pin${i}`;
     this.pinTopics[i] = a;
-    const traitName = a.topic === 'trait' ? this.hero?.appraisal?.traits.find((t) => t.name)?.name : undefined;
+    const traitName = a.topic === 'trait' && a.trait ? this.hero?.appraisal?.traits.find((t) => t.id === a.trait)?.name : undefined;
     this.ui.showPin({ key, text: traitName ?? ANCHOR_LABELS[a.topic] ?? '', value: this.pinValue(a.topic) });
   }
 
@@ -759,7 +781,7 @@ export class Flow {
     tl.tween(3.45, 2.6, (p) => {
       if (!museumShot) return;
       const pos = this.tmp.lerpVectors(flyFrom, slot, p);
-      pos.y += Math.sin(Math.PI * p) * 1.6;
+      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.6;
       this.followShot(center, museumShot, pos, p, 1.6);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
@@ -769,7 +791,7 @@ export class Flow {
     }, ease.inOutCubic);
     tl.at(6.05, () => this.audio.orbPlace());
     tl.hold(6.45);
-    await this.run(tl);
+    if (!(await this.run(tl))) return;
     // Hand over to the museum's own orb once its body is in place.
     await this.until(() => this.museum.hasBody(entry.id), 2500);
     this.museum.setDetached(entry.id, false);
@@ -817,10 +839,12 @@ export class Flow {
     const from = cloneShot(this.director.current);
     const to = this.museum.currentShot();
     const pod = this.fx.pod;
+    const depart = this.podDepart;
     const tl = new Timeline();
     tl.tween(0, 2.2, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
-    tl.tween(0.2, 1.0, (p) => this.setPodDepart(p), ease.inCubic);
-    void this.run(tl).then(() => {
+    tl.tween(0.2, 1.0, (p) => this.setPodDepart(depart + (1 - depart) * p), ease.inCubic);
+    void this.run(tl).then((completed) => {
+      if (!completed) return;
       pod.object.visible = false;
       this.enterMuseumState();
     });
@@ -839,7 +863,8 @@ export class Flow {
     // The pod re-forms while the camera rises, so it is there when the view arrives.
     const d0 = this.podDepart;
     if (d0 > 0) tl.tween(1.0, 1.3, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
-    void this.run(tl).then(() => {
+    void this.run(tl).then((completed) => {
+      if (!completed) return;
       this.museum.setActive(false);
       this.stage.controls.enabled = true;
       this.enterObservatory(false);
@@ -881,7 +906,7 @@ export class Flow {
     const tl = new Timeline();
     tl.tween(0, 2.4, (p) => {
       const pos = this.tmp.lerpVectors(slot, ORIGIN, p);
-      pos.y += Math.sin(Math.PI * p) * 1.4;
+      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.4;
       this.followShot(from, to, pos, p, 1.4);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
@@ -891,7 +916,7 @@ export class Flow {
     tl.at(2.3, () => this.audio.glassTrace(1));
     tl.tween(2.4, 1.2, (p) => orb.setOpen(p), ease.inOutSine);
     tl.tween(2.8, 1.4, (p) => hero.view.setContainment?.(p >= 1 ? null : orbR + (FREE_RADIUS - orbR) * p), ease.inOutSine);
-    await this.run(tl);
+    if (!(await this.run(tl))) return;
     this.stage.scene.remove(orb.object);
     orb.dispose();
     this.travelOrb = null;
@@ -918,7 +943,12 @@ export class Flow {
     orb.setForm(0);
     this.stage.scene.add(orb.object);
     this.travelOrb = orb;
-    const items = this.filteredCollection();
+    let items = this.filteredCollection();
+    if (!items.some((item) => item.id === entry.id)) {
+      this.museumFilter = 'all';
+      this.ui.setFilter('all');
+      items = this.filteredCollection();
+    }
     this.museum.setItems(items, entry.id);
     this.museum.setDetached(entry.id, true);
     this.museum.setActive(true);
@@ -933,7 +963,7 @@ export class Flow {
     tl.at(1.3, () => this.audio.whoosh(0.6, 2.2));
     tl.tween(1.3, 2.4, (p) => {
       const pos = this.tmp.lerpVectors(ORIGIN, slot, p);
-      pos.y += Math.sin(Math.PI * p) * 1.4;
+      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.4;
       this.followShot(from, to, pos, p, 1.4);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
@@ -941,7 +971,7 @@ export class Flow {
       orb.setRadius(orbR + (ORB_RADIUS - orbR) * p);
     }, ease.inOutCubic);
     tl.at(3.6, () => this.audio.orbPlace());
-    await this.run(tl);
+    if (!(await this.run(tl))) return;
     await this.until(() => this.museum.hasBody(entry.id), 2500);
     this.museum.setDetached(entry.id, false);
     this.stage.scene.remove(orb.object);
@@ -1010,7 +1040,8 @@ export class Flow {
     );
     tl.at(last + 0.15, () => this.audio.payoutEnd());
     tl.hold(Math.max(plan.duration, last + 0.6));
-    void this.run(tl).then(() => {
+    void this.run(tl).then((completed) => {
+      if (!completed) return;
       dust.setPhase('dissolve', 0);
       dust.setPhase('stream', 0);
       dust.setClock(null);
@@ -1046,19 +1077,23 @@ export class Flow {
       if (this.state === 'observatory') this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
     });
     canvas.addEventListener('pointerdown', (e) => {
+      if (this.ui.modalOpen) return;
       this.audio.unlock();
       if (this.state === 'museum') {
         this.dragX = e.clientX;
+        this.dragTime = e.timeStamp;
         canvas.setPointerCapture(e.pointerId);
       } else {
         this.hurry();
       }
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (this.state !== 'museum' || this.dragX === null) return;
+      if (this.ui.modalOpen || this.state !== 'museum' || this.dragX === null) return;
       const dx = e.clientX - this.dragX;
+      const dt = Math.max(1 / 240, Math.min(0.1, (e.timeStamp - this.dragTime) / 1000));
       this.dragX = e.clientX;
-      if (dx !== 0) this.museum.drag(dx, window.innerWidth);
+      this.dragTime = e.timeStamp;
+      if (dx !== 0) this.museum.drag(dx, window.innerWidth, dt);
     });
     const end = (e: PointerEvent) => {
       if (this.dragX === null) return;
@@ -1069,17 +1104,23 @@ export class Flow {
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
     window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (this.ui.modalOpen || e.defaultPrevented || e.target instanceof HTMLInputElement) return;
       if (this.state === 'museum') {
         if (e.key === 'ArrowLeft') this.museumStep(-1);
         if (e.key === 'ArrowRight') this.museumStep(1);
         if (e.key === 'Escape') this.leaveMuseum();
       }
-      if (e.key === ' ' || e.key === 'Enter') this.hurry();
+      if (this.state === 'inspect' && e.key === 'Escape') this.putBack();
+      const control = e.target instanceof Element && e.target.closest('button, input, [role="button"], [role="dialog"]');
+      if (!control && (e.key === ' ' || e.key === 'Enter')) this.hurry();
     });
   }
 
   dispose(): void {
+    this.timeline?.cancel();
+    this.timeline = null;
+    this.travelOrb?.dispose();
+    this.travelOrb = null;
     this.museum.dispose();
     this.scan.dispose();
     this.disposeHero();

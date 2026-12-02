@@ -233,6 +233,7 @@ export class StarView implements BodyView {
         uGranAmt: { value: render.granAmt * GRAN_CONTRAST[render.kind] },
         uLimbDark: { value: render.limbDark },
         uFaculae: { value: render.faculae },
+        uActivityBelt: { value: render.activityBelt ?? 0 },
         uSpots: { value: spots },
         uSpotCount: { value: Math.min(render.spots.length, MAX_SPOTS) },
         uFlare: { value: new THREE.Vector4(1, 0, 0, 0) },
@@ -262,6 +263,8 @@ export class StarView implements BodyView {
         uSeed: { value: (render.seed % 1000) * 0.137 },
         uMaxR: { value: render.coronaSize },
         uSpread: { value: ordinary ? 1 : 3.5 },
+        uStreamerBend: { value: render.streamerBend ?? 0 },
+        uWindShells: { value: render.windShells ?? 0 },
       },
       vertexShader: BILLBOARD_VERT,
       fragmentShader: CORONA_FRAG,
@@ -364,6 +367,7 @@ export class StarView implements BodyView {
           uGranAmt: { value: 0 },
           uLimbDark: { value: 0.6 },
           uFaculae: { value: 0 },
+          uActivityBelt: { value: 0 },
           uSpots: { value: Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(0, 1, 0, 0.1)) },
           uSpotCount: { value: 0 },
           uFlare: { value: new THREE.Vector4(1, 0, 0, 0) },
@@ -417,6 +421,8 @@ export class StarView implements BodyView {
             uWaist: { value: s.waist },
             uAxis: { value: new THREE.Vector3(0, 1, 0) },
             uNoiseAmp: { value: s.noise },
+            uFlatten: { value: s.flatten ?? 1 },
+            uPetals: { value: s.petals ?? 0 },
             uSeed: { value: neb.seed * 0.01 + i * 3.7 },
             uGrow: { value: 1 },
             uColA: { value: col(s.a) },
@@ -475,7 +481,7 @@ export class StarView implements BodyView {
       const spread = ps.beamWidth;
       this.beamGeo = new THREE.CylinderGeometry((w0 + len * spread) * 2.6, w0 * 2.6, len, 20, 1, false);
       this.beamGeo.translate(0, len / 2, 0);
-      this.beamMat = beamMaterial(this.uTime, len, spread, w0, new THREE.Color(ps.beamColor).multiplyScalar(1.4), 3.5);
+      this.beamMat = beamMaterial(this.uTime, len, spread, w0, new THREE.Color(ps.beamColor).multiplyScalar(1.4), 3.5, ps.packetPeriod ?? 0);
       this.fieldAmt = ps.fieldLines * 1.25;
       for (const sgn of [1, -1]) {
         const m = new THREE.Mesh(this.beamGeo, this.beamMat);
@@ -822,7 +828,7 @@ export class StarView implements BodyView {
   }
 }
 
-function beamMaterial(time: { value: number }, len: number, spread: number, w0: number, color: THREE.Color, flow: number): THREE.ShaderMaterial {
+function beamMaterial(time: { value: number }, len: number, spread: number, w0: number, color: THREE.Color, flow: number, packetPeriod = 0): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     name: 'StarBeam',
     uniforms: {
@@ -833,6 +839,7 @@ function beamMaterial(time: { value: number }, len: number, spread: number, w0: 
       uColor: { value: color },
       uAmt: { value: 1 },
       uFlow: { value: flow },
+      uPacketPeriod: { value: packetPeriod },
       uMaxR: { value: 1e3 },
     },
     vertexShader: BEAM_VERT,

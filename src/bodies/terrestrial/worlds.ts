@@ -376,6 +376,14 @@ export function buildVerdant(seed: number, grade: Grade): BuiltBody {
     p.cSky = '#8a9bff';
     p.cShallow = '#6fe8f0';
   }
+  if (v === 'autumn') {
+    p.terraces = Math.max(p.terraces, 0.34);
+    p.roughness = Math.max(p.roughness, 0.65);
+  } else if (v === 'blossom') {
+    p.oceanShelves = 0.52;
+    p.trees = Math.max(p.trees, 0.86);
+    p.cloudStyle = 'puffs';
+  }
   if (v !== 'blossom') hueShift(p, rng.normal(0, 6));
   defaultMoons(c);
   const civ = applyCiv(c, rollCiv(c, VERDANT_CIV));
@@ -428,6 +436,7 @@ export function buildOcean(seed: number, grade: Grade): BuiltBody {
   p.humidity = rng.range(0.25, 0.4);
   p.snowLine = 0.04;
   p.oceanClarity = rng.range(0.72, 0.9);
+  p.oceanShelves = v === 'atoll' ? 0.92 : v === 'pelagic' ? 0.42 : 0.68;
   p.foam = 0.9;
   p.trees = rng.range(0.75, 0.9);
   p.rocks = 0.2;
@@ -511,6 +520,7 @@ export function buildGlacier(seed: number, grade: Grade): BuiltBody {
   p.mountainHeight = rng.range(0.8, 1.2);
   p.trees = rng.range(0.3, 0.5);
   p.rocks = 0.3;
+  p.glacialRelief = v === 'iceshelf' ? 0.86 : v === 'snowglobe' ? 0.25 : v === 'thaw' ? 0.38 : 0.62;
   if (v === 'frozensea') {
     p.temperature = rng.range(-0.44, -0.36);
     p.snowLine = rng.range(0.28, 0.33);
@@ -618,6 +628,7 @@ export function buildLava(seed: number, grade: Grade): BuiltBody {
     craters: rng.range(0.1, 0.3),
     rocks: 0.35,
   } as Partial<P>);
+  p.calderaRelief = v === 'islands' ? 0.9 : v === 'magmasea' ? 0.55 : v === 'crust' ? 0.72 : 0.45;
   if (v === 'islands') {
     p.seaLevel = rng.range(0.02, 0.12);
     p.volcanoes = rng.range(0.55, 0.8);
@@ -793,6 +804,7 @@ export function buildBarren(seed: number, grade: Grade): BuiltBody {
     rocks: 0.45,
     sunIntensity: 1.15,
   } as Partial<P>);
+  p.mareBasins = v === 'lunar' ? 0.95 : 0;
   if (v === 'rust') {
     Object.assign(p, { cDesert: '#c1623a', cSavanna: '#b5572f', cGrass: '#a65a3a', cForest: '#8a4a33', cTundra: '#9a6a55', cTaiga: '#7a4a3a', cJungle: '#7a3f2a', cRock: '#5e3426', cSand: '#d9875a', cSnow: '#fff4ec' });
     p.craters = rng.range(0.3, 0.5);
@@ -880,6 +892,7 @@ export function buildCrystal(seed: number, grade: Grade): BuiltBody {
     cloudCoverage: rng.range(0.2, 0.35),
     humidity: -0.1,
   } as Partial<P>);
+  p.crystalRelief = v === 'prism' ? 0.92 : v === 'obsidian' ? 0.52 : v === 'emerald' ? 0.71 : 0.8;
   if (v === 'prism') {
     p.temperature = -0.25;
     p.snowLine = 0.2;
@@ -946,6 +959,13 @@ export function buildXeno(seed: number, grade: Grade): BuiltBody {
   if (v === 'glowcap') {
     p.humidity = 0.38;
     p.shoreGlow = 0.6;
+  } else if (v === 'coral') {
+    p.oceanShelves = 0.84;
+    p.reefs = Math.max(p.reefs, 0.72);
+    p.seaLevel = Math.max(p.seaLevel, 0.14);
+  } else if (v === 'violet') {
+    p.mountainHeight = Math.max(p.mountainHeight, 0.9);
+    p.terraces = Math.max(p.terraces, 0.42);
   } else if (v === 'pastel') {
     p.heightScale *= 0.8;
     p.terraces = 0.3;
@@ -1012,10 +1032,12 @@ export function buildEcumenopolis(seed: number, grade: Grade): BuiltBody {
   } as Partial<P>);
   if (v === 'garden') {
     p.city = rng.range(0.55, 0.7);
+    p.cityGridScale = 0.68;
     p.trees = 0.6;
     p.cGrass = '#8fc06a';
     p.cForest = '#4f9a4a';
   } else if (v === 'neon') {
+    p.cityGridScale = 1.55;
     Object.assign(p, { cRock: '#3a3448', cSand: '#6a6078', cGrass: '#5a5a6e', cForest: '#3e3e52', cTundra: '#5a5868', cSky: '#9a6aff', cDeep: '#140a3a', cShallow: '#5a3aaa' });
   }
   const civ = applyCiv(c, grade >= 4 || (grade === 3 && rng.chance(0.4)) ? 5 : 4);

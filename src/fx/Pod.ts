@@ -541,7 +541,7 @@ export interface PodOptions {
  * The exploration pod. Add `group` to the scene and position it; call `update(time, dt)` every
  * frame (it is an `Animated`), and drive the ceremony with the setters, each a pure function.
  */
-export class Pod {
+class PodVisual {
   readonly group = new THREE.Group();
   tier: PodTier;
   private readonly float = new THREE.Group();
@@ -604,14 +604,6 @@ export class Pod {
   coreWorldPosition(target = new THREE.Vector3()): THREE.Vector3 {
     this.spin.updateWorldMatrix(true, false);
     return target.setFromMatrixPosition(this.spin.matrixWorld);
-  }
-
-  setTier(tier: PodTier): void {
-    if (tier === this.tier) return;
-    this.tier = tier;
-    this.clear();
-    this.build();
-    this.apply();
   }
 
   /** Idle life: float, slow spin, breathing seams. `time` in seconds. */
@@ -1018,5 +1010,72 @@ export class Pod {
     this.group.visible = depart < 0.999;
     this.spin.updateWorldMatrix(true, false);
     u.uPodInv.value.copy(_m4.copy(this.spin.matrixWorld).invert());
+  }
+}
+
+/** The four tiers share a stable scene anchor and are prepared before any selection changes. */
+export class Pod {
+  readonly group = new THREE.Group();
+  private readonly tiers: readonly PodVisual[];
+  readonly compileObjects: readonly THREE.Object3D[];
+  private active: PodVisual;
+  private time = 0;
+  private charge = 0;
+  private open = 0;
+  private depart = 0;
+  private grade = 0;
+  private strength = 0;
+  private swap = 1;
+  private entryScale = 1;
+
+  constructor(tier: PodTier = 0, opts: PodOptions = {}) {
+    this.tiers = ([0, 1, 2, 3] as const).map((value) => new PodVisual(value, opts));
+    this.compileObjects = this.tiers.map((model) => model.group);
+    this.active = this.tiers[tier];
+    for (const model of this.tiers) model.group.visible = model === this.active;
+    this.group.add(...this.compileObjects);
+  }
+
+  get tier(): PodTier { return this.active.tier; }
+  get extent(): number { return this.active.extent; }
+
+  setTier(tier: PodTier, animate = false): void {
+    if (tier === this.tier) return;
+    const scale = this.active.group.scale.x;
+    this.active.group.visible = false;
+    this.active = this.tiers[tier];
+    this.swap = animate ? 0 : 1;
+    this.entryScale = animate ? Math.min(scale, 0.94) : 1;
+    this.active.group.scale.setScalar(this.entryScale);
+    this.active.setCharge(this.charge);
+    this.active.setOpen(this.open);
+    this.active.setDepart(this.depart);
+    this.active.setGradeHint(this.grade, this.strength);
+    this.active.update(this.time);
+  }
+
+  update(time: number, dt = 0): void {
+    this.time = time;
+    if (this.swap < 1) {
+      this.swap = Math.min(1, this.swap + dt / 0.2);
+      this.active.group.scale.setScalar(this.entryScale + (1 - this.entryScale) * easeOutCubic(this.swap));
+    }
+    this.active.update(time, dt);
+  }
+
+  setCharge(t: number): void { this.charge = t; this.active.setCharge(t); }
+  setOpen(t: number): void { this.open = t; this.active.setOpen(t); }
+  setDepart(t: number): void { this.depart = t; this.active.setDepart(t); }
+  setGradeHint(grade: number, strength: number): void {
+    this.grade = grade;
+    this.strength = strength;
+    this.active.setGradeHint(grade, strength);
+  }
+
+  coreWorldPosition(target?: THREE.Vector3): THREE.Vector3 { return this.active.coreWorldPosition(target); }
+
+  dispose(): void {
+    for (const model of this.tiers) model.dispose();
+    this.group.removeFromParent();
   }
 }

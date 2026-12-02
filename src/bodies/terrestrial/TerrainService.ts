@@ -1,6 +1,6 @@
 import type { MoonResult, TerrainResult } from '../../planet/generator';
 import type { Landmarks } from '../../planet/landmarks';
-import type { PlanetParams, ShapeParams } from '../../planet/params';
+import type { ShapeParams } from '../../planet/params';
 import type { PropPlacement } from '../../planet/props';
 import type { TerrainJob, TerrainJobResult } from './terrainWorker';
 
@@ -13,8 +13,8 @@ export interface TerrainRequest {
   /** Higher runs first (the hero beats museum orbs). Default 0. */
   priority?: number;
   /** Also place surface props (and find landmarks) in the worker. */
-  props?: { params: PlanetParams; maxInstances: number };
-  /** Set `cancelled` to drop the job if it has not started yet (e.g. the view was disposed). */
+  props?: TerrainJob['props'];
+  /** Set `cancelled` to skip queued work or discard its result (e.g. the view was disposed). */
   token?: { cancelled: boolean };
 }
 
@@ -42,27 +42,30 @@ export class TerrainService {
   private readonly workers: Worker[] = [];
   private readonly idle: Worker[] = [];
   private readonly queue: Pending[] = [];
-  private readonly running = new Map<number, Pending>();
-  private readonly owner = new Map<Worker, number>();
+  private readonly running = new Map<Worker, Pending>();
+  private mainThreadJob: Pending | null = null;
   private nextId = 1;
-  private fallback = false;
+  private disposed = false;
 
-  constructor(size = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2))) {
+  constructor(size = Math.max(1, Math.min(3, (globalThis.navigator?.hardwareConcurrency || 4) - 2))) {
     try {
       for (let i = 0; i < size; i++) {
         const w = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' });
         w.onmessage = (e: MessageEvent<TerrainJobResult>) => this.onResult(w, e.data);
-        w.onerror = (e) => this.onWorkerError(w, e);
+        w.onerror = (e) => this.onWorkerError(w, e.message);
+        w.onmessageerror = () => this.onWorkerError(w, 'Could not read the worker response');
         this.workers.push(w);
         this.idle.push(w);
       }
     } catch (err) {
+      this.stopWorkers();
       console.warn('Web Workers unavailable, generating terrain on the main thread', err);
-      this.fallback = true;
     }
   }
 
   generate(shape: ShapeParams, req: TerrainRequest = {}): Promise<TerrainResponse> {
+    if (this.disposed) return Promise.reject(new Error('disposed'));
+    if (req.token?.cancelled) return Promise.reject(new Error('cancelled'));
     const job: TerrainJob = {
       id: this.nextId++,
       shape: { ...shape },
@@ -74,77 +77,106 @@ export class TerrainService {
     };
     return new Promise<TerrainResponse>((resolve, reject) => {
       const item: Pending = { job, priority: req.priority ?? 0, token: req.token, resolve, reject };
-      // Stable insert by priority (higher first).
-      let i = this.queue.length;
-      while (i > 0 && this.queue[i - 1].priority < item.priority) i--;
-      this.queue.splice(i, 0, item);
+      this.enqueue(item);
       this.pump();
     });
   }
 
   get pendingCount(): number {
-    return this.queue.length + this.running.size;
+    return this.queue.length + this.running.size + Number(this.mainThreadJob !== null);
+  }
+
+  private enqueue(item: Pending): void {
+    this.queue.push(item);
+    this.queue.sort((a, b) => b.priority - a.priority || a.job.id - b.job.id);
   }
 
   private pump(): void {
-    // Drop queued jobs nobody waits for any more.
+    if (this.disposed) return;
     for (let i = this.queue.length - 1; i >= 0; i--) {
       if (this.queue[i].token?.cancelled) this.queue.splice(i, 1)[0].reject(new Error('cancelled'));
     }
-    if (this.fallback) {
+    if (this.workers.length === 0) {
+      if (this.mainThreadJob) return;
       const next = this.queue.shift();
-      if (next) void this.runOnMainThread(next).then(() => this.pump());
+      if (next) {
+        this.mainThreadJob = next;
+        void this.runOnMainThread(next);
+      }
       return;
     }
     while (this.idle.length > 0 && this.queue.length > 0) {
       const w = this.idle.pop()!;
       const item = this.queue.shift()!;
-      this.running.set(item.job.id, item);
-      this.owner.set(w, item.job.id);
-      w.postMessage(item.job);
+      this.running.set(w, item);
+      try {
+        w.postMessage(item.job);
+      } catch (err) {
+        this.onWorkerError(w, err);
+        return;
+      }
     }
+  }
+
+  private complete(item: Pending, res: TerrainJobResult): void {
+    if (item.token?.cancelled) item.reject(new Error('cancelled'));
+    else if (!res.ok) item.reject(new Error(res.error ?? 'terrain generation failed'));
+    else item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
   }
 
   private onResult(w: Worker, res: TerrainJobResult): void {
-    const item = this.running.get(res.id);
-    this.running.delete(res.id);
-    this.owner.delete(w);
+    const item = this.running.get(w);
+    if (!item || item.job.id !== res.id) return; // Late or duplicate result from a previous job.
+    this.running.delete(w);
     this.idle.push(w);
-    if (item) {
-      if (res.ok) item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
-      else item.reject(new Error(res.error ?? 'terrain generation failed'));
-    }
+    this.complete(item, res);
     this.pump();
   }
 
-  private onWorkerError(w: Worker, e: ErrorEvent): void {
-    console.warn('Terrain worker failed; switching to main-thread generation', e.message);
-    const id = this.owner.get(w);
-    const item = id !== undefined ? this.running.get(id) : undefined;
-    if (id !== undefined) this.running.delete(id);
-    for (const worker of this.workers) worker.terminate();
+  private onWorkerError(w: Worker, err: unknown): void {
+    if (!this.workers.includes(w)) return;
+    console.warn('Terrain worker failed; switching to main-thread generation', err);
+    this.stopWorkers();
+    for (const item of this.running.values()) this.enqueue(item);
+    this.running.clear();
+    this.pump();
+  }
+
+  private stopWorkers(): void {
+    for (const w of this.workers) {
+      w.onmessage = null;
+      w.onerror = null;
+      w.onmessageerror = null;
+      w.terminate();
+    }
     this.workers.length = 0;
     this.idle.length = 0;
-    this.fallback = true;
-    if (item) this.queue.unshift(item);
-    this.pump();
   }
 
   private async runOnMainThread(item: Pending): Promise<void> {
-    const { runTerrainJob } = await import('./terrainWorker');
     try {
-      const res = runTerrainJob(item.job, null);
-      item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
+      const { runTerrainJob } = await import('./terrainWorker');
+      if (this.disposed) return;
+      if (item.token?.cancelled) {
+        item.reject(new Error('cancelled'));
+        return;
+      }
+      this.complete(item, runTerrainJob(item.job, null));
     } catch (err) {
-      item.reject(err instanceof Error ? err : new Error(String(err)));
+      if (!this.disposed) item.reject(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      this.mainThreadJob = null;
+      this.pump();
     }
   }
 
   dispose(): void {
-    for (const w of this.workers) w.terminate();
-    this.workers.length = 0;
-    this.idle.length = 0;
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopWorkers();
     for (const item of [...this.queue, ...this.running.values()]) item.reject(new Error('disposed'));
+    this.mainThreadJob?.reject(new Error('disposed'));
+    this.mainThreadJob = null;
     this.queue.length = 0;
     this.running.clear();
   }

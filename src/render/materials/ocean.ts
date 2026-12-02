@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { COMMON_GLSL } from '../shaders/common';
 import { NOISE_GLSL } from '../shaders/noise';
+import { HEIGHT_FIELD_GLSL } from '../shaders/heightField';
 import type { QualityDefines } from '../quality';
 
 const VERT = /* glsl */ `
@@ -24,6 +25,7 @@ void main() {
 const FRAG = /* glsl */ `
 ${NOISE_GLSL}
 ${COMMON_GLSL}
+${HEIGHT_FIELD_GLSL}
 
 uniform vec3 uShallow;
 uniform vec3 uDeep;
@@ -35,6 +37,7 @@ uniform float uLava;
 uniform vec3 uIceColor;
 uniform vec3 uSkyTint;
 uniform float uShoreGlow;
+uniform float uOpenOceanFlow;
 uniform vec3 uGlowColor;
 
 varying vec3 vWorldPos;
@@ -42,11 +45,18 @@ varying vec3 vLocalDir;
 varying vec4 vData;
 
 void main() {
-  float depth = uWaterLevel - vData.x;
-  if (depth < -0.004) discard;
-  float dz = max(depth, 0.0);
-
   vec3 dir = normalize(vLocalDir);
+  float meshDepth = uWaterLevel - vData.x;
+#ifdef HEIGHT_FIELD
+  float depth = uWaterLevel - sampleHeightField(dir).x;
+  // Where the two surfaces disagree let the real terrain win the depth
+  // test, with a narrow overlap preventing holes along a receding coast.
+  if (depth < -0.006 && meshDepth < -0.004) discard;
+#else
+  float depth = meshDepth;
+  if (depth < -0.004) discard;
+#endif
+  float dz = max(depth, 0.0);
   vec3 P = toPlanetUnits(vWorldPos);
   vec3 camP = toPlanetUnits(cameraPosition);
   vec3 up = normalize(vWorldPos - uPlanetCenter);
@@ -119,6 +129,13 @@ void main() {
   float deepT = 1.0 - exp(-dz * 7.0);
 #endif
   vec3 water = mix(uShallow, uDeep, deepT);
+  if (uOpenOceanFlow > 0.0) {
+    // Pelagic currents carry narrow blue-green plankton blooms into the deep.
+    float phase = dir.y * 13.0 + snoise(dir * 2.3 + uSeedOffset * 0.07) * 3.7;
+    float flow = snoise(dir * 4.6 + vec3(phase * 0.25, phase, uTime * 0.002));
+    float bands = smoothstep(0.05, 0.43, flow) * smoothstep(0.12, 0.48, dz);
+    water = mix(water, mix(uDeep, uShallow, 0.63), bands * uOpenOceanFlow * 0.78);
+  }
   vec3 col = water * (sunLight * (0.3 + 0.7 * NdotL) + ambient + skyLight(up, up, sunDot) * 0.5);
 
   // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; the waves break
@@ -212,6 +229,7 @@ export function createOceanMaterial(
     uniforms: {
       ...shared,
       uOceanRadius: { value: 1 },
+      uOpenOceanFlow: { value: 0 },
       uShallow: { value: new THREE.Color() },
       uDeep: { value: new THREE.Color() },
       uClarity: { value: 0.6 },

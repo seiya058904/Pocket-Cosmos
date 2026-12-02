@@ -918,6 +918,7 @@ uniform vec3 uNoiseOff;
 uniform float uRingR;
 uniform float uRingW;
 uniform float uSea;
+uniform int uTerrainPattern;
 uniform float uCloud;
 uniform float uLife;
 uniform float uCities;
@@ -958,6 +959,17 @@ void main() {
   float h = fbmAA(Q, fw);
   float wet = fbmAA(Q * 0.7 + 17.3, fw * 0.7);
   float edge = abs(vV);
+  if (uTerrainPattern == 1) {
+    float canal = abs(sin(vU * 18.0 + 0.65 * sin(vV * 3.1415927)));
+    h -= 0.23 * (1.0 - smoothstep(0.07, 0.26, canal));
+  } else if (uTerrainPattern == 2) {
+    h += 0.17 * (1.0 - abs(sin(vU * 24.0 + vV * 2.5 + wet * 2.0)));
+  } else if (uTerrainPattern == 3) {
+    h = 0.6 * h + 0.32 * fbmAA(Q * 2.2, fw * 2.2);
+  } else if (uTerrainPattern == 4) {
+    float rift = abs(sin(vU * 11.0 + 3.6 * vV + wet * 6.0));
+    h -= 0.28 * (1.0 - smoothstep(0.06, 0.32, rift));
+  }
   // Mountains along the rim walls.
   h += smoothstep(0.72, 0.98, edge) * 0.55;
   float sea = mix(-1.2, uSea, uWater);

@@ -19,6 +19,7 @@ const num = (k: string, d: number) => (search.has(k) && Number.isFinite(Number(s
 const quality = (['low', 'medium', 'high'].includes(search.get('q') ?? '') ? search.get('q') : 'high') as QualityLevel;
 
 const stage = new Stage(document.getElementById('viewport')!, quality);
+stage.manualFrames = search.get('frames') === 'manual';
 stage.start();
 // `sun` (query, azimuth in degrees) side-lights the body for terminator checks.
 if (search.has('sun')) {
@@ -40,7 +41,9 @@ let revealAnim: { t0: number; dur: number } | null = null;
 let loadToken = 0;
 
 function clearBodies(): void {
+  if (current.length && stage.manualFrames) stage.renderer.getContext().finish();
   for (const c of current) stage.removeBody(c.view);
+  if (current.length) stage.renderer.resetState();
   current = [];
 }
 
@@ -50,8 +53,10 @@ async function load(arch: string, seed: number, grade: Grade): Promise<BodySpec>
   const token = ++loadToken;
   clearBodies();
   const spec = buildSpec(entry.def, seed, grade);
-  const view = entry.fam.createView(spec, { quality: stage.quality.level, role: 'hero' });
-  stage.addBody(view, true);
+  const museum = search.get('role') === 'museum';
+  const view = entry.fam.createView(spec, { quality: museum ? 'low' : stage.quality.level, role: museum ? 'museum' : 'hero' });
+  if (museum) view.setContainment?.(view.extent * 1.1);
+  stage.addBody(view, !museum, museum);
   current = [{ spec, view }];
   applyTransforms();
   await view.ready;
@@ -71,7 +76,7 @@ async function loadGrid(archs: string[], seeds: number[], grade: Grade): Promise
     if (!entry) return;
     const spec = buildSpec(entry.def, seeds[i] ?? i + 1, grade);
     const view = entry.fam.createView(spec, { quality: stage.quality.level, role: n > 4 ? 'museum' : 'hero' });
-    stage.addBody(view, i === 0);
+    stage.addBody(view, i === 0 && n <= 4, n > 4);
     current.push({ spec, view });
     const x = (i % cols) - (cols - 1) / 2;
     const y = -(Math.floor(i / cols) - (Math.ceil(n / cols) - 1) / 2);

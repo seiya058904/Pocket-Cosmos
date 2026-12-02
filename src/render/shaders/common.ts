@@ -140,6 +140,27 @@ vec3 skyLight(vec3 N, vec3 up, float sunDot) {
   return uSkyLight * day * (0.55 + 0.45 * dot(N, up));
 }
 
+// Bounded microfacet highlight for painted mineral surfaces. Fade at the
+// horizon and keep sub-pixel peaks out of the highlight's energy budget.
+float boundedSunSpecular(vec3 N, vec3 V, vec3 L, float rough, float f0) {
+  float lit = max(dot(N, L), 0.0);
+  float facing = max(dot(N, V), 0.0);
+  vec3 bisector = L + V;
+  float lens = dot(bisector, bisector);
+  if (lit <= 0.0 || facing <= 0.0 || lens < 1.0e-5) return 0.0;
+  vec3 H = bisector * inversesqrt(lens);
+  float nh = max(dot(N, H), 0.0);
+  float vh = clamp(dot(V, H), 0.0, 1.0);
+  float alpha = rough * rough;
+  float a2 = alpha * alpha;
+  float de = nh * nh * (a2 - 1.0) + 1.0;
+  float D = a2 / max(PI * de * de, 0.0025);
+  float F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+  float visibility = 0.25 / ((lit * (1.0 - alpha * 0.5) + alpha * 0.5)
+                           * (facing * (1.0 - alpha * 0.5) + alpha * 0.5));
+  return min(0.32, D * F * visibility * lit) * smoothstep(0.0, 0.18, facing);
+}
+
 // Soft shadow from a sphere (c, r) for a point p lit along uSunDir.
 float sphereShadow(vec3 p, vec3 c, float r, float softness) {
   vec3 oc = c - p;
@@ -263,6 +284,7 @@ vec3 perturbNormal(vec3 pos, vec3 n, float height) {
   float dhx = dFdx(height);
   float dhy = dFdy(height);
   vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-  return normalize(abs(det) * n - grad);
+  vec3 bumped = abs(det) * n - grad;
+  return dot(bumped, bumped) > 1.0e-20 ? normalize(bumped) : n;
 }
 `;

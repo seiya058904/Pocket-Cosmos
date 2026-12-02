@@ -5,7 +5,7 @@
  * concurrently and deterministically. Props and landmarks are placed here too, so the main thread
  * never stalls on placement during a birth sequence.
  */
-import { generateMoons, generateTerrain, type MeshData, type MoonResult, type TerrainResult } from '../../planet/generator';
+import { bakeHeightField, generateMoons, generateTerrain, type HeightFieldSize, type MeshData, type MoonResult, type TerrainResult } from '../../planet/generator';
 import { findLandmarks, type Landmarks } from '../../planet/landmarks';
 import { effectiveHeightScale, type PlanetParams, type ShapeParams } from '../../planet/params';
 import { placeProps, type PropPlacement } from '../../planet/props';
@@ -19,7 +19,7 @@ export interface TerrainJob {
   /** Fixed icosphere frequency (ignores detail/quality), e.g. for appraisal measurements. */
   frequency?: number;
   /** Place surface props on the new mesh with these parameters and instance budget. */
-  props?: { params: PlanetParams; maxInstances: number };
+  props?: { params: PlanetParams; maxInstances: number; heightFieldSize?: HeightFieldSize };
 }
 
 export interface TerrainJobResult {
@@ -44,6 +44,11 @@ export function runTerrainJob(job: TerrainJob, transfer: Transferable[] | null):
   const res: TerrainJobResult = { id: job.id, ok: true, ms: 0 };
   if (job.terrain) {
     res.terrain = generateTerrain(job.shape, job.preview, job.frequency);
+    if (job.props?.heightFieldSize && !job.shape.lowPoly) {
+      const field = bakeHeightField(job.shape, job.props.heightFieldSize);
+      res.terrain.heightField = field;
+      if (transfer) for (const face of field.faces) transfer.push(face.buffer);
+    }
     if (job.props) {
       const mesh = res.terrain.mesh;
       res.props = placeProps(mesh, job.props.params, job.props.maxInstances);

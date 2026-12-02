@@ -210,11 +210,11 @@ export class Museum {
   }
 
   /** Horizontal drag in pixels while browsing (positive = move right through the ring). */
-  drag(dxPixels: number, viewWidth: number): void {
+  drag(dxPixels: number, viewWidth: number, dt: number): void {
     this.dragging = true;
     const perPixel = (VIEW_DISTANCE * 1.1) / (SPACING * viewWidth);
     this.focusPos = THREE.MathUtils.clamp(this.focusPos - dxPixels * perPixel, -0.35, this.slots.length - 0.65);
-    this.focusVel = -dxPixels * perPixel * 60;
+    this.focusVel = -dxPixels * perPixel / dt;
   }
 
   release(): void {

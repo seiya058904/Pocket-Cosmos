@@ -21,8 +21,10 @@ const SHARE_KEYS: readonly ParamKey[] = [
   // Pocket Cosmos
   'civ', 'city', 'orbital', 'volcanoes', 'volcanism', 'crystals', 'crystalTerrain', 'iceSpires',
   'alienFlora', 'ruins', 'dunes', 'reefs', 'shoreGlow', 'iridescence', 'greatStorm', 'cGlow', 'cCrystal',
+  'mareBasins', 'oceanShelves', 'glacialRelief', 'calderaRelief', 'crystalRelief',
 ];
 
+const FIRST_RELIEF_KEY = SHARE_KEYS.indexOf('mareBasins');
 const FORMAT = '1.';
 
 function toBase64Url(text: string): string {
@@ -51,6 +53,12 @@ export function encodeParams(p: PlanetParams): string {
     if (typeof v === 'string' && isColorKey(k)) return v.replace('#', '');
     return v;
   });
+  // Preserve existing links byte-for-byte when the appended fields are off.
+  for (let i = values.length - 1; i >= FIRST_RELIEF_KEY; i--) {
+    const value = values[i];
+    if (value !== 0 && value !== undefined) break;
+    values.pop();
+  }
   return FORMAT + toBase64Url(JSON.stringify(values));
 }
 

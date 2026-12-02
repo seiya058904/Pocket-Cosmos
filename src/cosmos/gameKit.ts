@@ -26,7 +26,7 @@ export function toAppraisalView(spec: BodySpec, a: Appraisal, catalog: Catalog):
     scaleClass: a.scale.className,
     radiusKm: a.scale.km,
     resources: a.minerals.resources.map((r) => r.name),
-    traits: a.traits.map((t) => ({ name: t.name, desc: t.desc })),
+    traits: a.traits.map((t) => ({ id: t.id, name: t.name, desc: t.desc })),
     value: a.value,
   };
 }
@@ -188,13 +188,12 @@ export class GameSystemsKit implements GameKit {
     return this.game.exportSave();
   }
 
-  importSave(text: string): boolean {
+  importSave(text: string): 'ok' | 'invalid' | 'storage' {
     const r = this.game.importSave(text);
-    this.notices.push(r.ok ? '存档已导入' : r.error === 'checksum' ? '存档校验失败' : '无法读取存档');
-    return r.ok;
+    return r.ok ? 'ok' : r.error === 'storage' ? 'storage' : 'invalid';
   }
 
-  resetSave(): void {
-    this.game.reset();
+  resetSave(): boolean {
+    return this.game.reset();
   }
 }

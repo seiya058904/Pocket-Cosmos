@@ -577,6 +577,7 @@ export class Game {
   importSave(text: string): { ok: true; repairs: string[] } | { ok: false; error: string } {
     const r = parseSaveText(text, this.now());
     if (!r.ok) return r;
+    if (this.store && !this.store.replace(r.data)) return { ok: false, error: 'storage' };
     const before = this.data.balance;
     this.data = r.data;
     this.reindex();
@@ -591,15 +592,17 @@ export class Game {
   }
 
   /** Start over with a new save (new master seed). */
-  reset(): void {
+  reset(): boolean {
+    const fresh = this.fresh();
+    if (this.store && !this.store.replace(fresh, true)) return false;
     const before = this.data.balance;
-    this.store?.clear();
-    this.data = this.fresh();
+    this.data = fresh;
     this.reindex();
     this.emit('balance', { balance: this.data.balance, delta: this.data.balance - before, reason: 'reset' });
     this.emit('pods', { pods: [...this.data.pods] as Quad });
     this.emit('pending', { pending: null });
-    this.changed('reset', true);
+    this.emit('change', { reason: 'reset' });
+    return true;
   }
 }
 

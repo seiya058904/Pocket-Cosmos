@@ -43,6 +43,7 @@ export interface StarCompanion {
 }
 
 export interface StarNebula {
+  morphology?: 'ring' | 'catseye' | 'bipolar';
   radius: number;
   /** Bipolar lobes (0 round … 1.5 hourglass) and the pinched waist. */
   lobes: number;
@@ -70,6 +71,8 @@ export interface StarPulsar {
   fieldColor: string;
   torus: number;
   torusColor: string;
+  /** Period of visible plasma packets, seconds; old specimens use a steady beam. */
+  packetPeriod?: number;
 }
 
 export interface StarRender {
@@ -109,6 +112,10 @@ export interface StarRender {
   lumSolar: number;
   radiusKm: number;
   massEarths: number;
+  /** Red-dwarf active latitudes, curved solar streamers and expanding giant winds. */
+  activityBelt?: number;
+  streamerBend?: number;
+  windShells?: number;
 }
 
 export const STAR_TRAIT_IDS = ['flare', 'prominence', 'starspots', 'streamers', 'magstorm', 'companion', 'nebula', 'bipolar', 'knots', 'jets', 'windtorus'] as const;
@@ -392,7 +399,49 @@ export function buildStar(kind: StarKind, seed: number, grade: Grade): { render:
     if (has('jets')) r.jets = 1;
     r.jetColor = '#a8d8ff';
   }
+  addStarStructure(r, seed, has('bipolar'));
   return { render: r, traits };
+}
+
+function addStarStructure(r: StarRender, seed: number, bipolar: boolean): void {
+  const rng = new Rng(mixSeed(seed, SALT[r.kind] + 0x64));
+  switch (r.kind) {
+    case 'reddwarf':
+      r.activityBelt = rng.range(0.55, 0.85);
+      break;
+    case 'yellowdwarf':
+      r.granScale *= 1.12;
+      r.streamerBend = rng.range(0.75, 1.15);
+      break;
+    case 'bluegiant':
+      r.windShells = rng.range(0.70, 0.95);
+      break;
+    case 'whitedwarf': {
+      const neb = r.nebula!;
+      neb.morphology = bipolar ? 'bipolar' : rng.chance(0.5) ? 'ring' : 'catseye';
+      if (neb.morphology === 'ring') {
+        neb.axisTilt = rng.range(22, 46);
+        neb.axisAz = rng.range(-18, 18);
+        neb.lobes = rng.range(0.04, 0.17);
+        neb.waist = 0;
+        [neb.inner, neb.mid, neb.outer, neb.halo] = ['#97f6ff', '#3ea8d6', '#cfab70', '#bd655b'];
+      } else if (neb.morphology === 'catseye') {
+        neb.axisTilt = rng.range(26, 52);
+        neb.axisAz = rng.range(-45, 45);
+        neb.lobes = rng.range(0.34, 0.52);
+        neb.waist = rng.range(0.12, 0.2);
+        [neb.inner, neb.mid, neb.outer, neb.halo] = ['#b9e6fd', '#a597e1', '#535eb5', '#db7893'];
+      } else {
+        neb.lobes = rng.range(0.92, 1.22);
+        neb.waist = rng.range(0.48, 0.56);
+        [neb.inner, neb.mid, neb.outer, neb.halo] = ['#ffdfab', '#78d0b2', '#e78455', '#872e6c'];
+      }
+      break;
+    }
+    case 'pulsar':
+      r.pulsar!.packetPeriod = rng.range(0.90, 1.2);
+      break;
+  }
 }
 
 /** One translucent shell of a planetary nebula (colours as [hex, multiplier]). */
@@ -410,6 +459,8 @@ export interface NebulaShellDef {
   delay: number;
   /** Only drawn for hero bodies. */
   heroOnly: boolean;
+  flatten?: number;
+  petals?: number;
 }
 
 /** The nebula's shells, inside out: teal OIII core, green/amber middle, red H-alpha rim, faint halo. */
@@ -417,10 +468,19 @@ export function nebulaShells(neb: StarNebula): NebulaShellDef[] {
   const L = neb.lobes;
   const W = neb.waist;
   const F = neb.filaments;
+  if (neb.morphology === 'ring') {
+    return [
+      { R: 0.25, lobe: 0, waist: 0, noise: 0.06, a: [neb.inner, 0.7], b: [neb.mid, 0.45], density: 0.15, fil: 0.08, knots: 0, rim: 0.1, delay: 0, heroOnly: false, flatten: 0.68 },
+      { R: 0.68, lobe: L, waist: 0, noise: 0.09, a: [neb.inner, 0.9], b: [neb.mid, 0.9], density: 0.40, fil: 0.3 * F, knots: neb.knots, rim: 0.05, delay: 0.05, heroOnly: false, flatten: 0.32 },
+      { R: 0.92, lobe: 0, waist: 0, noise: 0.075, a: [neb.outer, 1], b: [neb.halo, 0.75], density: 0.31, fil: 0.32 * F, knots: neb.knots * 0.35, rim: 0.06, delay: 0.12, heroOnly: false, flatten: 0.27 },
+      { R: 1.12, lobe: 0, waist: 0, noise: 0.075, a: [neb.halo, 0.45], b: [neb.outer, 0.32], density: 0.15, fil: 0.15, knots: 0, rim: 0.15, delay: 0.18, heroOnly: true, flatten: 0.45 },
+    ];
+  }
+  const catseye = neb.morphology === 'catseye';
   return [
     { R: 0.36, lobe: L * 0.3, waist: 0, noise: 0.04, a: [neb.inner, 0.8], b: [neb.inner, 0.5], density: 0.4, fil: 0.1, knots: 0, rim: 0.6, delay: 0, heroOnly: false },
-    { R: 0.62, lobe: L * 0.6, waist: W * 0.5, noise: 0.05, a: [neb.inner, 0.7], b: [neb.mid, 0.8], density: 0.3, fil: 0.26 * F, knots: neb.knots * 0.6, rim: 0.3, delay: 0.04, heroOnly: false },
-    { R: 0.85, lobe: L * 0.85, waist: W, noise: 0.055, a: [neb.mid, 0.8], b: [neb.outer, 0.8], density: 0.24, fil: 0.36 * F, knots: neb.knots * 0.3, rim: 0.12, delay: 0.08, heroOnly: false },
+    { R: 0.62, lobe: L * 0.6, waist: W * 0.5, noise: 0.05, a: [neb.inner, 0.7], b: [neb.mid, 0.8], density: 0.3, fil: 0.26 * F, knots: neb.knots * 0.6, rim: 0.3, delay: 0.04, heroOnly: false, petals: catseye ? 0.22 : 0 },
+    { R: 0.85, lobe: L * 0.85, waist: W, noise: 0.055, a: [neb.mid, 0.8], b: [neb.outer, 0.8], density: 0.24, fil: 0.36 * F, knots: neb.knots * 0.3, rim: 0.12, delay: 0.08, heroOnly: false, petals: catseye ? -0.14 : 0 },
     { R: 1.0, lobe: L, waist: W, noise: 0.06, a: [neb.outer, 0.85], b: [neb.halo, 0.85], density: 0.22, fil: 0.42 * F, knots: 0, rim: 0.05, delay: 0.12, heroOnly: false },
     { R: 1.07, lobe: L * 0.92, waist: W * 0.5, noise: 0.08, a: [neb.halo, 0.6], b: [neb.outer, 0.4], density: 0.09, fil: 0.12, knots: 0, rim: 0.25, delay: 0.16, heroOnly: true },
   ];
@@ -429,8 +489,10 @@ export function nebulaShells(neb: StarNebula): NebulaShellDef[] {
 /** Largest radius any nebula shell reaches (lobe tips and noise included), body units. */
 export function nebulaMaxRadius(neb: StarNebula): number {
   let m = 0;
-  // Matches SHELL_VERT: lobes peak at 1 + 1.6·lobe along the axis; the noise term peaks near 0.85.
-  for (const s of nebulaShells(neb)) m = Math.max(m, s.R * neb.radius * (1 + 1.6 * s.lobe) * (1 + 0.85 * s.noise));
+  // Conservatively bound new shells, including the petal and noise offsets. Legacy specimens
+  // keep their original framing as well as their shape.
+  const noisePeak = neb.morphology ? 0.93 : 0.85;
+  for (const s of nebulaShells(neb)) m = Math.max(m, s.R * neb.radius * (1 + 1.6 * s.lobe + Math.abs(s.petals ?? 0)) * (1 + noisePeak * s.noise));
   return m;
 }
 

@@ -1,3 +1,4 @@
+import { acquireTerrainMicroTexture } from '../../render/materials/microTexture';
 import type { ArchetypeDef, FamilyModule } from '../../cosmos/archetypes';
 import type { BodySpec } from '../../cosmos/spec';
 import { sanitizeParams, type PlanetParams } from '../../planet/params';
@@ -110,8 +111,10 @@ const family: FamilyModule = {
       frequency: hero ? undefined : 36,
       maxProps: hero ? undefined : 900,
       traits: spec.traits,
+      heightFieldSize: hero ? (opts.quality === 'low' ? 256 : 512) : 128,
     });
   },
+  prepare() { acquireTerrainMicroTexture(); },
   measure: measureTerrestrial,
 };
 

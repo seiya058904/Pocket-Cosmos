@@ -70,6 +70,7 @@ uniform float uIceCaps;
 uniform float uFossil;
 uniform float uCrystal;
 uniform float uVolcanic;
+uniform int uWallStyle;
 uniform float uCool;
 uniform float uCrack;
 uniform float uHeat;
@@ -130,7 +131,8 @@ void main() {
     c = mix(c, uStrataB, smoothstep(0.8, 0.785, rr));
     c = mix(c, uStrataC, smoothstep(0.64, 0.625, rr));
     // Pale seams between the layers and fine bedding inside them.
-    float seam = exp(-pow((rr - 0.93) / 0.006, 2.0)) + exp(-pow((rr - 0.79) / 0.006, 2.0)) + exp(-pow((rr - 0.63) / 0.006, 2.0));
+    vec3 layerDepth = (vec3(rr) - vec3(0.93, 0.79, 0.63)) / 0.006;
+    float seam = dot(exp(-layerDepth * layerDepth), vec3(1.0));
     float bed = 0.82 + 0.18 * sin(rr * 170.0 + w * 50.0);
     c *= bed * (0.78 + 0.44 * tnoise(vOrig * 10.0));
     c = mix(c, c * 1.9 + 0.04, seam * 0.6);
@@ -139,6 +141,26 @@ void main() {
     float vein = 1.0 - smoothstep(0.0, 0.022, abs(tnoise(vOrig * 3.1 + 1.7) - 0.5));
     emis += uGlow * (hot * hot * 1.6 + vein * smoothstep(0.85, 0.55, rr) * 2.4) * uHeat;
     if (kind > 1.5) emis += uGlow * (0.9 + 1.4 * tnoise(vOrig * 5.0 + vec3(0.0, uTime * 0.04, 0.0))) * uHeat;
+    if (uWallStyle == 1) {
+      // Cross-bedded sandstone slopes across the deeper radial strata.
+      float sediment = sin(rr * 260.0 + 13.0 * dot(d, vec3(0.57, 0.72, 0.39)));
+      albedo *= 0.67 + 0.5 * smoothstep(-0.3, 0.9, sediment);
+      emis *= 0.42;
+    } else if (uWallStyle == 2) {
+      // Fractured ice catches daylight at grazing angles, with opaque seams inside the wall.
+      float edgeLight = 1.0 - clamp(abs(dot(N, V)), 0.0, 1.0);
+      float bubble = smoothstep(0.45, 0.73, tnoise(vOrig * 23.0));
+      albedo = mix(uIce * (0.3 + 0.42 * bubble), uStrataA, 0.35 + 0.55 * seam);
+      emis = uIce * edgeLight * edgeLight * (0.10 + 0.32 * max(dot(-N, uSunDir), 0.0));
+      shine = 0.38;
+    } else if (uWallStyle == 3) {
+      albedo *= 0.42 + 0.58 * smoothstep(0.35, 0.65, tnoise(vOrig * 12.0));
+      emis += uGlow * vein * (0.20 + 0.75 * uHeat);
+    } else if (uWallStyle == 4) {
+      albedo *= 0.64 + 0.63 * smoothstep(0.40, 0.60, tnoise(vOrig * 7.0 + uNoiseOff));
+    } else if (uWallStyle == 5) {
+      albedo *= 0.60 + 0.60 * step(0.57, tnoise(vOrig * 16.0 + uNoiseOff));
+    }
     if (uCrystal > 0.5) {
       // Crystallised fracture: faceted, glassy, lit from within along the seams.
       N = normalize(cross(dFdx(vW), dFdy(vW)));
@@ -571,6 +593,7 @@ export class ShatteredView implements BodyView {
         uFossil: { value: p.fossil },
         uCrystal: { value: p.crystal },
         uVolcanic: { value: p.variant === 'volcanic' ? 1 : 0 },
+        uWallStyle: { value: p.fractureProfile ? { terran: 4, desert: 1, ice: 2, volcanic: 3, crystal: 5 }[p.variant] : 0 },
         uCool: { value: 1 },
         uCrack: { value: 0 },
       },

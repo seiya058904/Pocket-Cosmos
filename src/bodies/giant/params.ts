@@ -40,6 +40,8 @@ export interface GiantMoon {
   color: string;
   /** 0 rocky … 1 icy. */
   icy: number;
+  /** Depth of the moon’s crater bowls, absent on legacy specimens. */
+  craterRelief?: number;
 }
 
 export interface GiantRings {
@@ -51,6 +53,8 @@ export interface GiantRings {
   seed: number;
   /** 0 broad bright system (Saturn-like) … 1 narrow dark ringlets (Uranus-like). */
   narrow: number;
+  /** Strength of the spokes, arcs and density waves around the ring. */
+  azimuthDetail?: number;
 }
 
 export interface GiantRender {
@@ -107,6 +111,22 @@ export interface GiantRender {
   radiusKm: number;
   massEarths: number;
   tempK: number;
+  // Optional structure: absent on bodies saved before it existed, which keep their old look.
+  /** Exotic jets: band-edge wave amplitude (radians of latitude), 0 meander … 1 chevron, wavenumbers. */
+  waveAmp?: number;
+  waveShape?: number;
+  waveK?: [number, number];
+  /** Pearlescent cloud-top sheen and its tint. */
+  sheen?: number;
+  sheenColor?: string;
+  /** Hot Jupiters: day-side silicate cloud cover and its colour. */
+  silicate?: number;
+  silicateColor?: string;
+  /** Ice giants: bright polar hood. */
+  polarCap?: number;
+  polarCapColor?: string;
+  companionClouds?: GiantStorm[];
+  cloudRelief?: number;
 }
 
 interface Palette {
@@ -402,7 +422,48 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     });
     orbit += size;
   }
+  addStructure(r, kind, seed, pal, has);
   return { render: r, traits };
+}
+
+const SILICATE = ['#efe0c6', '#f4e8d8', '#e6c9a2', '#e9b9a6', '#d9dde0'];
+
+/**
+ * Structure that sets the kinds apart beyond palette. Drawn from its own stream after everything
+ * else, so the older fields of a given seed are unchanged.
+ */
+function addStructure(r: GiantRender, kind: GiantKind, seed: number, pal: Palette, has: (t: GiantTrait) => boolean): void {
+  const xr = new Rng(mixSeed(seed, SALT[kind] + 0x5f));
+  r.cloudRelief = kind === 'icegiant' ? 0.42 : kind === 'exoticgiant' ? 0.9 : 0.65;
+  if (r.rings) r.rings.azimuthDetail = xr.range(0.65, 0.95);
+  for (const moon of r.moons) moon.craterRelief = xr.range(0.5, 1.0) * (1.0 - moon.icy * 0.55);
+  if (kind === 'exoticgiant') {
+    // Few broad, crisp jets whose edges fold into chevrons or meanders; a pearlescent deck.
+    r.eqWidth = xr.range(11, 17);
+    r.bandWidth = xr.range(9, 13);
+    r.turbulence *= 0.6;
+    r.contrast = Math.max(r.contrast, 0.95);
+    r.waveAmp = xr.range(0.035, 0.055);
+    r.waveShape = xr.chance(0.55) ? xr.range(0.8, 1) : xr.range(0, 0.2);
+    r.waveK = [xr.int(6, 10), xr.int(3, 6)];
+    r.sheen = xr.range(0.28, 0.45);
+    r.sheenColor = (pal.aurora ?? ['#7dffb0', '#ff7ad9'])[xr.int(0, 1)];
+  } else if (kind === 'hotjupiter') {
+    r.silicate = xr.range(0.5, 0.8);
+    r.silicateColor = xr.pick(SILICATE);
+  } else if (kind === 'icegiant') {
+    // Never a featureless ball: a bright polar hood, and bright methane streaks when no dark spot.
+    r.polarCap = has('darkspot') ? xr.range(0.42, 0.72) : xr.range(0.6, 0.95);
+    r.polarCapColor = '#f2fbff';
+    if (!has('darkspot')) {
+      const n = xr.int(1, 2);
+      r.companionClouds = [];
+      for (let i = 0; i < n; i++) {
+        const lat = xr.range(22, 48) * (xr.chance(0.65) ? -1 : 1);
+        r.companionClouds.push({ lat, lon: xr.range(0, 360), size: xr.range(0.035, 0.05), aspect: xr.range(2.4, 3.2), twist: (lat > 0 ? -1 : 1) * xr.range(1.2, 1.8), kind: 0, color: '#f6fcff', drift: xr.range(-0.004, 0.004) });
+      }
+    }
+  }
 }
 
 /** Body units that frame the giant (rings and haze; moons may leave it). */

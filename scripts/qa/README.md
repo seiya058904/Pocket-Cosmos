@@ -1,0 +1,35 @@
+# Local browser QA
+
+Run these from the worktree root on a dedicated loopback origin. The runtime can stay outside the repository. If no local package is installed, set `PLAYWRIGHT_CORE` to the absolute path of a compatible installed playwright-core package. Set `CHROMIUM_EXECUTABLE` to Chrome or Edge when autodetection is unavailable.
+
+```powershell
+$env:PLAYWRIGHT_CORE = 'C:/path/to/node_modules/playwright-core'
+$env:CHROMIUM_EXECUTABLE = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+node scripts/qa/serve.mjs --port 5173
+```
+
+Use `serve.mjs --mode preview --port 5173` for the production build. Browser scripts take `--port` or a loopback `--base-url`, and write a JSON report plus any screenshots to `--out`. The default destination is under the operating system temporary directory. Assign a new destination per revision and run hardware jobs serially.
+
+| Command | Coverage |
+| --- | --- |
+| `node scripts/qa/playthrough.mjs` | Full DOM-driven browser journey, modal focus, museum filters, wallet and collection invariants, plus backup export/import. Use `--stress --count 37` for repeated openings, `--fault` for an injected appraisal failure and retry, or `--profile phone --reduced` for a mobile reduced-motion journey. |
+| `node scripts/qa/audio-qa.mjs` | Synthesized sound metrics in OfflineAudioContext, with a deliberate hard-cut control. Add `--session` for the full-session rendering check. |
+| `node scripts/qa/offline-pwa.mjs` | Production preview only. Checks worker activation, scope and cached assets, then launches and collects offline and checks the restored save. Repeat with `--base-url` for a locally served subpath. Use `--dual dist` for the isolated A/B update test. |
+| `node scripts/qa/sweep-all.mjs` | Catalogue × 4 seeds × 5 grades × 3 reveal points. Samples the center of the final framebuffer and blocks of HDR targets. Add `--arches ocean,barren --seeds 1 --grades 2 --reveals 0.5,1` for a sample run. |
+| `node scripts/qa/seq-frames.mjs` | Birth, appraisal, collection and sale through game controls. Screenshots at progress points. Set `--seed` and optionally `--outcomes keep`. |
+| `node scripts/qa/stress.mjs` | By default 37 openings, including keep, inspect and return cycles. Exports balance, catalog and renderer resource samples. Set `--count` for shorter runs. |
+| `node scripts/qa/perf-lab.mjs` | Three runs of 60 frames per hero and close-up scene, plus a 12-body museum grid and empty comparison. Captures both timer-query and synchronized wall-time observations. |
+| `node scripts/qa/hitch.mjs` | Real animation frame gaps on a new profile and repeated openings. Exports raw rAF intervals and reports warm intervals over 50 ms. |
+| `node scripts/qa/panels.mjs` | Observatory, settings, codex, empty museum, appraisal, museum and inspection on desktop and mobile. Add `--profiles desktop,phone,phone-landscape,reduced` for more layouts. |
+
+`--smoke` checks browser availability with an HTML page and uses no game rendering. `--software` runs through SwiftShader for functional or visual smoke coverage. GPU timings are pending on software or when timer queries are absent. Use `perf-lab.mjs --allow-no-gpu` to retain wall-time traces for diagnostics while leaving hardware timing pending. Console, page, HTTP, shader and pixel failures are written to `report.json` and return a failure exit code. Inspect screenshots for visual defects outside the pixel samples and compare resource trends against the frozen baseline.
+
+```powershell
+node scripts/qa/shoot-lab.mjs 'C:/temp/qa/shots' 5173 'arch=ocean&seed=3&grade=2' 'arch=barren&seed=3&grade=2'
+node scripts/qa/contact.mjs 'C:/temp/qa/grid.png' 2 320 220 'C:/temp/qa/shots/arch-ocean_seed-3_grade-2.png' 'C:/temp/qa/shots/arch-barren_seed-3_grade-2.png'
+node scripts/qa/shoot-lab.mjs --blind --port 5173 --out 'C:/temp/qa/blind'
+```
+
+Pass `--upstream-dir` and `--master-url` for reference shots. Missing upstream files fall back
+to the loopback baseline and the [upstream research notes](../../docs/research/). Give blind
+reviewers only the `images/` directory and keep `answer-key.json` separate.

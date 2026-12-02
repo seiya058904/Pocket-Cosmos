@@ -144,10 +144,11 @@ export abstract class StructureBase implements BodyView {
     this.root.add(this.frame);
     this.frame.add(this.tilt);
     this.tilt.add(this.spin);
-    this.star = new StarView(render.star, [], opts);
+    const starSpec = render.displayStar ?? render.star;
+    this.star = new StarView(starSpec, [], opts);
     this.star.setScale(render.starScale);
     this.frame.add(this.star.root);
-    blackbody(render.star.tempK, this.starRGB);
+    blackbody(starSpec.tempK, this.starRGB);
     const c = (hex: string) => new THREE.Color(hex);
     this.u = {
       uTime: { value: 0 },

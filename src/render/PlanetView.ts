@@ -7,13 +7,14 @@
 import * as THREE from 'three';
 import { Rng, mixSeed } from '../core/rng';
 import { buildBiomeLut, biomeLutKey, LUT_SIZE } from '../planet/biomes';
-import type { MeshData, MoonResult, TerrainResult } from '../planet/generator';
+import type { HeightField, MeshData, MoonResult, TerrainResult } from '../planet/generator';
 import { buildIcosphere } from '../planet/icosphere';
 import { propScale, type PlanetParams } from '../planet/params';
 import { placePuffs, PROP_VARIANTS, type PropKind, type PropPlacement, type PropSet } from '../planet/props';
 import { buildRingProfile, RING_TEX_SIZE } from '../planet/rings';
 import { createAuroraGeometry, createAuroraMaterial } from './materials/aurora';
 import { createCloudMaterial } from './materials/clouds';
+import { acquireTerrainMicroTexture } from './materials/microTexture';
 import { createOceanMaterial } from './materials/ocean';
 import { createPropMaterial, createPropShadowMaterial } from './materials/props';
 import { createRingGeometry, createRingMaterial } from './materials/rings';
@@ -24,10 +25,25 @@ import { SHADOW_LAYER, SunShadow } from './SunShadow';
 
 const DEG = Math.PI / 180;
 
+function createHeightCube(field: HeightField): THREE.CubeTexture {
+  const faces = field.faces.map((data) =>
+    new THREE.DataTexture(data, field.size, field.size, THREE.RGFormat, THREE.HalfFloatType));
+  const cube = new THREE.CubeTexture(faces, THREE.CubeReflectionMapping, THREE.ClampToEdgeWrapping,
+    THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter, THREE.RGFormat, THREE.HalfFloatType);
+  cube.internalFormat = 'RG16F';
+  cube.generateMipmaps = false;
+  cube.unpackAlignment = 1;
+  cube.needsUpdate = true;
+  return cube;
+}
+
 export interface SharedUniforms {
   [name: string]: THREE.IUniform;
   uTime: THREE.IUniform<number>;
   uDetailBoost: THREE.IUniform<number>;
+  uHeightField: THREE.IUniform<THREE.CubeTexture | null>;
+  uHeightFieldInset: THREE.IUniform<number>;
+  uHeightFieldRelief: THREE.IUniform<number>;
   uSunDir: THREE.IUniform<THREE.Vector3>;
   uSunColor: THREE.IUniform<THREE.Color>;
   uAmbient: THREE.IUniform<THREE.Color>;
@@ -78,6 +94,9 @@ function createSharedUniforms(): SharedUniforms {
   return {
     uTime: { value: 0 },
     uDetailBoost: { value: 0 },
+    uHeightField: { value: null },
+    uHeightFieldInset: { value: 1 },
+    uHeightFieldRelief: { value: 0 },
     uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     uSunColor: { value: new THREE.Color(1, 1, 1) },
     uAmbient: { value: new THREE.Color(0.02, 0.03, 0.05) },
@@ -377,6 +396,7 @@ export class PlanetView {
     const u = this.uniforms;
     this.terrainMat = createTerrainMaterial(u, quality, { flat: false, moon: false });
     this.terrainMat.uniforms.uBiomeLUT.value = this.biomeTex;
+    this.terrainMat.uniforms.uMicroTerrain.value = acquireTerrainMicroTexture();
     this.oceanMat = createOceanMaterial(u, quality, { flat: false });
     this.moonMat = createTerrainMaterial(u, quality, { flat: false, moon: true });
     this.cloudMat = createCloudMaterial(u, quality, { cirrus: false });
@@ -469,6 +489,13 @@ export class PlanetView {
     this.terrain.geometry = g;
     this.ocean.geometry = g;
     old.dispose();
+    const field = lowPoly ? undefined : result.heightField;
+    this.uniforms.uHeightField.value?.dispose();
+    this.uniforms.uHeightField.value = field ? createHeightCube(field) : null;
+    this.uniforms.uHeightFieldInset.value = field ? (field.size - 1) / field.size : 1;
+    this.uniforms.uHeightFieldRelief.value = heightScale;
+    setDefine(this.terrainMat, 'HEIGHT_FIELD', !!field);
+    setDefine(this.oceanMat, 'HEIGHT_FIELD', !!field);
     this.terrainInfo = result;
     this.meshHeightScale = heightScale;
     this.setFlat(lowPoly);
@@ -813,6 +840,9 @@ export class PlanetView {
       this.biomeTex.needsUpdate = true;
     }
     const tu = this.terrainMat.uniforms;
+    tu.uMareBasins.value = p.mareBasins ?? 0;
+    tu.uGlacialRelief.value = p.glacialRelief ?? 0;
+    tu.uAlienFlora.value = p.preset === 'xeno' ? p.alienFlora : 0;
     tu.uSnowColor.value.set(p.cSnow);
     tu.uRockColor.value.set(p.cRock);
     tu.uSandColor.value.set(p.cSand);
@@ -832,7 +862,7 @@ export class PlanetView {
     tu.uDunes.value = p.dunes;
     tu.uVolcanism.value = p.volcanism;
     tu.uCity.value = p.city;
-    tu.uCityFreq.value = 70 + 80 * p.size;
+    tu.uCityFreq.value = (70 + 80 * p.size) * (p.cityGridScale ?? 1);
     tu.uCivLights.value = p.houses > 0.001 ? (p.civ >= 5 ? 1 : p.civ === 4 ? 0.8 : p.civ === 3 ? 0.45 : 0) : 0;
     tu.uReefs.value = hasOcean && !lava ? p.reefs : 0;
 
@@ -843,6 +873,7 @@ export class PlanetView {
     // Ocean
     this.wants.ocean = hasOcean;
     const ou = this.oceanMat.uniforms;
+    ou.uOpenOceanFlow.value = p.preset === 'ocean' && p.seaLevel > 0.5 ? 0.8 : 0;
     ou.uOceanRadius.value = oceanR;
     ou.uShallow.value.set(p.cShallow);
     ou.uDeep.value.set(p.cDeep);
@@ -1216,6 +1247,7 @@ export class PlanetView {
       m.dispose();
     }
     this.sunShadow?.dispose();
+    this.uniforms.uHeightField.value?.dispose();
     this.biomeTex.dispose();
     this.ringTex.dispose();
   }

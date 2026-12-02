@@ -20,7 +20,7 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
-export type SaveWarningCode = 'unavailable' | 'quota' | 'write-failed' | 'recovered' | 'repaired' | 'corrupt' | 'newer-version';
+export type SaveWarningCode = 'unavailable' | 'quota' | 'write-failed' | 'conflict' | 'recovered' | 'repaired' | 'corrupt' | 'newer-version';
 
 export interface SaveWarning {
   code: SaveWarningCode;
@@ -161,6 +161,8 @@ export class SaveStore {
   private readonly queued: SaveWarning[] = [];
   private slot: 'a' | 'b' | null = null;
   private seq = 0;
+  // Compare both slot texts exactly, so a same-sequence replacement is detected too.
+  private expectedSlots: { a: string | null; b: string | null } = { a: null, b: null };
   private dirty: SaveData | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Writes are suspended (e.g. a newer-version save is on disk; don't overwrite it). */
@@ -222,6 +224,34 @@ export class SaveStore {
     }
   }
 
+  private readSlots(): { a: string | null; b: string | null } | null {
+    if (!this.storage) return null;
+    try {
+      return {
+        a: this.storage.getItem(this.slotKey('a')),
+        b: this.storage.getItem(this.slotKey('b')),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Check immediately before a mutation. localStorage has no atomic compare-and-swap. */
+  private storageUnchanged(): boolean {
+    const current = this.readSlots();
+    if (!current) {
+      if (!this.warnedFailure) {
+        this.warnedFailure = true;
+        this.warn({ code: 'write-failed', message: '无法检查本地存档，最新进度暂未保存' });
+      }
+      return false;
+    }
+    if (current.a === this.expectedSlots.a && current.b === this.expectedSlots.b) return true;
+    this.blocked = true;
+    this.warn({ code: 'conflict', message: '另一窗口已更新存档，请导出当前进度后重新加载' });
+    return false;
+  }
+
   /** Load the newest valid save (null data = no save yet). */
   load(): LoadResult {
     const res: LoadResult = { data: null, slot: null, recovered: false, migratedFrom: null, repairs: [], warnings: [] };
@@ -233,13 +263,18 @@ export class SaveStore {
     } catch {
       pointer = {};
     }
-    const slots = (['a', 'b'] as const).map((s) => {
-      const text = this.get(this.slotKey(s));
-      return { s, text, dec: decodeSlot(text) };
-    });
+    const current = this.readSlots();
+    if (!current) {
+      res.warnings.push({ code: 'unavailable', message: '本地存档读取失败' });
+      this.reportAll(res.warnings);
+      return res;
+    }
+    this.expectedSlots = current;
+    const slots = (['a', 'b'] as const).map((s) => ({ s, text: current[s], dec: decodeSlot(current[s]) }));
     const valid = slots.filter((x) => x.dec.ok).sort((x, y) => (y.dec.ok ? y.dec.seq : 0) - (x.dec.ok ? x.dec.seq : 0));
     const anyStored = slots.some((x) => x.text !== null);
-    const newestSeq = Math.max(pointer.seq ?? 0, ...slots.map((x) => (x.dec.ok ? x.dec.seq : 0)));
+    const pointerSeq = typeof pointer.seq === 'number' && Number.isSafeInteger(pointer.seq) ? pointer.seq : 0;
+    const newestSeq = Math.max(pointerSeq, ...slots.map((x) => (x.dec.ok ? x.dec.seq : 0)));
     for (const cand of valid) {
       if (!cand.dec.ok) continue;
       const r = readSaveJson(cand.dec.json, now);
@@ -310,33 +345,59 @@ export class SaveStore {
     }
     const data = this.dirty;
     if (!data) return true;
+    if (!this.storage || this.blocked || !this.storageUnchanged()) return false;
     this.dirty = null;
-    if (!this.storage || this.blocked) return false;
     data.updatedAt = this.now();
     const json = JSON.stringify(data);
     const target: 'a' | 'b' = this.slot === 'a' ? 'b' : 'a';
     const seq = this.seq + 1;
     const text = encodeSlot(json, seq);
     if (!this.write(this.slotKey(target), text)) {
-      // Out of space: drop the stale copy we were about to replace and try once more.
+      this.dirty = data;
+      if (!this.storageUnchanged()) return false;
+      // Preserve the current slot while freeing space occupied by the stale copy.
       try {
         this.storage.removeItem(this.slotKey(target));
+        this.expectedSlots[target] = null;
       } catch {
-        // ignore
+        // The slot may still be replaceable.
       }
+      if (!this.storageUnchanged()) return false;
       if (!this.write(this.slotKey(target), text)) {
         if (!this.warnedFailure) {
           this.warnedFailure = true;
           this.warn({ code: 'quota', message: '存储空间不足，最新进度暂未保存' });
         }
-        this.dirty = data; // retry with the next save
         return false;
       }
+      this.dirty = null;
     }
+    this.expectedSlots[target] = text;
     this.write(this.key, JSON.stringify({ slot: target, seq, v: SAVE_VERSION }));
     this.slot = target;
     this.seq = seq;
     this.warnedFailure = false;
+    return true;
+  }
+
+  /** Commit a replacement before the game drops its current in-memory progress. */
+  replace(data: SaveData, discardBackup = false): boolean {
+    const previous = this.dirty;
+    this.dirty = data;
+    if (!this.flush()) {
+      this.dirty = previous;
+      return false;
+    }
+    // Reset discards the old progress only after the fresh save is safely stored.
+    if (discardBackup && this.slot && this.storage && this.storageUnchanged()) {
+      const backup = this.slot === 'a' ? 'b' : 'a';
+      try {
+        this.storage.removeItem(this.slotKey(backup));
+        this.expectedSlots[backup] = null;
+      } catch {
+        // The fresh slot is still valid.
+      }
+    }
     return true;
   }
 
@@ -351,6 +412,7 @@ export class SaveStore {
 
   /** Remove every stored copy (reset). */
   clear(): void {
+    if (this.storage && (this.blocked || !this.storageUnchanged())) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.dirty = null;
@@ -361,8 +423,10 @@ export class SaveStore {
     for (const k of [this.key, this.slotKey('a'), this.slotKey('b')]) {
       try {
         this.storage.removeItem(k);
+        if (k === this.slotKey('a')) this.expectedSlots.a = null;
+        if (k === this.slotKey('b')) this.expectedSlots.b = null;
       } catch {
-        // ignore
+        // Keep the expected contents for any slot that could not be cleared.
       }
     }
   }

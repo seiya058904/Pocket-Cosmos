@@ -32,6 +32,79 @@ export const ease = {
   outSpring: (t: number) => 1 - Math.exp(-6.5 * t) * Math.cos(9.5 * t),
 } satisfies Record<string, Ease | ((t: number, k?: number) => number)>;
 
+/**
+ * Motion tokens, shared with ui.css (`--dur-*`, `--ease-*`; tests/motion-tokens.test.ts keeps
+ * them identical). Durations in seconds; exits run at EXIT_SCALE of the matching entrance.
+ */
+export const DUR = { instant: 0.12, quick: 0.2, base: 0.32, slow: 0.48, scene: 0.72 } as const;
+export const EXIT_SCALE = 0.7;
+
+/** Cubic-bezier control points of the easing tokens. */
+export const EASE_CURVES = {
+  /** expo-out: arrivals and most UI changes. */
+  standard: [0.16, 1, 0.3, 1],
+  /** quint-out: hero arrivals (cards, titles, sheets). */
+  emphasized: [0.22, 1, 0.36, 1],
+  /** Fast response followed by a quiet settle on exit. */
+  exit: [0.3, 0.65, 0.8, 1],
+  /** sine in-out: camera moves and continuous changes. */
+  inout: [0.37, 0, 0.63, 1],
+  /** small overshoot: press release and tiny feedback only. */
+  spring: [0.34, 1.56, 0.64, 1],
+} as const satisfies Record<string, readonly [number, number, number, number]>;
+
+export type MotionEase = keyof typeof EASE_CURVES;
+
+/** A CSS cubic-bezier as an easing function (Newton iterations on x, then y). */
+export function cubicBezier(x1: number, y1: number, x2: number, y2: number): Ease {
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sx = (u: number) => ((ax * u + bx) * u + cx) * u;
+  const dx = (u: number) => (3 * ax * u + 2 * bx) * u + cx;
+  return (t: number) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let u = t;
+    for (let i = 0; i < 8; i++) {
+      const err = sx(u) - t;
+      if (Math.abs(err) < 1e-6) break;
+      const d = dx(u);
+      if (Math.abs(d) < 1e-6) break;
+      u -= err / d;
+    }
+    // Bisection fallback for flat regions.
+    if (Math.abs(sx(u) - t) > 1e-4) {
+      let lo = 0;
+      let hi = 1;
+      u = t;
+      for (let i = 0; i < 30; i++) {
+        if (sx(u) < t) lo = u;
+        else hi = u;
+        u = (lo + hi) / 2;
+      }
+    }
+    return ((ay * u + by) * u + cy) * u;
+  };
+}
+
+/** The easing tokens as functions (identical curves to the CSS tokens). */
+export const motion: Record<MotionEase, Ease> = {
+  standard: cubicBezier(...EASE_CURVES.standard),
+  emphasized: cubicBezier(...EASE_CURVES.emphasized),
+  exit: cubicBezier(...EASE_CURVES.exit),
+  inout: cubicBezier(...EASE_CURVES.inout),
+  spring: cubicBezier(...EASE_CURVES.spring),
+};
+
+/** The easing token as a CSS string (for the Web Animations API). */
+export function cssEase(name: MotionEase): string {
+  return `cubic-bezier(${EASE_CURVES[name].join(', ')})`;
+}
+
 /** Map t from [a, b] to [0, 1] (clamped). */
 export function span(t: number, a: number, b: number): number {
   return clamp01((t - a) / Math.max(1e-6, b - a));
@@ -157,17 +230,24 @@ export class Timeline {
     for (const f of this.frames) f(this.time, dt);
   }
 
+  /**
+   * Stop where it is without applying the end state (a newer sequence takes over from the current
+   * values, so nothing snaps). Remaining events don't fire; onFinish is called with cancelled.
+   */
+  cancel(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.cancelled = true;
+    this.onFinish?.();
+  }
+
+  /** True when the timeline was stopped by cancel() rather than reaching its end. */
+  cancelled = false;
+
   /** Run to the end immediately (fires remaining events). */
   finish(): void {
     if (this.finished) return;
     this.seek(this.end, 0);
-    this.finished = true;
-    this.onFinish?.();
-  }
-
-  /** Stop at the current frame without firing pending events. */
-  cancel(): void {
-    if (this.finished) return;
     this.finished = true;
     this.onFinish?.();
   }

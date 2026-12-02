@@ -4,6 +4,8 @@ import type { AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../Bo
 import { COMMON_GLSL } from './glsl';
 import { acquireNoise3D, releaseNoise3D } from './noise3d';
 import type { NebulaParams } from './params';
+
+const MORPHOLOGY = { bubble: 1, pillars: 2, filaments: 3, bipolar: 4, arcs: 5 } as const;
 import { band, ease, smooth } from './reveal';
 
 /*
@@ -62,7 +64,58 @@ uniform float uJetOn;
 uniform float uAlpha;
 uniform vec3 uPillarAxis;
 uniform float uWisp;
+uniform vec3 uMorphAxis;
 varying vec3 vLocal;
+
+#if MORPHOLOGY
+// Density envelope on axes seeded once per specimen. The existing turbulent field breaks the edges.
+vec2 morphology(vec3 p, vec4 n) {
+  vec3 across = normalize(cross(uMorphAxis, vec3(0.0, 0.0, 1.0)));
+  vec3 depth = cross(across, uMorphAxis);
+  vec3 s = vec3(dot(p, across), dot(p, uMorphAxis), dot(p, depth));
+  float perturb = (n.x - 0.5) * 0.10;
+#if MORPHOLOGY == 1
+  vec3 relative = s - vec3(0.05, -0.08, 0.0);
+  float distanceFromShell = abs(length(relative * vec3(0.96, 1.14, 1.22)) - (0.63 + perturb));
+  float shell = 1.0 - smoothstep(0.045, 0.17, distanceFromShell);
+  return vec2(0.2 + 1.35 * shell, 0.4 + 0.65 * shell);
+#elif MORPHOLOGY == 2
+  float wall = (1.0 - smoothstep(-0.45, -0.20, s.y + perturb))
+    * (1.0 - smoothstep(0.39, 0.80, abs(s.x)));
+  float shafts = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float lane = float(i) - 1.0;
+    float tip = 0.46 - 0.19 * abs(lane) + 0.09 * lane;
+    float rise = smoothstep(-0.36, tip, s.y);
+    vec2 delta = s.xz - vec2(lane * 0.25 + rise * (0.12 - lane * 0.09), lane * 0.09);
+    float width = mix(0.20, 0.065, rise) + perturb * 0.28;
+    float shaft = 1.0 - smoothstep(width * 0.58, width, length(delta));
+    shafts = max(shafts, shaft * (1.0 - smoothstep(tip - 0.06, tip + 0.04, s.y)));
+  }
+  return vec2(0.22 + wall * 0.74 + shafts * 0.82, 0.40 + wall * 0.78 + shafts * 0.58);
+#elif MORPHOLOGY == 3
+  // Folded sheets of gas split into two thin, long ribbons through the cloud.
+  float wave = 0.34 * sin(3.9 * s.y + s.z * 2.4) + perturb;
+  float distanceFromRibbon = min(abs(s.x - wave - 0.22), abs(s.x - wave + 0.24));
+  float ribbons = (1.0 - smoothstep(0.035, 0.16, distanceFromRibbon))
+    * (1.0 - smoothstep(0.34, 0.74, abs(s.z)));
+  return vec2(0.19 + 1.31 * ribbons, 0.42 + 0.64 * ribbons);
+#elif MORPHOLOGY == 4
+  float y = abs(s.y);
+  float lobeR = mix(0.22, 0.42, smoothstep(0.1, 0.46, y));
+  float lobe = 1.0 - smoothstep(0.67, 1.13,
+    length(vec2(length(s.xz) / lobeR, (y - 0.43 + perturb) / 0.37)));
+  float waist = (1.0 - smoothstep(0.08, 0.26, y)) * (1.0 - smoothstep(0.34, 0.65, length(s.xz)));
+  return vec2(0.16 + 1.55 * lobe, 0.42 + 0.48 * lobe + 0.84 * waist);
+#else
+  // A cored, tilted arc enclosing a one-sided curtain rather than a closed sphere.
+  float crescent = abs(length((s.xy - vec2(0.13, -0.12)) * vec2(0.95, 1.14)) - 0.59 + perturb);
+  float arc = (1.0 - smoothstep(0.065, 0.22, crescent))
+    * (1.0 - smoothstep(0.20, 0.55, abs(s.z))) * smoothstep(-0.57, 0.07, s.x + 0.5 * s.y);
+  return vec2(0.18 + arc * 1.64, 0.33 + arc * 0.94);
+#endif
+}
+#endif
 
 // Gas (x), dust (y), the cheap star-facing rim (z) at p. Fetches: warp 1, fBm OCT, detail 1,
 // rim 2 (RIM), pillars 2 (only near the cavity); empty space costs one fetch.
@@ -121,6 +174,12 @@ vec3 field(vec3 p, vec3 Ls) {
     }
   }
 #endif
+#if MORPHOLOGY
+  vec2 shape = mix(vec2(1.0), morphology(pg, w4), smoothstep(0.15, 0.9, uGather));
+  gas = gas * shape.x + max(0.0, shape.x - 0.88) * edge * 0.20;
+  dust *= shape.y;
+  rim *= shape.x;
+#endif
   float g = smoothstep(0.0, 0.45, uGather);
   return vec3(gas, dust, rim) * g;
 }
@@ -163,6 +222,10 @@ void main() {
       // Before the stars ignite, the gathering gas glows faintly cold.
       em += vec3(0.3, 0.42, 0.62) * (gas + dust * 0.5) * uWisp;
       em += uC * dust * min(F, 4.0) * uRefl * 0.18;
+#if MORPHOLOGY
+      // Grazing starlight reveals the mineral tint of the dense absorbing dust.
+      em += uDustC * (dust / (1.0 + dust)) * (0.06 * uGlowUp + 0.16 * min(F, 3.0));
+#endif
       em += uRimC * f.z * min(F, 3.0) * 1.6;
     }
     em *= uBright;
@@ -299,6 +362,7 @@ export class NebulaView implements BodyView {
       uAlpha: { value: 1 },
       uPillarAxis: { value: new THREE.Vector3(-s0.p[0], -s0.p[1] - 0.6, -s0.p[2]).normalize() },
       uWisp: { value: 0 },
+      uMorphAxis: { value: new THREE.Vector3(0.65 * (p.offset[0] - 0.5), 1, 0.42 * (p.offset[2] - 0.5)).normalize() },
     };
     this.material = new THREE.ShaderMaterial({
       name: 'Nebula',
@@ -327,7 +391,15 @@ export class NebulaView implements BodyView {
 
   private defines(level: QualityLevel): Record<string, number> {
     const q = qualityOf(level, this.museum);
-    return { STEPS: q.steps, OCT: q.oct, RIM: q.rim ? 1 : 0, PILLARS: this.p.pillars ? 1 : 0, JETS: this.p.jets ? 1 : 0, JET_STAR: this.p.jets?.star ?? 0 };
+    return {
+      STEPS: q.steps,
+      OCT: q.oct,
+      RIM: q.rim ? 1 : 0,
+      PILLARS: this.p.pillars ? 1 : 0,
+      JETS: this.p.jets ? 1 : 0,
+      JET_STAR: this.p.jets?.star ?? 0,
+      MORPHOLOGY: this.p.morphology ? MORPHOLOGY[this.p.morphology] : 0,
+    };
   }
 
   private beforeRender(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {

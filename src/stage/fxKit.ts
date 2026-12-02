@@ -3,6 +3,7 @@ import { GlassOrb, OrbStand } from '../fx/GlassOrb';
 import { gradeAccent } from '../fx/palette';
 import { Pod, type PodTier } from '../fx/Pod';
 import { Stardust } from '../fx/Stardust';
+import { reducedMotion } from '../ui/motion';
 import type { DustFx, DustPhase, FxKit, GlassFx, PodFx } from './kits';
 import type { Stage } from './Stage';
 
@@ -61,9 +62,10 @@ class PodAdapter implements PodFx {
   get object(): THREE.Object3D {
     return this.pod.group;
   }
+  get compileObjects(): readonly THREE.Object3D[] { return this.pod.compileObjects; }
   setTier(tier: number): void {
     const t = Math.max(0, Math.min(3, Math.round(tier))) as PodTier;
-    if (t !== this.pod.tier) this.pod.setTier(t);
+    this.pod.setTier(t, !reducedMotion());
   }
   setCharge(t: number): void {
     this.pod.setCharge(t);

@@ -11,6 +11,7 @@ import type { MuseumItem, OrbVisual } from './Museum';
 
 export interface PodFx {
   readonly object: THREE.Object3D;
+  readonly compileObjects?: readonly THREE.Object3D[];
   setTier(tier: number): void;
   /** 0..1 anticipation before opening. */
   setCharge(t: number): void;
@@ -132,6 +133,6 @@ export interface GameKit {
   drainNotices(): string[];
   /** Save import/export/reset. */
   exportSave(): string;
-  importSave(text: string): boolean;
-  resetSave(): void;
+  importSave(text: string): 'ok' | 'invalid' | 'storage';
+  resetSave(): boolean;
 }

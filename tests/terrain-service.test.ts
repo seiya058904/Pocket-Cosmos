@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { TerrainService } from '../src/bodies/terrestrial/TerrainService';
+import type { TerrainJob, TerrainJobResult } from '../src/bodies/terrestrial/terrainWorker';
+import { DEFAULT_PARAMS, shapeParamsOf } from '../src/planet/params';
+
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  static failConstructionAt = -1;
+  static failDispatch = false;
+  onmessage: ((event: { data: TerrainJobResult }) => void) | null = null;
+  onerror: ((event: { message: string }) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  jobs: TerrainJob[] = [];
+  terminated = false;
+
+  constructor() {
+    if (FakeWorker.instances.length === FakeWorker.failConstructionAt) throw new Error('constructor failure');
+    FakeWorker.instances.push(this);
+  }
+
+  postMessage(job: TerrainJob): void {
+    if (FakeWorker.failDispatch) throw new Error('dispatch failure');
+    this.jobs.push(job);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  finish(index: number): void {
+    this.onmessage?.({ data: { id: this.jobs[index].id, ok: true, ms: 0 } });
+  }
+}
+
+function installFakeWorker(t: { after: (cleanup: () => void) => void }): FakeWorker[] {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  const warn = console.warn;
+  console.warn = () => {};
+  FakeWorker.instances = [];
+  FakeWorker.failConstructionAt = -1;
+  FakeWorker.failDispatch = false;
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: FakeWorker });
+  t.after(() => {
+    console.warn = warn;
+    if (before) Object.defineProperty(globalThis, 'Worker', before);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  });
+  return FakeWorker.instances;
+}
+
+const shape = shapeParamsOf(DEFAULT_PARAMS, 8);
+
+test('worker failure retries every live job and drains the priority queue in fallback', { timeout: 2000 }, async (t) => {
+  const workers = installFakeWorker(t);
+  const service = new TerrainService(2);
+  t.after(() => service.dispose());
+  const order: string[] = [];
+  const add = (label: string, priority: number) =>
+    service.generate(shape, { terrain: false, priority }).then(() => { order.push(label); });
+  const first = add('first', 0);
+  const second = add('second', 0);
+  const queued = add('queued', 5);
+  const canceledToken = { cancelled: false };
+  const canceled = assert.rejects(service.generate(shape, { terrain: false, token: canceledToken }), /cancelled/);
+  canceledToken.cancelled = true;
+  assert.equal(service.pendingCount, 4);
+  const staleMessage = workers[0].onmessage;
+  workers[1].onerror?.({ message: 'crashed' });
+  staleMessage?.({ data: { id: workers[0].jobs[0].id, ok: true, ms: 0 } });
+  const newest = add('newest', 10);
+  assert.equal(service.pendingCount, 4);
+  await Promise.all([first, second, queued, canceled, newest]);
+  assert.deepEqual(order, ['queued', 'newest', 'first', 'second']);
+  assert.ok(workers.every((worker) => worker.terminated));
+  assert.equal(service.pendingCount, 0);
+});
+
+test('worker replies cannot claim another request; canceled in-flight work rejects', async (t) => {
+  const [first, second] = installFakeWorker(t);
+  assert.equal(first, undefined);
+  assert.equal(second, undefined);
+  const service = new TerrainService(1);
+  t.after(() => service.dispose());
+  const [worker] = FakeWorker.instances;
+  const token = { cancelled: false };
+  const firstJob = service.generate(shape, { terrain: false, token });
+  const secondJob = service.generate(shape, { terrain: false });
+  const canceled = assert.rejects(firstJob, /cancelled/);
+  worker.onmessage?.({ data: { id: worker.jobs[0].id + 1, ok: true, ms: 0 } });
+  assert.equal(worker.jobs.length, 1);
+  assert.equal(service.pendingCount, 2);
+  token.cancelled = true;
+  worker.finish(0);
+  assert.equal(worker.jobs.length, 2);
+  worker.finish(0);
+  assert.equal(service.pendingCount, 1);
+  worker.finish(1);
+  await Promise.all([canceled, secondJob]);
+  assert.equal(service.pendingCount, 0);
+});
+
+test('partial construction and dispatch failures enter fallback', { timeout: 2000 }, async (t) => {
+  const workers = installFakeWorker(t);
+  FakeWorker.failConstructionAt = 1;
+  const partial = new TerrainService(2);
+  t.after(() => partial.dispose());
+  assert.equal(workers[0].terminated, true);
+  await partial.generate(shape, { terrain: false });
+  assert.equal(partial.pendingCount, 0);
+
+  FakeWorker.failConstructionAt = -1;
+  FakeWorker.failDispatch = true;
+  const dispatch = new TerrainService(1);
+  t.after(() => dispatch.dispose());
+  await dispatch.generate(shape, { terrain: false });
+  assert.equal(workers[1].terminated, true);
+  assert.equal(dispatch.pendingCount, 0);
+});
+
+test('dispose rejects running, fallback and queued jobs and prevents further work', { timeout: 2000 }, async (t) => {
+  const workers = installFakeWorker(t);
+  for (const count of [0, 1]) {
+    const service = new TerrainService(count);
+    const running = assert.rejects(service.generate(shape, { terrain: false }), /disposed/);
+    const queued = assert.rejects(service.generate(shape, { terrain: false }), /disposed/);
+    const staleMessage = workers.at(-1)?.onmessage;
+    service.dispose();
+    service.dispose();
+    assert.equal(service.pendingCount, 0);
+    staleMessage?.({ data: { id: 1, ok: true, ms: 0 } });
+    await Promise.all([running, queued, assert.rejects(service.generate(shape), /disposed/)]);
+    assert.equal(service.pendingCount, 0);
+  }
+});
+
+test('fallback honors cancellation before generation begins', async () => {
+  const service = new TerrainService(0);
+  const token = { cancelled: false };
+  const job = assert.rejects(service.generate(shape, { terrain: false, token }), /cancelled/);
+  token.cancelled = true;
+  await job;
+  assert.equal(service.pendingCount, 0);
+  await assert.rejects(service.generate(shape, { terrain: false, token }), /cancelled/);
+  service.dispose();
+});

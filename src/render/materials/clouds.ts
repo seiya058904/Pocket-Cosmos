@@ -86,6 +86,18 @@ void main() {
   float wrap = smoothstep(-0.2, 0.6, sunDot);
   float diff = mix(0.55, 0.25, thickness) * wrap + max(dot(N, L), 0.0) * mix(0.45, 0.75, thickness);
   float thick = mix(1.0, 0.78, smoothstep(0.6, 1.0, d));
+#if !defined(FLAT_SHADED) && !defined(CIRRUS) && CLOUD_OCTAVES > 4
+  if (d > 0.06 && dayMask > 0.05) {
+    vec3 localLight = normalize(mat3(uCloudInvMatrix) * L);
+    vec3 tangent = localLight - dir * dot(localLight, dir);
+    float len = length(tangent);
+    if (len > 0.01) {
+      float stepLen = mix(0.020, 0.042, 1.0 - clamp(sunDot, 0.0, 1.0));
+      float ahead = cloudFieldDual(normalize(dir + tangent * (stepLen / len)), 2, 0.0).y;
+      thick *= 1.0 - clamp((ahead - dSmooth * 0.34) * (0.34 + thickness * 0.16), 0.0, 0.4);
+    }
+  }
+#endif
   vec3 ambient = uAmbient * (0.15 + 0.85 * smoothstep(-0.3, 0.5, sunDot));
   vec3 col = uCloudColor * 0.82 * (sunLight * diff * thick + ambient * 0.6);
 

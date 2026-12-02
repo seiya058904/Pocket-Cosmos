@@ -76,6 +76,19 @@ uniform float uRingOpacity;
 uniform sampler2D uRingTex;
 uniform vec4 uMoons[${MAX_MOONS}];
 uniform int uMoonCount;
+// Cloud-height relief and the cloud-top sheen (pearlescent on exotic giants).
+uniform float uRelief;
+uniform float uSheen;
+uniform vec3 uSheenCol;
+// Exotic jets: band edges meander (shape 0) or fold into chevrons (shape 1).
+uniform float uWaveAmp;
+uniform float uWaveShape;
+uniform vec2 uWaveK;
+// Hot Jupiters: silicate cloud decks on the day side; ice giants: bright polar hood.
+uniform float uSilicate;
+uniform vec3 uSilicateCol;
+uniform float uPolarCap;
+uniform vec3 uPolarCapCol;
 
 varying vec3 vLocal;
 varying vec3 vWorldPos;
@@ -121,15 +134,18 @@ vec3 swirl(vec3 p, vec4 st, vec4 sb, float spin) {
 }
 
 // Domain-warped, zonally stretched turbulence; octaves fade out before they alias.
-float flowNoise(vec3 q, vec3 off, float fp) {
+// lo: the two coarsest octaves alone (a smooth cloud-height field for the relief).
+float flowNoise(vec3 q, vec3 off, float fp, out float lo) {
   vec3 s = q * vec3(1.0, uStretch, 1.0) * uNoiseScale + off;
   vec3 w = vec3(snoise(s * 0.5), snoise(s * 0.5 + vec3(17.1, 3.3, -9.2)), snoise(s * 0.5 + vec3(-5.4, 11.8, 2.1)));
   s += w * uWarp;
   float sum = 0.0;
+  lo = 0.0;
   float amp = 0.5;
   float freq = uNoiseScale * sqrt(uStretch) * fp;
   for (int i = 0; i < OCTAVES; i++) {
     sum += amp * (1.0 - smoothstep(0.25, 0.6, freq)) * snoise(s);
+    if (i == 1) lo = sum;
     s = s * 2.03 + vec3(1.7, -3.1, 2.3);
     amp *= 0.55;
     freq *= 2.03;
@@ -200,18 +216,27 @@ void main() {
   float pol = smoothstep(0.55, 0.95, abs(pt.y));
 
   // Zonal flow: two advected layers half a cycle apart, cross-faded, so the shear between the
-  // bands never accumulates; each cycle draws a fresh region of noise.
-  float ph = uTime / uPeriod;
+  // bands never accumulates; each cycle draws a fresh region of noise. The cycle phase varies
+  // smoothly over the globe so the cross-fade never pulses the whole disc at once, and sin²
+  // weights (a constant sum) keep the detail level steady.
+  float lonP = lonOf(pt);
+  float po = 0.31 * sin(latT * 7.0 + uSeedOff.x) + (1.0 - pol) * (0.19 * sin(latT * 3.0 + lonP + uSeedOff.y) + 0.12 * sin(lonP * 2.0 - latT * 5.0));
+  float ph = uTime / uPeriod + po;
   float fa = fract(ph);
   float fb = fract(ph + 0.5);
-  float wa = 1.0 - abs(2.0 * fa - 1.0);
+  float sa = sin(PI * fa);
+  float wa = sa * sa;
   float wb = 1.0 - wa;
   vec3 offA = uSeedOff + hash31(floor(ph)) * 37.0;
   vec3 offB = uSeedOff + hash31(floor(ph + 0.5) + 11.0) * 37.0;
   float slide = w * uFlowOffset;
-  float na = flowNoise(rotY(pt, w * fa * uPeriod + slide), offA, fp);
-  float nb = flowNoise(rotY(pt, w * fb * uPeriod + slide), offB, fp);
-  float n = (na * wa + nb * wb) * inversesqrt(wa * wa + wb * wb);
+  float la;
+  float lb;
+  float na = flowNoise(rotY(pt, w * fa * uPeriod + slide), offA, fp, la);
+  float nb = flowNoise(rotY(pt, w * fb * uPeriod + slide), offB, fp, lb);
+  float nk = inversesqrt(wa * wa + wb * wb);
+  float n = (na * wa + nb * wb) * nk;
+  float nLo = (la * wa + lb * wb) * nk;
 
   // Polar hexagon: the polar jet's contours become hexagonal.
   float latL = latT;
@@ -225,6 +250,20 @@ void main() {
     latL = mix(latL, PI * 0.5 - hexD * 1.06, wgt);
     float hx = (hexD - 0.235 + n * 0.006) / 0.016;
     hexLine = exp(-hx * hx) * wgt;
+  }
+
+  if (uWaveAmp > 0.0) {
+    // Two wave trains with integer wavenumbers (seamless in longitude), alternating by latitude
+    // so neighbouring jets fold differently; each drifts with its own jet.
+    float x1 = uWaveK.x * lonP + uTime * 0.03 + uSeedOff.z;
+    float x2 = uWaveK.y * lonP - uTime * 0.022 + uSeedOff.x;
+    float tri1 = abs(fract(x1 / (2.0 * PI)) - 0.5) * 4.0 - 1.0;
+    float tri2 = abs(fract(x2 / (2.0 * PI)) - 0.5) * 4.0 - 1.0;
+    float w1 = mix(sin(x1), tri1, uWaveShape);
+    float w2 = mix(sin(x2 + n * 1.5), tri2, uWaveShape);
+    float m = smoothstep(-0.35, 0.35, sin(latT * 9.0 + uSeedOff.y));
+    float env = (1.0 - pol) * smoothstep(0.02, 0.12, abs(latT)) * uBandAmt;
+    latL += uWaveAmp * mix(w1, w2, m) * env;
   }
 
   float amp = uTurb * (0.3 + 0.7 * shear + 0.8 * pol) * uBandAmt;
@@ -243,6 +282,28 @@ void main() {
     albedo = mix(albedo, uCirrusCol, c * uCirrus * uBandAmt * 0.85);
   }
   albedo = mix(albedo, uHexCol, hexLine * 0.6);
+
+  // Cloud-top height: zones and eddy crests stand high, belts sit deep (used for relief and sheen).
+  float belt = texture(uWindTex, vec2(v, 0.5)).b;
+  float hgt = (nLo * 0.9 + (0.5 - belt) * 0.6) * uBandAmt;
+
+  if (uSilicate > 0.0) {
+    // Silicate clouds: bright, lumpy decks that condense in the cooler zones.
+    // They condense away from the furnace (the cooler western day side) and burn off near it.
+    float cool = 1.0 - 0.85 * smoothstep(-0.1, 0.75, dot(normalize(vWorldNormal), uHotDir));
+    float sil = smoothstep(0.1, 0.5, n + (0.5 - belt) * 0.5 + 0.25 * snoise(pt * vec3(4.0, 12.0, 4.0) + uSeedOff)) * cool;
+    albedo = mix(albedo, uSilicateCol * (0.85 + 0.3 * n), sil * uSilicate * uBandAmt);
+    hgt += sil * 0.5 * uSilicate;
+  }
+  if (uPolarCap > 0.0) {
+    // A bright hood over the pole with a sharp collar at its edge.
+    float ay = abs(pt.y);
+    float cap = smoothstep(0.8, 0.9, ay + n * 0.03);
+    float collarDist = (ay - 0.83 + n * 0.02) / 0.02;
+    float collar = exp(-collarDist * collarDist);
+    albedo = mix(albedo, uPolarCapCol, (cap * 0.75 + collar * 0.5) * uPolarCap * uBandAmt);
+    hgt += (cap * 0.5 + collar * 0.6) * uPolarCap;
+  }
 
   // Storm cores, collars and companion clouds.
   for (int i = 0; i < ${MAX_STORMS}; i++) {
@@ -264,7 +325,9 @@ void main() {
       albedo = mix(albedo, sc * (0.85 + 0.3 * n), core * a * 0.9);
       vec2 q = uv - vec2(0.2, 1.1 * sign(st.y));
       q *= vec2(0.75, 2.2);
-      albedo = mix(albedo, vec3(0.96, 0.98, 1.0), exp(-dot(q, q) * 2.5) * a * 0.8);
+      float comp = exp(-dot(q, q) * 2.5) * a;
+      albedo = mix(albedo, vec3(0.96, 0.98, 1.0), comp * 0.8);
+      hgt += comp * 1.2 - core * a * 0.6;
     } else if (sb.z > 0.5) {
       float core = 1.0 - smoothstep(0.72, 1.0, rr);
       float collar = smoothstep(0.8, 1.0, rr) * (1.0 - smoothstep(1.0, 1.22, rr));
@@ -273,11 +336,13 @@ void main() {
       albedo *= 1.0 - collar * a * 0.3;
       vec3 inner = sc * (0.78 + 0.45 * (n * 0.5 + 0.5)) * (0.92 + 0.2 * (1.0 - smoothstep(0.0, 0.7, r)));
       albedo = mix(albedo, inner, core * a * 0.92);
+      hgt += (core * (0.9 - 0.5 * r) - collar * 0.4) * a;
     } else {
       float core = 1.0 - smoothstep(0.5, 1.0, rr);
       float rim = smoothstep(0.85, 1.0, rr) * (1.0 - smoothstep(1.0, 1.25, rr));
       albedo *= 1.0 - rim * a * 0.22;
       albedo = mix(albedo, sc, core * a * 0.85);
+      hgt += core * a * 0.8;
     }
   }
 
@@ -286,6 +351,21 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = uSunDir;
   float ndl = dot(N, L);
+  // Screen-space bump from the cloud-height field: storms and zones read in relief close up.
+  // It fades out at small sizes, where per-pixel derivatives would only add shimmer.
+  float relief = uRelief * (1.0 - smoothstep(0.012, 0.04, fp));
+  vec3 Nb = N;
+  if (uRelief > 0.0) {
+    vec3 dpx = dFdx(vWorldPos);
+    vec3 dpy = dFdy(vWorldPos);
+    vec3 r1 = cross(dpy, N);
+    vec3 r2 = cross(N, dpx);
+    float det = dot(dpx, r1);
+    // Only the smooth large-scale height is differentiated (sharp band edges would alias).
+    vec3 grad = sign(det) * (dFdx(nLo) * r1 + dFdy(nLo) * r2);
+    Nb = normalize(max(abs(det), 1e-8) * N - grad * relief * 0.012 * uScale);
+  }
+  float ndlB = dot(Nb, L);
   float mu = clamp(dot(N, V), 0.0, 1.0);
   float wrap = clamp((ndl + 0.14) / 1.14, 0.0, 1.0);
   float diffuse = mix(max(ndl, 0.0), wrap * wrap * (3.0 - 2.0 * wrap), 0.45);
@@ -293,20 +373,38 @@ void main() {
   vec3 tint = mix(uTermCol, vec3(1.0), smoothstep(-0.05, 0.42, ndl));
   float shadow = ringShadow(vWorldPos) * moonShadow(vWorldPos);
   vec3 sun = uSunColor * shadow;
+  // Relief: crests catch the light and troughs fall into shade, strongest towards the terminator.
+  diffuse *= clamp(1.0 + (ndlB - ndl) * 1.6, 0.7, 1.3);
+  // Towards the terminator high decks stay lit while deep belts sink into shadow first.
+  float graze = 1.0 - smoothstep(0.0, 0.6, ndl);
+  diffuse *= clamp(1.0 + hgt * graze * 0.45 * uRelief, 0.6, 1.35);
   vec3 col = albedo * sun * tint * diffuse * limb;
   col += albedo * vec3(0.010, 0.011, 0.016);
+  // Cloud-top sheen: high, bright tops glint on the sun side; exotic giants add a pearlescent tint.
+  vec3 H = normalize(L + V);
+  float top = smoothstep(-0.2, 0.6, hgt);
+  float spec = pow(max(dot(Nb, H), 0.0), 18.0) * smoothstep(0.0, 0.25, ndl);
+  vec3 pearl = mix(vec3(1.0), uSheenCol, smoothstep(0.2, 0.9, 1.0 - mu));
+  col += sun * pearl * spec * top * (uRelief * 0.08 + uSheen) * (0.4 + 0.6 * top);
+  col += uSheenCol * sun * uSheen * 0.22 * pow(1.0 - mu, 2.0) * top * smoothstep(-0.1, 0.4, ndl);
   // A thin bright haze right at the limb (a crisp edge, not a blur).
   float hz = pow(1.0 - mu, 5.0) * smoothstep(-0.25, 0.4, ndl);
   col += uHazeCol * sun * hz * uHazeAmt * 0.6;
 
   if (uThermal > 0.0) {
+    // A dark, low-albedo day side: the light that matters here is the planet's own heat.
+    col *= 1.0 - uSilicate * 0.3 * min(uThermal, 1.0);
     float night = 1.0 - smoothstep(-0.3, 0.3, ndl);
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
     // Deep belts glow hottest; the glow breaks up with the cloud structure instead of a flat red half.
     float em = (0.3 + 0.7 * (1.0 - smoothstep(0.05, 0.4, lum))) * (0.5 + 0.5 * smoothstep(-0.7, 0.7, n));
     vec3 glow = uNightGlow * em * (0.1 + 0.9 * night);
-    float hs = pow(max(dot(N, uHotDir), 0.0), 5.0);
+    float hd = max(dot(N, uHotDir), 0.0);
+    float hs = pow(hd, 5.0);
     glow += mix(uNightGlow, vec3(1.0, 0.86, 0.62), 0.55) * hs * 0.9 * (0.8 + 0.2 * n);
+    // The substellar furnace: incandescent belts above the bloom threshold, broken by clouds.
+    float furnace = pow(hd, 6.0) * (0.25 + 0.75 * smoothstep(-0.3, 0.45, -hgt)) * (0.7 + 0.3 * n);
+    glow += uSilicate * (vec3(1.0, 0.42, 0.12) * furnace * 2.7 + vec3(1.0, 0.8, 0.55) * pow(hd, 24.0) * 3.0);
     col += glow * uThermal * (0.55 + 0.45 * mu);
   }
   if (uLightning > 0.0) {
@@ -351,6 +449,8 @@ uniform float uOuter;
 uniform float uOpacity;
 uniform float uReveal;
 uniform float uTexSize;
+uniform float uAzimuthDetail;
+uniform float uRingSeed;
 uniform sampler2D uTex;
 centroid varying vec3 vWorldPos;
 centroid varying vec2 vLocal;
@@ -370,6 +470,17 @@ void main() {
   float dustAA = clamp(1.0 - px * 30.0, 0.0, 1.0);
   float dust = (1.0 - rv) * (0.5 + 0.5 * snoise(vec3(vLocal * 14.0, uTime * 0.25))) * dustAA;
   float density = (tex.a + dust * 0.35) * mask * uOpacity * smoothstep(0.0, 0.3, rv);
+  if (uAzimuthDetail > 0.0) {
+    // Wide, independently drifting spokes and a spiral density wave. Fade each before it aliases.
+    vec2 dir = vLocal / max(r, 1e-4);
+    float phi = atan(dir.y, abs(dir.x) + abs(dir.y) > 1e-6 ? dir.x : 1.0);
+    float fade = 1.0 - smoothstep(0.016, 0.075, px);
+    float spoke = smoothstep(0.25, 0.75, snoise(vec3(dir * 8.0, uRingSeed + uTime * 0.045)));
+    float radial = smoothstep(0.2, 0.45, u) * (1.0 - smoothstep(0.72, 0.97, u));
+    float wave = sin(2.0 * phi + 38.0 * u - uTime * 0.15 + uRingSeed);
+    float clumps = smoothstep(-0.25, 0.7, snoise(vec3(dir * 14.0, u * 13.0 + uRingSeed)));
+    density *= 1.0 + fade * rv * uAzimuthDetail * (radial * 0.52 * spoke + 0.16 * wave + 0.25 * clumps - 0.24);
+  }
   if (density < 0.002) discard;
 
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -437,6 +548,30 @@ void main() {
   float crater = smoothstep(0.45, 0.75, snoise(q * 1.7 + 4.0));
   vec3 albedo = vColor * (0.8 + 0.3 * n) * (1.0 - 0.28 * crater * (1.0 - vInfo.y));
   albedo = mix(albedo, albedo * vec3(0.88, 0.95, 1.06) * 1.08, vInfo.y * smoothstep(0.2, 0.6, snoise(q * vec3(0.6, 4.0, 0.6))));
+  if (vInfo.w > 0.0) {
+    // Analytic impact bowls and ejecta, fixed to the moon. Keep just the larger craters visible
+    // from a distance with footprint-based filtering.
+    vec3 p = normalize(vLocal);
+    float detail = 1.0 - smoothstep(0.035, 0.17, length(fwidth(vLocal)));
+    if (detail > 0.0) {
+      float shade = 0.0;
+      for (int i = 0; i < 6; ++i) {
+        float k = float(i) + vInfo.x * 0.31;
+        float a = k * 2.39996;
+        float y = fract(k * 0.381966 + 0.28) * 1.8 - 0.9;
+        float ring = sqrt(max(0.0, 1.0 - y * y));
+        vec3 c = vec3(cos(a) * ring, y, sin(a) * ring);
+        float radius = mix(0.13, 0.30, fract(k * 0.618034 + 0.12));
+        float d = length(p - c) / radius;
+        float bowl = 1.0 - smoothstep(0.42, 0.92, d);
+        float rim = smoothstep(0.73, 0.94, d) * (1.0 - smoothstep(0.96, 1.24, d));
+        vec3 dir = (p - c) / radius;
+        // Use a fixed regolith contrast in the far shadow, and asymmetric light on the wall.
+        shade += -0.43 * bowl + rim * (0.28 + 0.36 * dot(dir, vec3(0.70, 0.42, 0.58)));
+      }
+      albedo *= 1.0 + clamp(shade, -0.55, 0.55) * detail * vInfo.w;
+    }
+  }
   float ndl = dot(N, uSunDir);
   vec3 oc = uCenter - vWorldPos;
   float tca = dot(oc, uSunDir);

@@ -138,6 +138,12 @@ One continuous 3D space; the camera travels, nothing cuts.
   metadata, generous negative space; controls are text buttons with hairline outlines.
 - **Motion**: eased (expo/quint out for arrivals, sine in-out for camera), springs only for small
   UI feedback, every camera move has a purpose; nothing blinks.
+- **Timing**: 120 ms for immediate feedback, 200 ms for a quick change, 320 ms for standard UI,
+  480 ms for slower entrances and 720 ms for a scene transition. Exits take 70% of the matching
+  entrance. Reduced motion removes camera lift and sharp flashes while preserving feedback.
+- **Specimen materials**: terrestrial bodies are handmade relief models, giants read as flowing
+  marble, stars as plasma, structures as precision jewellery, and anomalies as optical objects.
+  Assess all five together under shared display-case lighting, exposure and bloom.
 - **Avoid**: gacha banners, rainbow gradients, card frames, heavy glassmorphism stacks, emoji
   icons, particle confetti, dashboards.
 

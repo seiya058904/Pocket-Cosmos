@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appraise } from '../src/cosmos/appraisal';
 import { Game } from '../src/cosmos/game';
-import { SAVE_VERSION } from '../src/save/schema';
-import { MemoryStorage, SAVE_KEY, SaveStore, decodeSlot, parseSaveText } from '../src/save/store';
+import { GameSystemsKit } from '../src/cosmos/gameKit';
+import { newSave, SAVE_VERSION } from '../src/save/schema';
+import { MemoryStorage, SAVE_KEY, SaveStore, decodeSlot, encodeSlot, parseSaveText } from '../src/save/store';
 import type { SaveV1 } from '../src/save/migrate';
 import { stubCatalog, stubFeatures } from './helpers';
 
@@ -156,4 +157,139 @@ test('export/import round trip and checksum rejection', () => {
   assert.deepEqual(parseSaveText(tampered), { ok: false, error: 'checksum' });
   assert.equal(parseSaveText('not json').ok, false);
   assert.equal(parseSaveText(JSON.stringify({ version: 99 })).ok, false);
+});
+
+test('a stale store refuses to replace a newer save or clear it', () => {
+  const storage = new MemoryStorage();
+  const warnings: string[] = [];
+  const primary = new SaveStore({ storage, onWarning: quiet });
+  const secondary = new SaveStore({ storage, onWarning: (w) => warnings.push(w.code) });
+  const current = newSave(7, 1, [3, 0, 0, 0], 0);
+  primary.save(current, true);
+  assert.equal(secondary.load().data?.balance, 0);
+
+  primary.save({ ...current, balance: 120 }, true);
+  const before = storage.keys().map((key) => [key, storage.getItem(key)]);
+  secondary.save({ ...current, balance: 42 });
+  assert.equal(secondary.flush(), false);
+  assert.equal(secondary.flush(), false);
+  secondary.clear();
+  assert.equal(secondary.persistent, false);
+  assert.deepEqual(warnings, ['conflict']);
+  assert.deepEqual(storage.keys().map((key) => [key, storage.getItem(key)]), before);
+  assert.equal(new SaveStore({ storage }).load().data?.balance, 120);
+});
+
+test('a store detects a same-sequence slot replacement', () => {
+  const storage = new MemoryStorage();
+  const warnings: string[] = [];
+  const store = new SaveStore({ storage, onWarning: (w) => warnings.push(w.code) });
+  const current = newSave(7, 1, [3, 0, 0, 0], 0);
+  store.save(current, true);
+  const key = SAVE_KEY + '.a';
+  const slot = decodeSlot(storage.getItem(key));
+  assert.ok(slot.ok);
+  const replacement = encodeSlot(JSON.stringify({ ...current, balance: 120 }), slot.seq);
+  storage.setItem(key, replacement);
+  store.save({ ...current, balance: 42 });
+  assert.equal(store.flush(), false);
+  assert.equal(storage.getItem(key), replacement);
+  assert.deepEqual(warnings, ['conflict']);
+});
+
+test('unreadable slots prevent writes until they can be checked again', () => {
+  class FlakyStorage extends MemoryStorage {
+    unreadable = false;
+    override getItem(key: string): string | null {
+      if (this.unreadable) throw new Error('blocked');
+      return super.getItem(key);
+    }
+  }
+  const storage = new FlakyStorage();
+  const warnings: string[] = [];
+  const store = new SaveStore({ storage, onWarning: (w) => warnings.push(w.code) });
+  const current = newSave(7, 1, [3, 0, 0, 0], 0);
+  store.save(current, true);
+  storage.unreadable = true;
+  store.save({ ...current, balance: 42 });
+  assert.equal(store.flush(), false);
+  assert.deepEqual(warnings, ['write-failed']);
+  storage.unreadable = false;
+  assert.equal(new SaveStore({ storage }).load().data?.balance, 0);
+  assert.equal(store.flush(), true);
+  assert.equal(new SaveStore({ storage }).load().data?.balance, 42);
+});
+
+test('quota retry preserves a slot another store wrote after the first check', () => {
+  class ContendedStorage extends MemoryStorage {
+    replacement: string | null = null;
+    override setItem(key: string, value: string): void {
+      if (this.replacement && key === SAVE_KEY + '.b') {
+        super.setItem(key, this.replacement);
+        this.replacement = null;
+        throw new Error('quota');
+      }
+      super.setItem(key, value);
+    }
+  }
+  const storage = new ContendedStorage();
+  const warnings: string[] = [];
+  const store = new SaveStore({ storage, onWarning: (w) => warnings.push(w.code) });
+  const current = newSave(7, 1, [3, 0, 0, 0], 0);
+  store.save(current, true);
+  const replacement = encodeSlot(JSON.stringify({ ...current, balance: 120 }), 2);
+  storage.replacement = replacement;
+  store.save({ ...current, balance: 42 });
+  assert.equal(store.flush(), false);
+  assert.equal(storage.getItem(SAVE_KEY + '.b'), replacement);
+  assert.deepEqual(warnings, ['conflict']);
+  assert.equal(new SaveStore({ storage }).load().data?.balance, 120);
+});
+
+test('blocked import and reset preserve the running game and the newer browser save', () => {
+  const storage = new MemoryStorage();
+  const active = newGame(storage);
+  active.openPod(0);
+  const stale = newGame(storage);
+  const staleKit = new GameSystemsKit(stale);
+  const before = stale.exportSave();
+  // Appraise and sell the pending discovery in the active tab.
+  const pending = active.pending!;
+  active.setAppraisal(appraise(pending.spec, stubFeatures(pending.spec)));
+  active.sell();
+  const backup = newGame(new MemoryStorage(), 9).exportSave();
+  assert.equal(staleKit.importSave(backup), 'storage');
+  assert.equal(staleKit.resetSave(), false);
+  assert.deepEqual(parseSaveText(stale.exportSave()), parseSaveText(before));
+  assert.deepEqual(newGame(storage).state, active.state);
+});
+
+test('import and reset only succeed once the replacement survives reload', () => {
+  class QuotaStorage extends MemoryStorage {
+    full = false;
+    override setItem(key: string, value: string): void {
+      if (this.full) throw new Error('quota');
+      super.setItem(key, value);
+    }
+  }
+  const storage = new QuotaStorage();
+  const game = newGame(storage);
+  const kit = new GameSystemsKit(game);
+  game.openPod(0);
+  const before = parseSaveText(game.exportSave());
+  const source = newGame(new MemoryStorage(), 9);
+  const backup = source.exportSave();
+  storage.full = true;
+  assert.equal(kit.importSave(backup), 'storage');
+  assert.equal(kit.resetSave(), false);
+  assert.deepEqual(parseSaveText(game.exportSave()), before);
+  assert.deepEqual(newGame(storage).state, game.state);
+
+  storage.full = false;
+  assert.equal(kit.importSave('bad json'), 'invalid');
+  assert.equal(kit.importSave(backup), 'ok');
+  assert.equal(newGame(storage).state.masterSeed, source.state.masterSeed);
+  assert.equal(kit.resetSave(), true);
+  assert.deepEqual(newGame(storage).state, game.state);
+  assert.equal(storage.keys().filter((key) => key.startsWith(SAVE_KEY + '.')).length, 1);
 });

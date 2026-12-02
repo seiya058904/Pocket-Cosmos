@@ -94,6 +94,7 @@ export interface DysonRender {
   variant: DysonVariant;
   seed: number;
   star: StarRender;
+  displayStar?: StarRender;
   /** Photosphere radius in body units. */
   starScale: number;
   /** Structure radius (shell) in body units. */
@@ -141,6 +142,7 @@ export interface RingworldRender {
   kind: 'ringworld';
   seed: number;
   star: StarRender;
+  displayStar?: StarRender;
   starScale: number;
   /** Ribbon radius, width (along the axis) and rim wall height, body units. */
   radius: number;
@@ -154,6 +156,7 @@ export interface RingworldRender {
   /** Ribbon rotation, rad/s. */
   spin: number;
   biome: RingBiome;
+  surfacePattern?: 'canals' | 'ridges' | 'islands' | 'rifts';
   /** Surface colours: deep sea, shallow sea, lowland, upland, highland, cloud. */
   colors: [string, string, string, string, string, string];
   /** 0..1 land threshold. */
@@ -223,7 +226,13 @@ function centralStar(seed: number, grade: Grade, kind: StarKind): StarRender {
   render.coronaSize = Math.min(render.coronaSize, 2.1);
   // Seen through a lattice of panels a hot star would wash everything out.
   if (kind === 'bluegiant') render.brightness *= 0.8;
+  if (kind === 'whitedwarf') render.brightness *= 0.75;
   return render;
+}
+
+function withCompactStar(seed: number, grade: Grade): { displayStar?: StarRender } {
+  if (grade !== 4 || !new Rng(mixSeed(seed, 0xc04f)).chance(0.25)) return {};
+  return { displayStar: centralStar(seed, grade, 'whitedwarf') };
 }
 
 function unitVec(rng: Rng, latMax = Math.PI / 2): [number, number, number] {
@@ -284,6 +293,7 @@ export function buildDyson(seed: number, grade: Grade): { render: DysonRender; t
     variant,
     seed: seed >>> 0,
     star,
+    ...withCompactStar(seed, grade),
     starScale: variant === 'swarm' ? rng.range(0.3, 0.36) : rng.range(0.34, 0.42),
     radius: 1,
     completion: Math.round(completion * 1000) / 1000,
@@ -388,6 +398,7 @@ export function buildRingworld(seed: number, grade: Grade): { render: RingworldR
     kind: 'ringworld',
     seed: seed >>> 0,
     star,
+    ...withCompactStar(seed, grade),
     starScale: rng.range(0.36, 0.44),
     radius,
     width: rng.range(0.5, 0.62),
@@ -397,6 +408,7 @@ export function buildRingworld(seed: number, grade: Grade): { render: RingworldR
     tilt: rng.range(36, 44) * (rng.chance(0.5) ? 1 : -1),
     spin: rng.range(0.03, 0.05),
     biome,
+    surfacePattern: ({ garden: 'canals', arid: 'ridges', archipelago: 'islands', alien: 'rifts' } as const)[biome],
     colors: BIOMES[biome],
     seaLevel: biome === 'archipelago' ? rng.range(0.6, 0.68) : biome === 'arid' ? rng.range(0.3, 0.4) : rng.range(0.45, 0.55),
     cloudCover: has('biosphere') ? rng.range(0.34, 0.44) : rng.range(0.18, 0.3),

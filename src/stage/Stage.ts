@@ -36,6 +36,7 @@ export class Stage {
   readonly timeUniform = { value: 0 };
   readonly bodies = new Set<BodyView>();
   private readonly museumBodies = new Set<BodyView>();
+  private readonly linkedPrograms = new WeakSet<WebGLProgram>();
   readonly animated = new Set<Animated>();
   /** The body that casts sun shadows and is framed by the free camera. */
   hero: BodyView | null = null;
@@ -63,6 +64,7 @@ export class Stage {
   private resizeObserver: ResizeObserver | null = null;
   /** Set to render frames on demand only (tests / screenshots). */
   manualFrames = false;
+  resolutionLocked = false;
 
   constructor(container: HTMLElement, level: QualityLevel) {
     this.container = container;
@@ -159,7 +161,23 @@ export class Stage {
     this.museumBodies.delete(body);
     if (this.hero === body) this.hero = null;
     body.root.removeFromParent();
-    if (dispose) body.dispose();
+    if (dispose) {
+      this.settleShaderLinks();
+      body.dispose();
+    }
+  }
+
+  private settleShaderLinks(): void {
+    const gl = this.renderer.getContext();
+    if (gl.isContextLost()) return;
+    // ANGLE may still query a recently linked program when its last material is freed.
+    // Resolve each native link once while the handle is still valid.
+    for (const entry of this.renderer.info.programs ?? []) {
+      const program = entry.program;
+      if (!(program instanceof WebGLProgram) || this.linkedPrograms.has(program)) continue;
+      gl.getProgramParameter(program, gl.LINK_STATUS);
+      this.linkedPrograms.add(program);
+    }
   }
 
   /**
@@ -225,6 +243,7 @@ export class Stage {
 
   /** Render one frame immediately (tests, thumbnails). */
   renderOnce(dt = 0): void {
+    this.animateInsets(dt);
     this.step(dt);
   }
 
@@ -327,6 +346,10 @@ export class Stage {
 
   /** Lower the render resolution if the device can't keep up (and raise it again if it can). */
   private adaptResolution(dt: number): void {
+    if (this.resolutionLocked) {
+      this.frameTimes.length = 0;
+      return;
+    }
     this.frameTimes.push(dt);
     if (this.frameTimes.length < 90) return;
     const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
@@ -351,8 +374,10 @@ export class Stage {
     window.removeEventListener('resize', this.onResize);
     this.resizeObserver?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
+    this.settleShaderLinks();
     for (const b of this.bodies) b.dispose();
     this.bodies.clear();
+    this.museumBodies.clear();
     this.space.dispose();
     this.post.dispose();
     this.controls.dispose();

@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { ShaderMaterial } from 'three';
+import { loadAllFamilies } from '../src/cosmos/archetypes';
+import { buildSpec } from '../src/cosmos/buildSpec';
+import { GRADES, type BodySpec } from '../src/cosmos/spec';
+
+type Evidence = readonly [key: string, check: (value: unknown) => boolean];
+const eq = (key: string, expected: unknown): Evidence => [key, (value) => Object.is(value, expected)];
+const above = (key: string, floor: number): Evidence => [key, (value) => typeof value === 'number' && value > floor];
+const below = (key: string, ceiling: number): Evidence => [key, (value) => typeof value === 'number' && value < ceiling];
+
+// Keys used by the generator, shading or geometry. The variant name only selects the assertion.
+const terrain: Record<string, Record<string, Evidence>> = {
+  verdant: {
+    temperate: below('temperature', 0.1), diorama: below('size', 0.16), tropical: above('humidity', 0.27),
+    savanna: below('humidity', -0.07), autumn: above('roughness', 0.64), highland: above('mountainHeight', 1.19),
+    toybox: eq('lowPoly', true), blossom: eq('oceanShelves', 0.52),
+  },
+  ocean: {
+    archipelago: eq('oceanShelves', 0.68), atoll: eq('oceanShelves', 0.92), storm: above('cloudStorms', 0.79),
+    pelagic: eq('oceanShelves', 0.42), glowsea: above('shoreGlow', 0),
+  },
+  glacier: {
+    snowglobe: eq('glacialRelief', 0.25), iceshelf: eq('glacialRelief', 0.86), frozensea: above('seaLevel', 0.11),
+    thaw: eq('glacialRelief', 0.38), crystalice: above('crystalTerrain', 0.29),
+  },
+  lava: { magmasea: eq('calderaRelief', 0.55), islands: eq('calderaRelief', 0.9), crust: eq('calderaRelief', 0.72), obsidian: eq('calderaRelief', 0.45) },
+  desert: { dunes: above('dunes', 0.79), mesa: above('terraces', 0.59), oasis: eq('liquid', 'water'), saltflat: eq('mountainHeight', 0.35) },
+  crystal: { amethyst: eq('crystalRelief', 0.8), prism: eq('crystalRelief', 0.92), emerald: eq('crystalRelief', 0.71), obsidian: eq('crystalRelief', 0.52) },
+  barren: { lunar: eq('mareBasins', 0.95), icemoon: eq('temperature', -0.2), rust: eq('mountainHeight', 0.9), sulfur: above('volcanoes', 0.44) },
+  xeno: { pastel: eq('terraces', 0.3), violet: above('terraces', 0.41), coral: eq('oceanShelves', 0.84), glowcap: above('shoreGlow', 0.59) },
+  ecumenopolis: { metropolis: eq('cityGridScale', 1), garden: eq('cityGridScale', 0.68), neon: eq('cityGridScale', 1.55) },
+};
+
+const structure: Record<string, Record<string, Evidence>> = {
+  dyson: {
+    swarm: ['rings', (value) => Array.isArray(value) && value.length > 0],
+    lattice: ['windows', (value) => value === 0],
+    shell: above('windows', 0),
+  },
+  ringworld: { garden: eq('surfacePattern', 'canals'), arid: eq('surfacePattern', 'ridges'), archipelago: eq('surfacePattern', 'islands'), alien: eq('surfacePattern', 'rifts') },
+  nebula: { emission: eq('morphology', 'bubble'), hubble: eq('morphology', 'pillars'), violet: eq('morphology', 'filaments'), emerald: eq('morphology', 'bipolar'), rose: eq('morphology', 'arcs') },
+  whitedwarf: { ring: eq('waist', 0), catseye: below('lobes', 0.53), bipolar: above('lobes', 0.91) },
+};
+
+const blackHoleStyles: Record<string, Evidence> = {
+  classic: eq('style', 0), hot: eq('style', 1), ember: eq('style', 2), exotic: eq('style', 3),
+  quasar: above('quasar', 0), wormhole: ['wormhole', (value) => value !== null && typeof value === 'object'],
+};
+const fractureStyles = { terran: 4, desert: 1, ice: 2, volcanic: 3, crystal: 5 };
+
+test('observable variants have structure or material evidence beyond their palette', async () => {
+  for (const family of await loadAllFamilies()) for (const archetype of family.archetypes) {
+    const group = terrain[archetype.id] ?? structure[archetype.id]
+      ?? (archetype.id === 'blackhole' ? blackHoleStyles : undefined)
+      ?? (archetype.id === 'shattered' ? Object.fromEntries(Object.entries(fractureStyles).map(([id, value]) => [id, eq('wall', value)])) : undefined);
+    if (!group) continue;
+    const samples = new Map<string, { spec: BodySpec; data: Record<string, unknown> }>();
+    for (const grade of GRADES) {
+      if (archetype.gradeWeights[grade] === 0) continue;
+      for (let seed = 1; seed <= 160; seed++) {
+        const spec = buildSpec(archetype, seed, grade);
+        const star = spec.render.star as { nebula?: Record<string, unknown> } | undefined;
+        const data = (spec.render.planet ?? spec.render.structure ?? (archetype.id === 'whitedwarf' ? star?.nebula : undefined) ?? spec.render) as Record<string, unknown>;
+        const id = spec.render.variant ?? data.variant ?? data.biome ?? data.morphology;
+        if (typeof id === 'string' && !samples.has(id)) samples.set(id, { spec, data });
+      }
+    }
+    assert.deepEqual([...samples.keys()].sort(), Object.keys(group).sort(), archetype.id);
+    for (const { spec, data } of samples.values()) {
+      if (archetype.id !== 'blackhole' && archetype.id !== 'shattered') continue;
+      const view = family.createView(spec, { quality: 'low', role: 'museum' });
+      try {
+        view.root.traverse((object) => {
+          const material = (object as { material?: ShaderMaterial }).material;
+          if (typeof material?.defines?.STYLE === 'number') data.style = material.defines.STYLE;
+          if (typeof material?.uniforms?.uWallStyle?.value === 'number') data.wall = material.uniforms.uWallStyle.value;
+        });
+      } finally {
+        view.dispose();
+      }
+    }
+    for (const [id, [key, verify]] of Object.entries(group)) {
+      assert.doesNotMatch(key, /color|palette|seed|variant/i);
+      assert.doesNotMatch(key, /^c[A-Z]/);
+      assert.ok(verify(samples.get(id)?.data[key]), `${archetype.id}/${id} uses ${key}`);
+      assert.ok([...samples].some(([other, { data }]) => other !== id && !verify(data[key])), `${archetype.id}/${id} differs in ${key}`);
+    }
+  }
+});

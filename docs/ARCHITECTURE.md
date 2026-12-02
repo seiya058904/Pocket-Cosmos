@@ -54,8 +54,9 @@ shake). The museum ring lives in `src/stage/Museum.ts` (layout, browsing with in
 bodies only near the focus). `ScanRing.ts` draws the appraisal scanner.
 
 Testing tips: the dev server reloads whenever a file changes, which breaks long automated runs.
-Use a frozen server (`server: { hmr: false, watch: null }` in a scratch Vite config) for
-playthroughs, and restart it to pick up changes.
+Use `node scripts/qa/serve.mjs --port 5173` for a frozen loopback server, and restart it
+to pick up changes. See [Local browser QA](../scripts/qa/README.md) for isolated profiles,
+fixed-frame captures, timer queries, and production offline verification.
 
 ## The body contract (`src/bodies/BodyView.ts`)
 
@@ -126,10 +127,15 @@ Start the dev server (`npx vite --port <your port> --strictPort --host 127.0.0.1
 `ready`, `load(arch, seed, grade)`, `grid(archs, seeds, grade)`, `setReveal(t)`,
 `setScale(s)`, `frameMs()`, `views()`, `current()`.
 
-Headless Chromium with the real GPU works on this machine:
-`chromium.launch({ headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] })`
-using playwright-core from
-`C:/Users/lenovo/AppData/Roaming/npm/node_modules/@playwright/cli/node_modules/playwright-core`
-(load it with `createRequire`). A ready-made script: `scratchpad/tools/shoot-lab.mjs` (see the
-lead's instructions in your task). Look at your screenshots critically, at several seeds and
-grades, and iterate until they are beautiful — not merely working.
+The checked-in QA scripts resolve Playwright through `PLAYWRIGHT_CORE` or a local runtime.
+`frames=manual` stops the lab before its first scripted frame, and `role=museum` constructs a
+single specimen in low quality with containment enabled. Capture several seeds and grades,
+including a side-lit close-up and a mixed museum grid, with `scripts/qa/shoot-lab.mjs`.
+
+Terrestrial rendering samples the same seeded height field that builds the mesh. Optional relief
+parameters default to zero, preserving legacy geometry and appraisal. `TerrainService` transfers
+RG16F faces at 512² for ordinary heroes, 256² for low-quality heroes and 128² for museum specimens.
+Boundary texel centers share the physical cube edges and corners. The shader maps projected face
+coordinates inward by `(N-1)/N`. A view owns and disposes its cube texture. The tiled material
+array is shared for the session and supports prewarming and lazy creation. Flat-shaded specimens
+keep their mesh-normal and shoreline path.

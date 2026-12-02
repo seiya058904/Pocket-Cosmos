@@ -1,0 +1,127 @@
+import { readFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { collectRejections, integer, options, run } from './common.mjs';
+import { collectButton, museumButton, newGame, openButton, putBackButton, sellButton, snapshot, state, takeOutButton, waitAppraisal } from './flow.mjs';
+
+const opts = options();
+if (opts.stress) {
+  await import('./stress.mjs');
+} else {
+  await run('playthrough', opts, async ({ browser, url, out, report }) => {
+    const seed = integer(opts.seed, 7, 'seed', 0);
+    const touch = opts.profile === 'phone';
+    const viewport = touch ? { width: 390, height: 844 } : { width: 1440, height: 900 };
+    const profile = { seed, quick: !!opts.quick, viewport, touch, quality: opts.quality, reducedMotion: opts.reduced ? 'reduce' : 'no-preference' };
+    const { page, context, renderer } = await newGame(browser, url, report, profile);
+    const click = (locator) => touch ? locator.tap() : locator.click();
+    const checkpoints = [];
+    report.result = { profile, renderer, checkpoints, assertions: [] };
+    const record = async (label) => checkpoints.push({ label, ...(await snapshot(page)) });
+    const check = (label, passed) => {
+      report.result.assertions.push({ label, passed });
+      if (!passed) report.issues.push({ kind: 'interaction', text: label });
+    };
+    const settingsButton = page.getByRole('button', { name: '设置', exact: true });
+    const settings = page.getByRole('dialog', { name: '设置' });
+    try {
+      await record('observatory');
+      await click(settingsButton);
+      await settings.waitFor();
+      await page.keyboard.press('Tab');
+      check('Tab remains in settings', await settings.evaluate((panel) => panel.contains(document.activeElement)));
+      await page.keyboard.press('Shift+Tab');
+      check('Shift+Tab remains in settings', await settings.evaluate((panel) => panel.contains(document.activeElement)));
+      await page.keyboard.press('Escape');
+      await settings.waitFor({ state: 'hidden' });
+      check('Escape restores settings trigger focus', await settingsButton.evaluate((button) => button === document.activeElement));
+
+      await click(page.getByRole('button', { name: '图鉴', exact: true }));
+      const codex = page.getByRole('dialog', { name: '图鉴' });
+      await codex.waitFor();
+      await click(codex.getByRole('button', { name: '关闭', exact: true }));
+      await codex.waitFor({ state: 'hidden' });
+
+      const initial = await snapshot(page);
+      if (opts.fault) {
+        await page.evaluate(() => {
+          const game = window.__pc.game;
+          const original = game.appraise.bind(game);
+          game.appraise = () => {
+            game.appraise = original;
+            return Promise.reject(new Error('QA: appraisal failed once'));
+          };
+        });
+      }
+      await click(openButton(page));
+      if (opts.fault) {
+        await page.getByRole('button', { name: '重试', exact: true }).waitFor();
+        const interrupted = await snapshot(page);
+        check('A failed appraisal leaves the discovery pending', interrupted.discovered === initial.discovered + 1 && !!interrupted.pending);
+        await click(openButton(page));
+        await waitAppraisal(page);
+        const retried = await snapshot(page);
+        check('Retry preserves discovery and balance', retried.pending?.id === interrupted.pending?.id && retried.balance === interrupted.balance);
+      } else {
+        await state(page, 'birth');
+        const hiddenControls = await page.locator('.pod-picker').evaluate((picker) => picker.inert || picker.getAttribute('aria-hidden') === 'true' || picker.hidden);
+        check('Hidden pod controls are excluded from keyboard navigation during birth', hiddenControls);
+        if (opts.quick && !touch) await page.keyboard.press('Space');
+      }
+      await waitAppraisal(page);
+      const appraisal = await snapshot(page);
+      check('One opening creates one new discovery', appraisal.discovered === initial.discovered + 1 && !!appraisal.pending);
+      await record('appraisal');
+      await page.screenshot({ animations: 'disabled', path: join(out, `${opts.profile ?? 'desktop'}-appraisal.png`) });
+      await click(collectButton(page));
+      await state(page, 'museum');
+      const museum = await snapshot(page);
+      check('Collect saves one item and clears pending discovery', museum.count === initial.count + 1 && !museum.pending);
+      await record('museum');
+      await page.screenshot({ animations: 'disabled', path: join(out, `${opts.profile ?? 'desktop'}-museum.png`) });
+
+      const filters = page.getByRole('group', { name: '筛选' }).getByRole('button');
+      for (const index of [1, 2, 0]) await click(filters.nth(index));
+      check('Only one museum filter is active', await page.locator('.filters [aria-pressed="true"]').count() === 1);
+      await page.getByRole('button', { name: '取出鉴赏', exact: true }).waitFor();
+      await click(takeOutButton(page));
+      await state(page, 'inspect');
+      await record('inspection');
+      await click(putBackButton(page));
+      await state(page, 'museum');
+      check('Inspect and return preserve collection count', (await snapshot(page)).count === museum.count);
+      await click(page.locator('.museum-bar .back-link'));
+      await state(page, 'observatory');
+
+      await click(openButton(page));
+      await waitAppraisal(page);
+      const beforeSale = await snapshot(page);
+      await click(sellButton(page));
+      await state(page, 'observatory');
+      const afterSale = await snapshot(page);
+      check('Sell adds stardust and clears pending discovery', afterSale.balance > beforeSale.balance && !afterSale.pending);
+      check('Selling a pending discovery preserves collected items', afterSale.count === museum.count);
+      await record('sold');
+
+      await click(settingsButton);
+      await settings.waitFor();
+      const exportEvent = page.waitForEvent('download');
+      await click(settings.getByRole('button', { name: '导出', exact: true }));
+      const download = await exportEvent;
+      const backup = await readFile(await download.path());
+      check('Settings exports a save backup', JSON.parse(backup.toString('utf8')).kind === 'backup');
+      const upload = settings.locator('input[type=file]');
+      const reloaded = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame());
+      await upload.setInputFiles({ name: basename(download.suggestedFilename()), mimeType: 'application/json', buffer: backup });
+      await reloaded;
+      await page.waitForLoadState();
+      await page.waitForFunction(() => document.body.classList.contains('ready') && !document.getElementById('loader'), null, { timeout: 90_000 });
+      await state(page, 'observatory');
+      const imported = await snapshot(page);
+      check('Import and reload restore wallet and collection', imported.balance === afterSale.balance && imported.count === afterSale.count);
+      await record('reloaded');
+      await collectRejections(page, report.issues);
+    } finally {
+      await context.close();
+    }
+  });
+}

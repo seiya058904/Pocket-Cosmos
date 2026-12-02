@@ -41,6 +41,7 @@ function serviceWorker(): Plugin {
         hash.update(readFileSync(full));
       }
       const template = readFileSync('scripts/sw-template.js', 'utf8');
+      hash.update(template);
       const source = template
         .replace('__VERSION__', hash.digest('hex').slice(0, 12))
         .replace('__PRECACHE__', JSON.stringify([...files], null, 2));

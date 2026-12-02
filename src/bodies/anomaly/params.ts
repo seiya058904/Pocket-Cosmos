@@ -26,6 +26,8 @@ export interface BlackHoleCompanion {
 
 export interface BlackHoleParams {
   kind: 'blackhole';
+  /** Enables the structured accretion profile. Older specimens keep their original disc. */
+  accretionProfile?: 1;
   variant: 'classic' | 'hot' | 'ember' | 'exotic' | 'quasar' | 'wormhole';
   /** Flavour for the appraisal. */
   massSolar: number;
@@ -69,6 +71,8 @@ export interface BlackHoleParams {
 
 export interface ShatteredParams {
   kind: 'shattered';
+  /** Resolves the fracture-wall material and the larger craters on new specimens. */
+  fractureProfile?: 1;
   variant: 'terran' | 'desert' | 'ice' | 'volcanic' | 'crystal';
   /** Seeds the fracture layout and terrain. */
   genSeed: number;
@@ -117,6 +121,8 @@ export interface NebulaStar {
 
 export interface NebulaParams {
   kind: 'nebula';
+  /** A density-field morphology stored with the specimen. Older clouds keep their original field. */
+  morphology?: 'bubble' | 'pillars' | 'filaments' | 'bipolar' | 'arcs';
   variant: 'emission' | 'hubble' | 'violet' | 'emerald' | 'rose';
   /** Main emission (Hα-like), high-ionisation core (OIII-like), reflection, dust tint, rims. */
   cA: Vec3;
@@ -322,6 +328,7 @@ export function buildBlackHole(seed: number, grade: Grade): BuiltBody {
           : 10 ** rng.range(0.75, 2);
   const params: BlackHoleParams = {
     kind: 'blackhole',
+    accretionProfile: 1,
     variant,
     massSolar: Number(massSolar.toPrecision(3)),
     eddington: round(variant === 'quasar' ? rng.range(0.6, 1) : rng.range(0.03, 0.3), 3),
@@ -387,6 +394,7 @@ export function buildShattered(seed: number, grade: Grade): BuiltBody {
   const ringInner = 1 + spread * 1.35 + rng.range(0.05, 0.2);
   const params: ShatteredParams = {
     kind: 'shattered',
+    fractureProfile: 1,
     variant,
     genSeed: mixSeed(seed, 0x9e3779b1) >>> 0,
     chunks: rng.int(11, 15) + (grade >= 3 ? 2 : 0) + (grade >= 4 ? 2 : 0),
@@ -482,6 +490,7 @@ export function buildNebula(seed: number, grade: Grade): BuiltBody {
 
   const params: NebulaParams = {
     kind: 'nebula',
+    morphology: ({ emission: 'bubble', hubble: 'pillars', violet: 'filaments', emerald: 'bipolar', rose: 'arcs' } as const)[variant],
     variant,
     cA: rv(srgb(pal.a)),
     cB: rv(srgb(pal.b)),

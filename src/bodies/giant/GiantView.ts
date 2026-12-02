@@ -92,7 +92,7 @@ export class GiantView implements BodyView {
   private atmoK = 1;
   private atmoThick = 0;
 
-  private readonly stormBase: { lat: number; lon: number; drift: number }[] = [];
+  private readonly stormBase: { lat: number; lon: number; drift: number; size: number }[] = [];
   private readonly festoonWind: number;
   private readonly atmo: AtmosphereSource;
   private readonly betaR0 = new THREE.Vector3();
@@ -150,12 +150,12 @@ export class GiantView implements BodyView {
     };
 
     // Storms.
-    const storms = render.storms.slice(0, MAX_STORMS);
+    const storms = [...render.storms, ...(render.companionClouds ?? [])].slice(0, MAX_STORMS);
     const stormPos = Array.from({ length: MAX_STORMS }, () => new THREE.Vector4(0, 1, 0, 0.1));
     const stormB = Array.from({ length: MAX_STORMS }, () => new THREE.Vector4(1, 0, 0, 0));
     const stormCol = Array.from({ length: MAX_STORMS }, () => new THREE.Color());
     storms.forEach((s, i) => {
-      this.stormBase.push({ lat: s.lat * DEG, lon: s.lon * DEG, drift: s.drift });
+      this.stormBase.push({ lat: s.lat * DEG, lon: s.lon * DEG, drift: s.drift, size: s.size });
       stormB[i].set(s.aspect, s.twist, s.kind, 1);
       stormCol[i].copy(lin(s.color));
     });
@@ -163,7 +163,7 @@ export class GiantView implements BodyView {
       // A polar vortex sits inside the hexagon.
       const i = storms.length;
       if (i < MAX_STORMS) {
-        this.stormBase.push({ lat: 89.5 * DEG, lon: 0, drift: 0 });
+        this.stormBase.push({ lat: 89.5 * DEG, lon: 0, drift: 0, size: 0.07 });
         stormB[i].set(1, 3.2, 0, 0.55);
         stormCol[i].copy(lin(render.polar)).multiplyScalar(0.75);
       }
@@ -236,6 +236,16 @@ export class GiantView implements BodyView {
         uRingTex: { value: this.ringTex },
         uMoons: { value: moonVecs },
         uMoonCount: { value: 0 },
+        uRelief: { value: this.hero ? render.cloudRelief ?? 0 : 0 },
+        uSheen: { value: render.sheen ?? 0 },
+        uSheenCol: { value: lin(render.sheenColor ?? '#ffffff') },
+        uWaveAmp: { value: render.waveAmp ?? 0 },
+        uWaveShape: { value: render.waveShape ?? 0 },
+        uWaveK: { value: new THREE.Vector2(...(render.waveK ?? [6, 4])) },
+        uSilicate: { value: render.silicate ?? 0 },
+        uSilicateCol: { value: lin(render.silicateColor ?? '#efe0c6') },
+        uPolarCap: { value: render.polarCap ?? 0 },
+        uPolarCapCol: { value: lin(render.polarCapColor ?? '#f2fbff') },
       },
       vertexShader: PLANET_VERT,
       fragmentShader: PLANET_FRAG,
@@ -256,6 +266,8 @@ export class GiantView implements BodyView {
           uOpacity: { value: rings.opacity },
           uReveal: { value: 1 },
           uTexSize: { value: RING_TEX },
+          uAzimuthDetail: { value: rings.azimuthDetail ?? 0 },
+          uRingSeed: { value: (rings.seed % 1024) * 0.037 },
           uTex: { value: this.ringTex },
         },
         vertexShader: RING_VERT,
@@ -279,7 +291,7 @@ export class GiantView implements BodyView {
       render.moons.slice(0, nMoons).forEach((m, i) => {
         const c = lin(m.color);
         colors.set([c.r, c.g, c.b], i * 3);
-        info.set([(i * 17.3) % 31, m.icy, 0, 0], i * 4);
+        info.set([(i * 17.3) % 31, m.icy, 0, m.craterRelief ?? 0], i * 4);
       });
       geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 3));
       this.moonInfo = new THREE.InstancedBufferAttribute(info, 4);
@@ -532,7 +544,7 @@ export class GiantView implements BodyView {
       const s = this.stormBase[i];
       const lon = s.lon + s.drift * time;
       const c = Math.cos(s.lat);
-      stormPos[i].set(c * Math.cos(lon), Math.sin(s.lat), c * Math.sin(lon), i < r.storms.length ? r.storms[i].size : 0.07);
+      stormPos[i].set(c * Math.cos(lon), Math.sin(s.lat), c * Math.sin(lon), s.size);
     }
     u.uHexRot.value = time * 0.015;
     u.uFestoonShift.value = -13 * this.festoonWind * time;

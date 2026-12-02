@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { reducedMotion } from '../ui/motion';
 import type { Stage } from './Stage';
 
 /** A camera framing: where it is, what it looks at, its roll (up) and base field of view. */
@@ -121,12 +122,13 @@ export class CameraDirector {
   }
 
   blend(a: Shot, b: Shot, p: number, mode: ShotBlend = 'orbit', lift = 0): void {
-    blendShots(a, b, p, mode, this.current, lift);
+    const calm = reducedMotion();
+    blendShots(a, b, p, calm ? 'linear' : mode, this.current, calm ? 0 : lift);
   }
 
   /** A short shake (amount in radians, decays on its own). */
   shake(amount: number): void {
-    this.shakeAmount = Math.max(this.shakeAmount, amount);
+    if (!reducedMotion()) this.shakeAmount = Math.max(this.shakeAmount, amount);
   }
 
   /** Apply the current shot to the camera (call once per frame while scripted). */
@@ -135,7 +137,9 @@ export class CameraDirector {
     if (!this.scripted) return;
     const cam = this.stage.camera;
     const s = this.current;
-    if (this.drift !== 0) this.driftAngle += this.drift * dt;
+    const calm = reducedMotion();
+    if (this.drift !== 0 && !calm) this.driftAngle += this.drift * dt;
+    if (calm) this.shakeAmount = 0;
     _a.subVectors(s.position, s.target);
     if (this.driftAngle !== 0) _a.applyAxisAngle(s.up, this.driftAngle);
     cam.position.copy(s.target).add(_a);

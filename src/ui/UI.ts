@@ -1,5 +1,7 @@
+import { cssEase, DUR, motion } from '../stage/Timeline';
 import { h, icon, ICONS } from './dom';
-import { countUp, createSeal, Dial, formatNumber, GRADE_COLORS, GRADE_NAMES, stardustAmount } from './widgets';
+import { animateIn, exitMs, reducedMotion } from './motion';
+import { applyPalette, countUp, createSeal, Dial, formatNumber, GRADE_COLORS, GRADE_NAMES, stardustAmount } from './widgets';
 
 export type UIMode = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'inspect';
 
@@ -32,7 +34,7 @@ export interface AppraisalView {
   scaleClass: string;
   radiusKm: number;
   resources: string[];
-  traits: { name: string; desc: string }[];
+  traits: { id: string; name: string; desc: string }[];
   value: number;
 }
 
@@ -119,21 +121,38 @@ export const MUSEUM_FILTERS: Array<[string, string]> = [
   ['rare', '奇观'],
 ];
 
+/** Modes that are cinematics: settings (quality) stay out of reach until they end. */
+const CINEMATIC: ReadonlySet<UIMode> = new Set(['birth', 'sealing', 'selling']);
+const MAX_TOASTS = 3;
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]):not([type="file"]), [tabindex]:not([tabindex="-1"])';
+
+interface ToastRec {
+  el: HTMLElement;
+  text: string;
+  timer: number;
+}
+
 /**
  * All screen chrome. It never decides game logic: the flow controller calls these methods and
  * receives intents through `UIHandlers`.
+ *
+ * Regions come and go with `setShown`: a hidden region fades out (exit tokens) and is `inert`,
+ * so it is out of the tab order and the accessibility tree. While a modal sheet is open,
+ * everything else is inert too.
  */
 export class UI {
   private readonly root: HTMLElement;
   private mode: UIMode = 'boot';
   private retryPending = false;
+  /** Every region's own visibility (inert = hidden or behind a modal). */
+  private readonly regions = new Map<HTMLElement, boolean>();
+  private modal: { el: HTMLElement; close: () => void } | null = null;
 
   // top bar
   private readonly top: HTMLElement;
-  private readonly wordmark: HTMLElement;
-  private readonly backBtn: HTMLButtonElement;
   private readonly balanceEl: HTMLElement;
   private readonly soundBtn: HTMLButtonElement;
+  private readonly settingsBtn: HTMLButtonElement;
   private balance = 0;
   private balanceTimer: (() => void) | null = null;
 
@@ -156,8 +175,12 @@ export class UI {
   private readonly label: HTMLElement;
   private readonly pinsLayer: HTMLElement;
   private pins = new Map<string, HTMLElement>();
+  /** Pin widths, measured once when a pin is created (placing them must not force layout). */
+  private pinWidths = new Map<string, number>();
   private dials: Dial[] = [];
   private labelParts: { items: HTMLElement[]; seal: HTMLElement; amount: HTMLElement; view: AppraisalView } | null = null;
+  private revealTimers: number[] = [];
+  private stopCount: (() => void) | null = null;
 
   // museum
   private readonly museumBar: HTMLElement;
@@ -166,23 +189,24 @@ export class UI {
   private readonly plaquesLayer: HTMLElement;
   private plaques = new Map<string, HTMLElement>();
   private readonly museumActions: HTMLElement;
-  private readonly inspectActions: HTMLElement;
   private readonly museumEmpty: HTMLElement;
 
   private readonly toasts: HTMLElement;
+  private toastList: ToastRec[] = [];
   private readonly hint: HTMLElement;
+  private hintSwap = 0;
 
   constructor(root: HTMLElement, private readonly handlers: UIHandlers) {
     this.root = root;
+    applyPalette();
 
     // --- top bar ---
-    this.wordmark = h('div', { class: 'wordmark' }, icon(ICONS.orbit, 'orbit-mark'), h('span', { class: 'zh', text: '口袋宇宙' }));
-    this.backBtn = h('button', { class: 'text-btn back-link interactive', 'aria-label': '返回观星台', onclick: () => handlers.onBack() }, icon(ICONS.back), h('span', { text: '观星台' }));
+    const wordmark = h('div', { class: 'wordmark' }, icon(ICONS.orbit, 'orbit-mark'), h('span', { class: 'zh', text: '口袋宇宙' }));
     this.balanceEl = stardustAmount(0);
     this.balanceEl.setAttribute('aria-label', '星尘');
     this.soundBtn = h('button', { class: 'icon-btn interactive', 'aria-label': '声音', onclick: () => handlers.onToggleSound() }, icon(ICONS.soundOn));
-    const settingsBtn = h('button', { class: 'icon-btn interactive', 'aria-label': '设置', onclick: () => this.openSettings() }, icon(ICONS.settings));
-    this.top = h('header', { class: 'hud-top slide-up' }, h('div', {}, this.wordmark, this.backBtn), h('div', { class: 'balance' }, this.balanceEl, this.soundBtn, settingsBtn));
+    this.settingsBtn = h('button', { class: 'icon-btn settings-btn interactive', 'aria-label': '设置', 'aria-haspopup': 'dialog', onclick: () => this.openSettings() }, icon(ICONS.settings));
+    this.top = h('header', { class: 'hud-top region slide-up' }, wordmark, h('div', { class: 'balance' }, this.balanceEl, this.soundBtn, this.settingsBtn));
 
     // --- observatory ---
     this.tierName = h('div', { class: 'tier-name', 'aria-live': 'polite' });
@@ -192,20 +216,20 @@ export class UI {
     this.lockNote = h('div', { class: 'lock-note' });
     const prev = h('button', { class: 'icon-btn interactive', 'aria-label': '上一个探索舱', onclick: () => this.stepTier(-1) }, icon(ICONS.prev));
     const next = h('button', { class: 'icon-btn interactive', 'aria-label': '下一个探索舱', onclick: () => this.stepTier(1) }, icon(ICONS.next));
-    this.picker = h('section', { class: 'pod-picker slide-down', 'aria-label': '探索舱' }, h('div', { class: 'tier-row' }, prev, this.tierName, next), this.tierDots, this.tierDesc, this.openBtn, this.lockNote);
+    this.picker = h('section', { class: 'pod-picker region slide-down', 'aria-label': '探索舱' }, h('div', { class: 'tier-row' }, prev, this.tierName, next), this.tierDots, this.tierDesc, this.openBtn, this.lockNote);
     this.museumCount = h('span', { class: 'count', text: '0' });
     this.cornerLeft = h(
       'div',
-      { class: 'corner left' },
+      { class: 'corner left region' },
       h('button', { class: 'text-btn museum-link interactive', onclick: () => handlers.onMuseum() }, h('span', { text: '收藏馆' }), this.museumCount),
-      h('button', { class: 'text-btn interactive', text: '图鉴', onclick: () => handlers.onCodex() }),
+      h('button', { class: 'text-btn interactive', text: '图鉴', 'aria-haspopup': 'dialog', onclick: () => handlers.onCodex() }),
     );
-    this.cornerRight = h('div', { class: 'corner right muted' });
+    this.cornerRight = h('div', { class: 'corner right muted region' });
 
     // --- birth / appraisal ---
     this.titleCard = h('div', { class: 'title-card', 'aria-live': 'polite' });
-    this.skip = h('div', { class: 'skip-hint is-hidden', text: '轻触加速' });
-    this.label = h('aside', { class: 'label is-hidden interactive', 'aria-label': '鉴定' });
+    this.skip = h('div', { class: 'skip-hint' }, '轻触加速');
+    this.label = h('aside', { class: 'label interactive', 'aria-label': '鉴定' });
     this.pinsLayer = h('div', { class: 'pins', 'aria-hidden': 'true' });
 
     // --- museum ---
@@ -216,24 +240,25 @@ export class UI {
       this.filterBtns.set(key, b);
       filters.append(b);
     }
-    this.museumBar = h('header', { class: 'museum-bar slide-up is-hidden' }, h('button', { class: 'text-btn back-link interactive', onclick: () => handlers.onBack() }, icon(ICONS.back), h('span', { text: '观星台' })), h('span', { class: 'title', text: '收藏馆' }), this.museumStats, filters);
-    this.plaquesLayer = h('div', { class: 'plaques' });
+    this.museumBar = h(
+      'header',
+      { class: 'museum-bar region slide-up' },
+      h('button', { class: 'text-btn back-link interactive', 'aria-label': '返回观星台', onclick: () => handlers.onBack() }, icon(ICONS.back), h('span', { text: '观星台' })),
+      h('span', { class: 'title', text: '收藏馆' }),
+      this.museumStats,
+      filters,
+    );
+    this.plaquesLayer = h('div', { class: 'plaques', 'aria-hidden': 'true' });
     this.museumActions = h(
       'div',
-      { class: 'museum-actions slide-down is-hidden' },
+      { class: 'museum-actions region slide-down' },
       h('button', { class: 'icon-btn interactive', 'aria-label': '上一件', onclick: () => handlers.onMuseumStep(-1) }, icon(ICONS.prev)),
       h('button', { class: 'btn interactive', text: '取出鉴赏', onclick: () => handlers.onMuseumTakeOut() }),
       h('button', { class: 'icon-btn interactive', 'aria-label': '下一件', onclick: () => handlers.onMuseumStep(1) }, icon(ICONS.next)),
     );
-    this.inspectActions = h(
-      'div',
-      { class: 'museum-actions slide-down is-hidden' },
-      h('button', { class: 'btn interactive', text: '放回', onclick: () => handlers.onMuseumPutBack() }),
-      h('button', { class: 'btn interactive inspect-sell', onclick: () => handlers.onMuseumSell() }),
-    );
     this.museumEmpty = h(
       'div',
-      { class: 'museum-empty is-hidden' },
+      { class: 'museum-empty' },
       h('p', { text: '这里还空着。' }),
       h('p', { text: '开启探索舱，把喜欢的天体收藏起来。' }),
       h('button', { class: 'btn interactive', text: '去探索', onclick: () => handlers.onBack() }),
@@ -253,13 +278,33 @@ export class UI {
       this.label,
       this.museumBar,
       this.museumActions,
-      this.inspectActions,
       this.museumEmpty,
       this.hint,
       this.skip,
       this.toasts,
     );
+    for (const el of [this.top, this.settingsBtn, this.picker, this.cornerLeft, this.cornerRight, this.label, this.pinsLayer, this.museumBar, this.plaquesLayer, this.museumActions, this.museumEmpty, this.skip]) {
+      this.setShown(el, false);
+    }
     this.setMode('boot');
+  }
+
+  // ---------------------------------------------------------------- regions
+
+  /** Show or hide a region: fade (CSS), and inert while hidden or behind a modal. */
+  private setShown(el: HTMLElement, on: boolean): void {
+    this.regions.set(el, on);
+    el.classList.toggle('is-hidden', !on);
+    el.inert = !on || !!this.modal;
+  }
+
+  private syncInert(): void {
+    for (const [el, on] of this.regions) el.inert = !on || !!this.modal;
+  }
+
+  /** True while a sheet (settings, codex) is open: the game ignores its keyboard shortcuts. */
+  get modalOpen(): boolean {
+    return !!this.modal;
   }
 
   // ---------------------------------------------------------------- modes
@@ -273,23 +318,26 @@ export class UI {
     if (mode !== this.mode) this.showHint(null);
     this.mode = mode;
     this.root.dataset.mode = mode;
-    const show = (el: HTMLElement, on: boolean) => el.classList.toggle('is-hidden', !on);
-    show(this.top, mode !== 'boot' && mode !== 'museum' && mode !== 'inspect');
-    this.wordmark.style.display = mode === 'observatory' || mode === 'birth' ? '' : 'none';
-    this.backBtn.style.display = mode === 'appraisal' ? '' : 'none';
-    show(this.picker, mode === 'observatory');
-    show(this.cornerLeft, mode === 'observatory');
-    show(this.cornerRight, mode === 'observatory');
-    show(this.label, mode === 'appraisal');
-    show(this.pinsLayer, mode === 'appraisal');
-    show(this.museumBar, mode === 'museum' || mode === 'inspect');
-    show(this.plaquesLayer, mode === 'museum');
-    show(this.museumActions, mode === 'museum' && this.plaques.size > 0);
-    // Inspect mode uses the label's own buttons (放回 / 出售).
-    show(this.inspectActions, false);
-    if (mode !== 'museum') show(this.museumEmpty, false);
+    // One header per place: the HUD (with the balance) everywhere but the museum ring.
+    this.setShown(this.top, mode !== 'boot' && mode !== 'museum');
+    this.setShown(this.settingsBtn, !CINEMATIC.has(mode));
+    this.setShown(this.picker, mode === 'observatory');
+    this.setShown(this.cornerLeft, mode === 'observatory');
+    this.setShown(this.cornerRight, mode === 'observatory');
+    this.setShown(this.label, mode === 'appraisal' || mode === 'inspect');
+    this.setShown(this.pinsLayer, mode === 'appraisal' || mode === 'inspect');
+    this.setShown(this.museumBar, mode === 'museum');
+    this.setShown(this.plaquesLayer, mode === 'museum');
+    this.syncMuseumChrome();
     if (mode !== 'birth') this.setSkipHint(false);
-    if (mode !== 'appraisal') this.clearPins();
+    if (mode !== 'appraisal' && mode !== 'inspect') this.clearPins();
+  }
+
+  /** Actions or the empty state, depending on what the ring holds. */
+  private syncMuseumChrome(): void {
+    const inMuseum = this.mode === 'museum';
+    this.setShown(this.museumActions, inMuseum && this.plaques.size > 0);
+    this.setShown(this.museumEmpty, inMuseum && this.plaques.size === 0);
   }
 
   // ---------------------------------------------------------------- balance & sound
@@ -300,17 +348,19 @@ export class UI {
     this.balanceTimer = null;
     const from = this.balance;
     this.balance = value;
-    if (!animate || value === from) {
+    if (!animate || value === from || reducedMotion()) {
       text.textContent = formatNumber(value);
       return;
     }
+    // Starts from what is on screen (an interrupted count continues, never jumps).
+    const shown = Number((text.textContent ?? '').replace(/,/g, ''));
+    const start = Number.isFinite(shown) ? shown : from;
     const t0 = performance.now();
-    const ms = Math.min(1800, 500 + Math.abs(value - from) * 0.4);
+    const ms = Math.min(1800, 500 + Math.abs(value - start) * 0.4);
     let raf = 0;
     const step = () => {
       const p = Math.min(1, (performance.now() - t0) / ms);
-      const e = 1 - Math.pow(1 - p, 3);
-      text.textContent = formatNumber(from + (value - from) * e);
+      text.textContent = formatNumber(start + (value - start) * motion.standard(p));
       if (p < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -319,9 +369,8 @@ export class UI {
 
   /** A little pulse on the balance (each stardust grain landing). */
   bumpBalance(): void {
-    this.balanceEl.classList.remove('bump');
-    void this.balanceEl.offsetWidth;
-    this.balanceEl.classList.add('bump');
+    if (reducedMotion() || typeof this.balanceEl.animate !== 'function') return;
+    this.balanceEl.animate([{}, { transform: 'scale(1.1)', color: '#fff3d8', offset: 0.4 }, {}], { duration: DUR.base * 1000, easing: cssEase('standard') });
   }
 
   /** Screen position (CSS px) of the balance glyph, where selling streams its stardust. */
@@ -354,9 +403,13 @@ export class UI {
   }
 
   private stepTier(dir: number): void {
-    if (!this.pods.length || this.retryPending) return;
+    // Only on the observatory (a stray key during a sequence must not rebuild the pod).
+    if (!this.pods.length || this.mode !== 'observatory' || this.retryPending) return;
     this.selectedTier = (this.selectedTier + dir + this.pods.length) % this.pods.length;
     this.renderPod();
+    const from = { opacity: 0, transform: `translateX(${dir * 10}px)` };
+    animateIn(this.tierName, from, 'base');
+    animateIn(this.tierDesc, { opacity: 0 }, 'base');
     this.handlers.onSelectTier(this.selectedTier);
   }
 
@@ -368,26 +421,23 @@ export class UI {
     this.tierDots.replaceChildren(
       ...this.pods.map((q, i) => h('span', { class: `${i === this.selectedTier ? 'on' : ''} ${q.unlocked ? '' : 'locked'}` })),
     );
+    // The button keeps its place for every tier (locked reads 未解锁), so nothing jumps.
+    this.openBtn.replaceChildren();
     if (this.retryPending) {
-      this.openBtn.style.display = '';
       this.openBtn.textContent = '重试';
       this.openBtn.disabled = false;
       this.lockNote.textContent = '有待处置的天体';
       return;
     }
     if (!p.unlocked) {
-      this.openBtn.style.display = 'none';
+      this.openBtn.append(h('span', { text: '未解锁' }));
+      this.openBtn.disabled = true;
       this.lockNote.textContent = p.lockNote;
       return;
     }
-    this.openBtn.style.display = '';
     this.lockNote.textContent = p.owned > 0 ? `余 ${p.owned} 个` : p.affordable ? '' : '星尘不足';
-    this.openBtn.replaceChildren();
-    if (p.owned > 0) {
-      this.openBtn.append(h('span', { text: '开启' }));
-    } else {
-      this.openBtn.append(h('span', { text: '开启' }), h('span', { class: 'price', text: `✦ ${formatNumber(p.price)}` }));
-    }
+    this.openBtn.append(h('span', { text: '开启' }));
+    if (p.owned <= 0) this.openBtn.append(h('span', { class: 'price', text: `✦ ${formatNumber(p.price)}` }));
     this.openBtn.disabled = p.owned <= 0 && !p.affordable;
   }
 
@@ -408,14 +458,15 @@ export class UI {
   // ---------------------------------------------------------------- birth
 
   setSkipHint(on: boolean): void {
-    this.skip.classList.toggle('is-hidden', !on);
+    this.setShown(this.skip, on);
   }
 
   showTitle(name: string, kind: string, grade: number): void {
     this.titleCard.style.setProperty('--accent', GRADE_COLORS[grade] ?? 'var(--brass)');
     this.titleCard.replaceChildren(h('span', { class: 'found', text: '发现新天体' }), h('span', { class: 'name body-name', text: name }), h('span', { class: 'kind', text: kind }));
-    void this.titleCard.offsetWidth;
-    this.titleCard.classList.add('shown');
+    // Start from the hidden style so the entrance always plays.
+    this.titleCard.classList.remove('shown');
+    requestAnimationFrame(() => this.titleCard.classList.add('shown'));
   }
 
   hideTitle(): void {
@@ -425,7 +476,8 @@ export class UI {
   // ---------------------------------------------------------------- appraisal label
 
   /** Fill the label; everything starts hidden and is revealed by `revealStep`. */
-  showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string; inspect?: boolean } = {}): void {
+  showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string } = {}): void {
+    this.clearRevealTimers();
     const accent = GRADE_COLORS[v.grade] ?? 'var(--brass)';
     this.label.style.setProperty('--accent', accent);
     this.root.style.setProperty('--accent', accent);
@@ -463,30 +515,40 @@ export class UI {
       h('button', { class: 'btn interactive', onclick: () => this.handlers.onSell() }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'price', text: `✦ ${formatNumber(v.value)}` })),
     );
     this.label.replaceChildren(head, dials, facts, valueRow, actions);
+    this.label.scrollTop = 0;
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
     items.unshift(head);
     this.labelParts = { items, seal: seal as unknown as HTMLElement, amount, view: v };
-    this.label.classList.remove('is-hidden');
+    this.setShown(this.label, true);
+  }
+
+  private clearRevealTimers(): void {
+    for (const t of this.revealTimers) window.clearTimeout(t);
+    this.revealTimers = [];
+    this.stopCount?.();
+    this.stopCount = null;
   }
 
   /**
    * Reveal the label step by step (the flow syncs this with the scan): 0 head, 1 dials,
-   * 2.. facts, then value, then actions. Returns false when there is nothing left.
+   * 2.. facts, then value, then actions. `speed` > 1 when the player hurries the scan.
+   * Returns false when there is nothing left.
    */
-  revealStep(i: number, onTick?: (step: number) => void): boolean {
+  revealStep(i: number, onTick?: (step: number) => void, speed = 1): boolean {
     const parts = this.labelParts;
     if (!parts) return false;
     const item = parts.items[i];
     if (!item) return false;
     item.classList.add('shown');
+    const ms = 1100 / Math.max(1, speed);
     if (item.classList.contains('dials')) {
       const v = parts.view;
-      if (!v.ecologyNA) this.dials[0].set(v.ecology, 1100, onTick);
-      window.setTimeout(() => this.dials[1].set(v.minerals, 1100, onTick), 160);
-      window.setTimeout(() => this.dials[2].set(v.energy, 1100, onTick), 320);
+      if (!v.ecologyNA) this.dials[0].set(v.ecology, ms, onTick);
+      this.revealTimers.push(window.setTimeout(() => this.dials[1].set(v.minerals, ms, onTick), 160 / speed));
+      this.revealTimers.push(window.setTimeout(() => this.dials[2].set(v.energy, ms, onTick), 320 / speed));
     }
-    if (item.classList.contains('value-row')) countUp(parts.amount, parts.view.value, 1100, () => onTick?.(-1));
+    if (item.classList.contains('value-row')) this.stopCount = countUp(parts.amount, parts.view.value, ms, () => onTick?.(-1));
     return true;
   }
 
@@ -498,6 +560,7 @@ export class UI {
   revealAll(): void {
     const parts = this.labelParts;
     if (!parts) return;
+    this.clearRevealTimers();
     parts.items.forEach((el) => el.classList.add('shown'));
     const v = parts.view;
     if (!v.ecologyNA) this.dials[0]?.set(v.ecology, 0);
@@ -512,7 +575,10 @@ export class UI {
   }
 
   hideAppraisal(): void {
-    this.label.classList.add('is-hidden');
+    this.clearRevealTimers();
+    // Focus would otherwise be left on a button inside an inert card.
+    if (this.label.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    this.setShown(this.label, false);
     this.clearPins();
   }
 
@@ -529,8 +595,10 @@ export class UI {
       el = h('div', { class: 'pin' }, h('span', { class: 'dot' }), h('span', { class: 'stem' }), h('span', { class: 'text' }, p.text, p.value ? h('span', { class: 'num', text: p.value }) : null));
       this.pinsLayer.append(el);
       this.pins.set(p.key, el);
+      this.pinWidths.set(p.key, el.offsetWidth);
     }
-    requestAnimationFrame(() => el!.classList.add('shown'));
+    const pin = el;
+    requestAnimationFrame(() => pin.classList.add('shown'));
   }
 
   /** Position a pin at screen coordinates; `visible` false hides it (e.g. behind the body). */
@@ -539,7 +607,7 @@ export class UI {
     if (!el) return;
     el.classList.toggle('hidden-behind', !visible);
     el.classList.toggle('flip', flip);
-    const w = el.offsetWidth;
+    const w = this.pinWidths.get(key) ?? 0;
     const dx = flip ? -w + 4.5 : -4.5;
     el.style.transform = `translate(${(x + dx).toFixed(1)}px, ${(y - 9).toFixed(1)}px)`;
   }
@@ -547,6 +615,7 @@ export class UI {
   clearPins(): void {
     for (const el of this.pins.values()) el.remove();
     this.pins.clear();
+    this.pinWidths.clear();
   }
 
   get pinKeys(): string[] {
@@ -565,19 +634,28 @@ export class UI {
     if (notify) this.handlers.onFilter(filter);
   }
 
+  /**
+   * The plaques under the ring. Plaques that stay are kept as they are; new ones fade in and
+   * removed ones fade out, so a filter change never pops.
+   */
   setPlaques(items: PlaqueView[]): void {
-    for (const el of this.plaques.values()) el.remove();
-    this.plaques.clear();
+    const keep = new Set(items.map((it) => it.id));
+    for (const [id, el] of this.plaques) {
+      if (keep.has(id)) continue;
+      this.plaques.delete(id);
+      el.classList.add('out');
+      window.setTimeout(() => el.remove(), exitMs('base'));
+    }
     for (const it of items) {
+      if (this.plaques.has(it.id)) continue;
       const chip = createSeal(it.grade);
       chip.classList.add('grade-chip', 'stamped');
-      const el = h('div', { class: 'plaque' }, h('span', { class: 'name', text: it.name }), h('span', { class: 'meta' }, chip as unknown as HTMLElement, h('span', { class: 'num', text: it.code })));
+      const card = h('div', { class: 'plaque-card' }, h('span', { class: 'name', text: it.name }), h('span', { class: 'meta' }, chip as unknown as HTMLElement, h('span', { class: 'num', text: it.code })));
+      const el = h('div', { class: 'plaque', style: 'opacity:0' }, card);
       this.plaquesLayer.append(el);
       this.plaques.set(it.id, el);
     }
-    const empty = items.length === 0;
-    this.museumEmpty.classList.toggle('is-hidden', !(empty && this.mode === 'museum'));
-    this.museumActions.classList.toggle('is-hidden', empty || this.mode !== 'museum');
+    this.syncMuseumChrome();
   }
 
   placePlaque(id: string, x: number, y: number, scale: number, opacity: number): void {
@@ -587,32 +665,103 @@ export class UI {
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translateX(-50%) scale(${scale.toFixed(3)})`;
   }
 
-  setInspectSellPrice(value: number): void {
-    const b = this.inspectActions.querySelector('.inspect-sell') as HTMLElement;
-    b.replaceChildren(h('span', { text: '出售' }), h('span', { class: 'price', text: `✦ ${formatNumber(value)}` }));
-  }
-
   // ---------------------------------------------------------------- feedback
 
+  /** A short notice. At most three at once; the same text again only refreshes its timer. */
   toast(text: string, ms = 2600): void {
-    const el = h('div', { class: 'toast', text });
-    this.toasts.append(el);
-    window.setTimeout(() => {
-      el.classList.add('out');
-      window.setTimeout(() => el.remove(), 450);
-    }, ms);
+    const dismiss = (rec: ToastRec) => {
+      window.clearTimeout(rec.timer);
+      this.toastList = this.toastList.filter((r) => r !== rec);
+      rec.el.classList.add('out');
+      window.setTimeout(() => rec.el.remove(), exitMs('base'));
+    };
+    const same = this.toastList.find((r) => r.text === text);
+    if (same) {
+      window.clearTimeout(same.timer);
+      same.timer = window.setTimeout(() => dismiss(same), ms);
+      return;
+    }
+    while (this.toastList.length >= MAX_TOASTS) dismiss(this.toastList[0]);
+    const rec: ToastRec = { el: h('div', { class: 'toast', text }), text, timer: 0 };
+    rec.timer = window.setTimeout(() => dismiss(rec), ms);
+    this.toastList.push(rec);
+    this.toasts.append(rec.el);
   }
 
+  /** A quiet hint. A different text while one is showing fades the old one out first. */
   showHint(text: string | null): void {
-    if (text) this.hint.textContent = text;
-    // In the observatory the hint sits in the gap between the pod and the picker.
-    if (text && this.mode === 'observatory') this.root.style.setProperty('--hint-bottom', `${Math.round(this.observatoryInset() + 10)}px`);
-    // Narrow appraisal: just above the label card at the bottom (wide screens ignore the variable).
-    if (text && this.mode === 'appraisal') {
-      const top = this.label.getBoundingClientRect().top;
-      if (top > window.innerHeight * 0.3) this.root.style.setProperty('--hint-bottom', `${Math.round(window.innerHeight - top + 12)}px`);
+    window.clearTimeout(this.hintSwap);
+    const visible = !this.hint.classList.contains('is-hidden');
+    if (!text) {
+      this.hint.classList.add('is-hidden');
+      return;
     }
-    this.hint.classList.toggle('is-hidden', !text);
+    const apply = () => {
+      this.hint.textContent = text;
+      // In the observatory the hint sits in the gap between the pod and the picker.
+      if (this.mode === 'observatory') this.root.style.setProperty('--hint-bottom', `${Math.round(this.observatoryInset() + 10)}px`);
+      // Narrow appraisal: just above the label card at the bottom (wide screens ignore the variable).
+      if (this.mode === 'appraisal' || this.mode === 'inspect') {
+        const top = this.label.getBoundingClientRect().top;
+        if (top > window.innerHeight * 0.3) this.root.style.setProperty('--hint-bottom', `${Math.round(window.innerHeight - top + 12)}px`);
+      }
+      this.hint.classList.remove('is-hidden');
+    };
+    if (visible && this.hint.textContent !== text) {
+      this.hint.classList.add('is-hidden');
+      this.hintSwap = window.setTimeout(apply, exitMs('base'));
+    } else {
+      apply();
+    }
+  }
+
+  // ---------------------------------------------------------------- modal sheets
+
+  /**
+   * Open a modal: everything else turns inert, focus moves in (and Tab stays in), Esc closes,
+   * and closing plays the exit before removal and hands focus back to where it was.
+   */
+  private openModal(el: HTMLElement, focusEl: HTMLElement): () => void {
+    this.modal?.close();
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      } else if (e.key === 'Tab') {
+        const list = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+        if (!list.length) return;
+        const first = list[0];
+        const last = list[list.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || !el.contains(active))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (active === last || !el.contains(active))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener('keydown', onKey, true);
+      if (this.modal?.el === el) this.modal = null;
+      el.inert = true;
+      el.removeAttribute('aria-modal');
+      this.syncInert();
+      el.classList.add('closing');
+      window.setTimeout(() => el.remove(), exitMs('base'));
+      if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', onKey, true);
+    this.modal = { el, close };
+    this.root.append(el);
+    this.syncInert();
+    focusEl.focus({ preventScroll: true });
+    return close;
   }
 
   // ---------------------------------------------------------------- codex
@@ -621,14 +770,7 @@ export class UI {
     const FAMILY_NAMES: Record<string, string> = { terrestrial: '行星', giant: '巨行星', star: '恒星', structure: '巨构', anomaly: '异常天体' };
     const seen = page.archetypes.filter((a) => a.seen).length;
     const traitsSeen = page.traits.filter((t) => t.seen).length;
-    const close = () => {
-      sheet.remove();
-      window.removeEventListener('keydown', onKey);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', onKey);
+    let close = () => {};
     const head = h(
       'div',
       { class: 'codex-head' },
@@ -641,7 +783,7 @@ export class UI {
         h('span', { text: '　特质' }),
         h('span', { class: 'num', text: `${traitsSeen}/${page.traits.length}` }),
       ),
-      h('button', { class: 'btn close interactive', text: '关闭', onclick: close }),
+      h('button', { class: 'btn close interactive', text: '关闭', onclick: () => close() }),
     );
     const sections: HTMLElement[] = [];
     for (const fam of ['terrestrial', 'giant', 'star', 'structure', 'anomaly']) {
@@ -678,15 +820,17 @@ export class UI {
         ...page.traits.map((t) => h('span', { class: `trait-chip ${t.seen ? '' : 'unseen'}`, title: t.seen ? t.desc : '尚未发现', text: t.seen ? t.name : '？？' })),
       ),
     );
-    const sheet = h('div', { class: 'codex interactive', role: 'dialog', 'aria-label': '图鉴' }, head, ...sections, traits);
-    this.root.append(sheet);
+    const sheet = h('div', { class: 'codex interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '图鉴', tabindex: '-1' }, head, ...sections, traits);
+    close = this.openModal(sheet, sheet);
   }
 
   // ---------------------------------------------------------------- settings
 
   openSettings(): void {
+    // Quality rebuilds materials: never mid-sequence (the button is hidden then, this is a guard).
+    if (CINEMATIC.has(this.mode)) return;
     const s = this.handlers.getSettings();
-    const close = () => sheet.remove();
+    let close = () => {};
     const slider = (label: string, key: 'master' | 'music' | 'sfx') => {
       const out = h('span', { class: 'num muted', text: String(Math.round(s[key] * 100)) });
       const input = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(s[key] * 100)), 'aria-label': label }) as HTMLInputElement;
@@ -726,7 +870,7 @@ export class UI {
     reset.onclick = () => {
       if (!confirmReset) {
         confirmReset = true;
-        reset.textContent = '再点一次以清空全部进度';
+        reset.textContent = '再点一次清空';
         return;
       }
       this.handlers.onResetSave();
@@ -734,13 +878,13 @@ export class UI {
     };
     const panel = h(
       'div',
-      { class: 'panel interactive', role: 'dialog', 'aria-label': '设置' },
+      { class: 'panel interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '设置', tabindex: '-1' },
       h('h2', { text: '设置' }),
       slider('总音量', 'master'),
       slider('音乐', 'music'),
       slider('音效', 'sfx'),
       quality,
-      h('div', { class: 'setting-row' }, h('span', { text: '简洁演出' }), h('span', { class: 'muted', text: '缩短开启与封装动画' }), quick),
+      h('div', { class: 'setting-row' }, h('span', { text: '简洁演出' }), h('span', { class: 'note', text: '缩短开启与封装动画' }), quick),
       h(
         'div',
         { class: 'setting-row' },
@@ -749,16 +893,9 @@ export class UI {
         reset,
       ),
       file,
-      h('button', { class: 'btn interactive', text: '完成', onclick: close }),
+      h('button', { class: 'btn interactive', text: '完成', onclick: () => close() }),
     );
     const sheet = h('div', { class: 'sheet interactive', onclick: (e: Event) => e.target === sheet && close() }, panel);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        close();
-        window.removeEventListener('keydown', onKey);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    this.root.append(sheet);
+    close = this.openModal(sheet, panel);
   }
 }

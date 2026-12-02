@@ -1,9 +1,19 @@
 import { h, icon, ICONS, svgEl } from './dom';
+import { reducedMotion } from './motion';
 
 export const GRADE_NAMES = ['凡品', '良品', '珍品', '绝品', '孤品'] as const;
 /** The single character carved into the appraisal seal. */
 export const GRADE_CHARS = ['凡', '良', '珍', '绝', '孤'] as const;
+/** The single source of the grade accents (the 3D effects read these; CSS gets --g0..--g4). */
 export const GRADE_COLORS = ['#a9b6c6', '#86d4b4', '#78a8ff', '#b991ff', '#f2c46d'] as const;
+/** Seal ink. */
+export const CINNABAR = '#cf4436';
+
+/** Publish the palette constants to CSS custom properties (called once at startup). */
+export function applyPalette(root: HTMLElement = document.documentElement): void {
+  GRADE_COLORS.forEach((c, i) => root.style.setProperty(`--g${i}`, c));
+  root.style.setProperty('--cinnabar', CINNABAR);
+}
 
 export function formatNumber(n: number): string {
   return Math.round(n).toLocaleString('en-US');
@@ -33,7 +43,7 @@ export function createSeal(grade: number): SVGSVGElement {
     svgEl('feComposite', { in: 'SourceGraphic', in2: 'm', operator: 'in' }),
   );
   const defs = svgEl('defs', {}, filter);
-  const ink = svgEl('g', { filter: `url(#${id})`, fill: '#cf4436' });
+  const ink = svgEl('g', { filter: `url(#${id})`, fill: CINNABAR, class: 'ink' });
   // Outer border carved as a slightly irregular square frame.
   ink.append(
     svgEl('path', {
@@ -126,7 +136,7 @@ export class Dial {
     const from = this.value;
     const to = Math.max(0, Math.min(100, v));
     this.value = to;
-    if (ms <= 0) {
+    if (ms <= 0 || reducedMotion()) {
       this.draw(to);
       return;
     }
@@ -150,6 +160,11 @@ export class Dial {
 
 /** Count a number up in an element (tabular digits), calling onTick at most ~30 times. */
 export function countUp(el: HTMLElement, to: number, ms: number, onTick?: () => void): () => void {
+  if (ms <= 0 || reducedMotion()) {
+    el.textContent = formatNumber(to);
+    onTick?.();
+    return () => {};
+  }
   const t0 = performance.now();
   let raf = 0;
   let lastTick = 0;

@@ -20,7 +20,16 @@ export interface MeshData {
   indices: Uint32Array | null;
 }
 
+export type HeightFieldSize = 128 | 256 | 512;
+
+export interface HeightField {
+  size: HeightFieldSize;
+  /** +X, -X, +Y, -Y, +Z, -Z. R = signed height; G = rockiness. */
+  faces: Uint16Array[];
+}
+
 export interface TerrainResult {
+  heightField?: HeightField;
   mesh: MeshData;
   frequency: number;
   vertexCount: number;
@@ -51,81 +60,10 @@ export function generateTerrain(s: ShapeParams, preview = false, frequencyOverri
   const V = topo.vertexCount;
   const dirs = topo.directions;
 
-  const rng = new Rng(mixSeed(s.seed, 0x7e11a));
-  const mk = () => new Simplex3(rng.next);
-  const nWarpX = mk();
-  const nWarpY = mk();
-  const nWarpZ = mk();
-  const nCont = mk();
-  const nRidge = mk();
-  const nMask = mk();
-  const nHill = mk();
-  const nTemp = mk();
-  const nMoist = mk();
-
   const heights = new Float32Array(V);
   const rock = new Float32Array(V);
-
-  // Tiny worlds: every feature frequency scales down, so continents and hills are huge.
-  const sf = sizeFrequencyFactor(s.size);
-  const cf = s.continentScale * sf;
-  const warpAmt = s.warp * 0.45;
-  const wf = (1.1 + s.continentScale * 0.6) * sf;
-  const mf = s.mountainScale * 1.4 * sf;
-  const maskF = 1.3 * sf;
-  const hillF = 7 * sf;
-  const hillAmt = 0.24 * s.roughness;
-
-  for (let v = 0; v < V; v++) {
-    const x = dirs[v * 3];
-    const y = dirs[v * 3 + 1];
-    const z = dirs[v * 3 + 2];
-
-    // Domain warp gives continents organic, swirly coastlines.
-    let qx = x;
-    let qy = y;
-    let qz = z;
-    if (warpAmt > 0) {
-      qx += warpAmt * nWarpX.fbm(x * wf, y * wf, z * wf, 2);
-      qy += warpAmt * nWarpY.fbm(x * wf, y * wf, z * wf, 2);
-      qz += warpAmt * nWarpZ.fbm(x * wf, y * wf, z * wf, 2);
-    }
-
-    // Continents (roughly normal distribution, std ≈ 0.48), with flattened abyssal plains.
-    let c = nCont.fbm(qx * cf, qy * cf, qz * cf, 6, 2.0, 0.5) * 2.2;
-    c = smoothMax(c, -0.85, 0.35);
-    const land = c > 0 ? c * 0.6 : c;
-
-    // Mountain ranges: ridged noise, localised by a low-frequency mask, only inland.
-    const inland = smoothstep(-0.04, 0.32, c);
-    let mtn = 0;
-    if (inland > 0 && s.mountainHeight > 0) {
-      const rangeMask = smoothstep(-0.25, 0.3, nMask.fbm(x * maskF + 3.1, y * maskF - 1.7, z * maskF, 2));
-      if (rangeMask > 0) {
-        const r = nRidge.ridged(qx * mf, qy * mf, qz * mf, 5);
-        mtn = Math.pow(r, 2.4) * 1.35 * rangeMask * inland * s.mountainHeight;
-      }
-    }
-
-    // Hills and small-scale relief.
-    const hills = hillAmt > 0 ? nHill.fbm(x * hillF, y * hillF, z * hillF, 4, 2.1, 0.5) * hillAmt * (0.35 + 0.65 * inland) : 0;
-
-    heights[v] = land + mtn + hills;
-    rock[v] = clamp(mtn * 1.1, 0, 1);
-  }
-
-  if (s.craters > 0.001) applyCraters(dirs, V, heights, rock, s.craters, new Rng(mixSeed(s.seed, 0xc4a7e5)), 1 / Math.pow(sf, 0.7));
-
-  if (s.terraces > 0.001) {
-    const step = 0.12;
-    for (let v = 0; v < V; v++) {
-      const h = heights[v];
-      const t = h / step;
-      const fl = Math.floor(t);
-      const stepped = (fl + smoothstep(0.38, 0.62, t - fl)) * step;
-      heights[v] = lerp(h, stepped, s.terraces);
-    }
-  }
+  const { fill, nTemp, nMoist, sf } = createHeightSampler(s);
+  fill(dirs, heights, rock);
 
   // --- Climate --------------------------------------------------------------------------
   const temps = new Float32Array(V);
@@ -187,6 +125,217 @@ export function generateTerrain(s: ShapeParams, preview = false, frequencyOverri
   };
 }
 
+function createHeightSampler(s: ShapeParams) {
+  const rng = new Rng(mixSeed(s.seed, 0x7e11a));
+  const mk = () => new Simplex3(rng.next);
+  const nWarpX = mk();
+  const nWarpY = mk();
+  const nWarpZ = mk();
+  const nCont = mk();
+  const nRidge = mk();
+  const nMask = mk();
+  const nHill = mk();
+  const nTemp = mk();
+  const nMoist = mk();
+
+
+  // Tiny worlds: every feature frequency scales down, so continents and hills are huge.
+  const sf = sizeFrequencyFactor(s.size);
+  const cf = s.continentScale * sf;
+  const warpAmt = s.warp * 0.45;
+  const wf = (1.1 + s.continentScale * 0.6) * sf;
+  const mf = s.mountainScale * 1.4 * sf;
+  const maskF = 1.3 * sf;
+  const hillF = 7 * sf;
+  const hillAmt = 0.24 * s.roughness;
+  const mare = s.mareBasins ?? 0;
+  const shelf = s.hasOcean ? (s.oceanShelves ?? 0) : 0;
+  // A separate stream leaves the preexisting mesh and climate noise unchanged.
+  const nMare = mare > 0 ? new Simplex3(new Rng(mixSeed(s.seed, 0x6d617265)).next) : null;
+  const glacial = s.glacialRelief ?? 0;
+  const nGlacial = glacial > 0 ? new Simplex3(new Rng(mixSeed(s.seed, 0x696365)).next) : null;
+  const volcanic = s.calderaRelief ?? 0;
+  const mineral = s.crystalRelief ?? 0;
+  const rVolcano = new Rng(mixSeed(s.seed, 0x63616c64));
+  const volcanoes = volcanic > 0 ? Array.from({ length: 9 }, () => ({
+    direction: rVolcano.unitVector(),
+    radius: rVolcano.range(0.07, 0.16) / Math.sqrt(sf),
+    summit: rVolcano.range(0.31, 0.68),
+  })) : [];
+  const rMineral = new Rng(mixSeed(s.seed, 0x63727973));
+  const mineralCells = mineral > 0 ? Array.from({ length: 36 }, () => ({
+    direction: rMineral.unitVector(),
+    hardness: rMineral.range(0.45, 1),
+  })) : [];
+
+  function fill(dirs: Float32Array, heights: Float32Array, rock: Float32Array, face?: number): void {
+    const V = heights.length;
+    for (let v = 0; v < V; v++) {
+      const x = dirs[v * 3];
+      const y = dirs[v * 3 + 1];
+      const z = dirs[v * 3 + 2];
+
+      // Domain warp gives continents organic, swirly coastlines.
+      let qx = x;
+      let qy = y;
+      let qz = z;
+      if (warpAmt > 0) {
+        qx += warpAmt * nWarpX.fbm(x * wf, y * wf, z * wf, 2);
+        qy += warpAmt * nWarpY.fbm(x * wf, y * wf, z * wf, 2);
+        qz += warpAmt * nWarpZ.fbm(x * wf, y * wf, z * wf, 2);
+      }
+
+      // Continents (roughly normal distribution, std ≈ 0.48), with flattened abyssal plains.
+      let c = nCont.fbm(qx * cf, qy * cf, qz * cf, 6, 2.0, 0.5) * 2.2;
+      c = smoothMax(c, -0.85, 0.35);
+      const land = c > 0 ? c * 0.6 : c;
+
+      // Mountain ranges: ridged noise, localised by a low-frequency mask, only inland.
+      const inland = smoothstep(-0.04, 0.32, c);
+      let mtn = 0;
+      if (inland > 0 && s.mountainHeight > 0) {
+        const rangeMask = smoothstep(-0.25, 0.3, nMask.fbm(x * maskF + 3.1, y * maskF - 1.7, z * maskF, 2));
+        if (rangeMask > 0) {
+          const r = nRidge.ridged(qx * mf, qy * mf, qz * mf, 5);
+          mtn = Math.pow(r, 2.4) * 1.35 * rangeMask * inland * s.mountainHeight;
+        }
+      }
+
+      // Hills and small-scale relief.
+      const hills = hillAmt > 0 ? nHill.fbm(x * hillF, y * hillF, z * hillF, 4, 2.1, 0.5) * hillAmt * (0.35 + 0.65 * inland) : 0;
+
+      let h = land + mtn + hills;
+      if (nMare) {
+        const field = nMare.fbm(x * 1.8, y * 1.8, z * 1.8, 3);
+        const basin = smoothstep(0.08, 0.3, field);
+        h = lerp(h, -0.33 + 0.09 * field, basin * mare);
+      }
+      if (shelf > 0 && h < s.seaLevel) {
+        const depth = s.seaLevel - h;
+        const step = Math.min(depth * 0.5, 0.08);
+        const abyss = smoothstep(0.18, 0.55, depth);
+        h = s.seaLevel - lerp(depth, lerp(step, depth + 0.14, abyss), shelf);
+      }
+      let lithology = mtn * 1.1;
+      if (nGlacial) {
+        const ice = smoothstep(0.12, 0.67, Math.abs(y) + Math.max(0, h) * 0.36);
+        const fold = nGlacial.fbm(x * 4.1, y * 1.2, z * 4.1, 3);
+        const channel = 1 - smoothstep(0.02, 0.16, Math.abs(fold));
+        const bank = smoothstep(0.045, 0.15, Math.abs(fold)) * (1 - smoothstep(0.19, 0.31, Math.abs(fold)));
+        h += glacial * ice * (bank * 0.11 - channel * 0.12);
+        lithology += glacial * ice * bank * 0.45;
+      }
+      for (const { direction: [cx, cy, cz], radius, summit } of volcanoes) {
+        const angle = 2 - 2 * (x * cx + y * cy + z * cz);
+        if (angle >= radius * radius) continue;
+        const t = Math.sqrt(Math.max(0, angle)) / radius;
+        const cone = Math.pow(1 - t, 1.6);
+        const crater = 1 - smoothstep(0.06, 0.28, t);
+        const rise = volcanic * summit * (cone - 0.82 * crater);
+        h += rise;
+        lithology += volcanic * cone * 0.7;
+      }
+      if (mineralCells.length > 0) {
+        let first = -2;
+        let second = -2;
+        let hardness = 0;
+        for (const { direction: [cx, cy, cz], hardness: cellHardness } of mineralCells) {
+          const near = x * cx + y * cy + z * cz;
+          if (near > first) {
+            second = first;
+            first = near;
+            hardness = cellHardness;
+          } else if (near > second) {
+            second = near;
+          }
+        }
+        // A recessed seam tapers neighboring planes together.
+        const edge = smoothstep(0, 0.048, first - second);
+        const tier = h / 0.14;
+        const lower = Math.floor(tier);
+        const terrace = (lower + smoothstep(0.44, 0.56, tier - lower)) * 0.14;
+        h = lerp(h, terrace, mineral * edge * hardness) + mineral * hardness * edge * 0.13;
+        lithology += mineral * edge * hardness * 0.55;
+      }
+      heights[v] = h;
+      rock[v] = clamp(lithology, 0, 1);
+    }
+
+    if (s.craters > 0.001) applyCraters(dirs, V, heights, rock, s.craters, new Rng(mixSeed(s.seed, 0xc4a7e5)), 1 / Math.pow(sf, 0.7), face);
+
+    if (s.terraces > 0.001) {
+      const step = 0.12;
+      for (let v = 0; v < V; v++) {
+        const h = heights[v];
+        const t = h / step;
+        const fl = Math.floor(t);
+        const stepped = (fl + smoothstep(0.38, 0.62, t - fl)) * step;
+        heights[v] = lerp(h, stepped, s.terraces);
+      }
+    }
+  }
+  return { fill, nTemp, nMoist, sf };
+}
+
+/** Sample the same analytic relief as the mesh, with coincident samples along every cube edge. */
+export function bakeHeightField(s: ShapeParams, size: HeightFieldSize): HeightField {
+  const { fill } = createHeightSampler(s);
+  const count = size * size;
+  const dirs = new Float32Array(count * 3);
+  const heights = new Float32Array(count);
+  const rocks = new Float32Array(count);
+  const faces: Uint16Array[] = [];
+  for (let face = 0; face < 6; face++) {
+    for (let y = 0; y < size; y++) {
+      const t = (2 * y - (size - 1)) / (size - 1);
+      for (let x = 0; x < size; x++) {
+        const u = (2 * x - (size - 1)) / (size - 1);
+        const scale = 1 / Math.sqrt(1 + u * u + t * t);
+        const i = (y * size + x) * 3;
+        // OpenGL cubemap lookup basis, with row 0 uploaded at t = -1.
+        switch (face) {
+          case 0: dirs[i] = scale; dirs[i + 1] = -t * scale; dirs[i + 2] = -u * scale; break;
+          case 1: dirs[i] = -scale; dirs[i + 1] = -t * scale; dirs[i + 2] = u * scale; break;
+          case 2: dirs[i] = u * scale; dirs[i + 1] = scale; dirs[i + 2] = t * scale; break;
+          case 3: dirs[i] = u * scale; dirs[i + 1] = -scale; dirs[i + 2] = -t * scale; break;
+          case 4: dirs[i] = u * scale; dirs[i + 1] = -t * scale; dirs[i + 2] = scale; break;
+          case 5: dirs[i] = -u * scale; dirs[i + 1] = -t * scale; dirs[i + 2] = -scale; break;
+        }
+      }
+    }
+
+    fill(dirs, heights, rocks, face);
+    const values = new Uint16Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      values[i * 2] = halfBits(heights[i]);
+      values[i * 2 + 1] = halfBits(rocks[i]);
+    }
+    faces.push(values);
+  }
+  return { size, faces };
+}
+
+const floatScratch = new Float32Array(1);
+const floatBits = new Uint32Array(floatScratch.buffer);
+
+/** Pack float32 into binary16, round to nearest even, including subnormals. */
+function halfBits(value: number): number {
+  floatScratch[0] = value;
+  const bits = floatBits[0];
+  const sign = (bits >>> 16) & 0x8000;
+  const exponent = ((bits >>> 23) & 0xff) - 127 + 15;
+  const mantissa = bits & 0x7fffff;
+  if (exponent <= 0) {
+    if (exponent < -10) return sign;
+    const shift = 14 - exponent;
+    const fraction = mantissa | 0x800000;
+    const rounded = fraction + (1 << (shift - 1)) - 1 + ((fraction >>> shift) & 1);
+    return sign | (rounded >>> shift);
+  }
+  if (exponent >= 31) return sign | 0x7c00;
+  return sign | ((exponent << 10) + ((mantissa + 0xfff + ((mantissa >>> 13) & 1)) >>> 13));
+}
+
 function applyCraters(
   dirs: Float32Array,
   V: number,
@@ -195,6 +344,7 @@ function applyCraters(
   amount: number,
   rng: Rng,
   sizeScale = 1,
+  face?: number,
 ): void {
   const count = Math.round(Math.pow(amount, 1.4) * 260) + 3;
   const cx = new Float32Array(count);
@@ -203,16 +353,29 @@ function applyCraters(
   const cr = new Float32Array(count);
   const cosMax = new Float32Array(count);
   const floor = new Float32Array(count);
+  const axis = face === undefined ? -1 : face >> 1;
+  const axisSign = face === undefined || face % 2 === 0 ? 1 : -1;
+  const faceCornerAngle = Math.acos(1 / Math.sqrt(3));
+  let active = 0;
   for (let i = 0; i < count; i++) {
     const [x, y, z] = rng.unitVector();
-    cx[i] = x;
-    cy[i] = y;
-    cz[i] = z;
     // Many small craters, a few big ones.
     const r = (0.025 + Math.pow(rng.next(), 3.2) * 0.3) * sizeScale;
-    cr[i] = r;
-    cosMax[i] = Math.cos(Math.min(r * 1.9, Math.PI));
-    floor[i] = rng.range(-0.7, -0.35);
+    const craterFloor = rng.range(-0.7, -0.35);
+    const craterAngle = Math.min(r * 1.9, Math.PI);
+    if (axis >= 0) {
+      const centerDot = axisSign * (axis === 0 ? x : axis === 1 ? y : z);
+      // Any point on this face is within faceCornerAngle of its center.
+      // Craters that cannot reach the face never enter its dense sampling loop.
+      if (centerDot < Math.cos(Math.min(faceCornerAngle + craterAngle, Math.PI)) - 1e-6) continue;
+    }
+    cx[active] = x;
+    cy[active] = y;
+    cz[active] = z;
+    cr[active] = r;
+    cosMax[active] = Math.cos(craterAngle);
+    floor[active] = craterFloor;
+    active++;
   }
   const rimWidth = 0.75;
   const rimSteep = 0.45;
@@ -223,7 +386,7 @@ function applyCraters(
     const z = dirs[v * 3 + 2];
     let dh = 0;
     let rk = 0;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < active; i++) {
       const d = x * cx[i] + y * cy[i] + z * cz[i];
       if (d < cosMax[i]) continue;
       const r = cr[i];

@@ -77,7 +77,7 @@ const float LAYER_T = 9.0;
 
 // Turbulent gas, sheared by Keplerian rotation: two layers that wind up and cross-fade, so the
 // streaks never over-wind. Features are long along the orbit and fine across it.
-float discGas(float ang, float x, float lr) {
+float discGas(float ang, float x, float lr, float dk) {
   float omega = 0.5 * pow(max(x, 0.75), -1.5);
   float n = 0.0;
   for (int j = 0; j < 2; j++) {
@@ -86,10 +86,30 @@ float discGas(float ang, float x, float lr) {
     float a = ang - omega * (ph * LAYER_T) + float(j) * 2.1;
     vec3 q = vec3(cos(a) * 0.3, sin(a) * 0.3, lr * 1.5) + uNoiseOff + float(j) * vec3(0.37, 0.11, 0.53);
     float s = 0.66 * tnoise(q) + 0.34 * tnoise(q * vec3(2.1, 2.1, 3.4) + 0.29);
+#if DETAIL
+    // Close-ups: a fine, strongly sheared octave, only while it is larger than a pixel.
+    if (dk > 0.01) s += dk * 0.42 * (tnoise(q * vec3(9.0, 9.0, 14.0) + 0.61) - 0.5);
+#endif
     n += w * s;
   }
   return n;
 }
+
+#if STYLE == 3
+// Magnetically arrested flow: gas threads along tightly wound field lines into thin bright
+// filaments, with knots where they reconnect.
+float filaments(float ang, float x, float lr, float px) {
+  float omega = 0.5 * pow(max(x, 0.75), -1.5);
+  float a = ang - omega * uTime * 0.6;
+  float warp = tnoise(vec3(cos(a) * 0.25, sin(a) * 0.25, lr * 1.2) + uNoiseOff) - 0.5;
+  float ph = 9.0 * a + 13.0 * lr + warp * 5.0;
+  float ridge = pow(1.0 - abs(sin(ph)), 10.0);
+  float ridge2 = pow(1.0 - abs(sin(ph * 0.5 + 1.3 + warp * 3.0)), 4.0);
+  float knot = smoothstep(0.62, 0.8, tnoise(vec3(cos(a) * 0.6, sin(a) * 0.6, lr * 3.0) + uNoiseOff.yzx));
+  float resolved = 1.0 - smoothstep(0.016, 0.055, px / max(x, 0.75));
+  return mix(0.67, 0.19 + 1.12 * ridge * (0.55 + 0.8 * knot) + 0.3 * ridge2, resolved);
+}
+#endif
 
 // One crossing of the disc plane: premultiplied colour and opacity.
 vec4 discSample(vec3 pc, float rc, vec3 dir) {
@@ -113,24 +133,55 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
 
   float x = rc / uDiscIn;
   float xo = uDiscOut / uDiscIn;
+  float px = distance(pc, uCamLocal) * uFootprint;
+  float dk = 0.0;
+#if DETAIL
+  dk = 1.0 - smoothstep(0.006, 0.016, px);
+#endif
   // The ignition front sweeps from the inner edge outwards.
   float front = mix(0.9, xo * 1.15, uIgnite);
   float lit = smoothstep(front, front - 0.3, x);
   if (lit <= 0.001) return outc;
 
   // Radial profile: a crisp hot inner edge, a soft outer fade; faint gas plunging inside the edge.
+#if STYLE == 1
+  // Hot: a razor-thin disc that blazes right at the innermost stable orbit.
+  float edge = smoothstep(0.985, 1.02, x);
+  float outer = 1.0 - smoothstep(0.5 * xo, xo, x);
+  float innerLip = (x - 1.07) / 0.083;
+  float prof = edge * outer * (0.49 * pow(x, -2.65) + 0.72 * exp(-innerLip * innerLip));
+#elif STYLE == 3
+  // Exotic: the field holds the disc off well outside the horizon; streams plunge across the gap.
+  float edge = smoothstep(1.3, 1.75, x);
+  float outer = 1.0 - smoothstep(0.55 * xo, xo, x);
+  float prof = edge * outer * pow(x / 1.5, -1.9);
+#else
   float edge = smoothstep(0.96, 1.05, x);
   float outer = 1.0 - smoothstep(0.55 * xo, xo, x);
   float prof = edge * outer * pow(x, -1.9);
+#endif
   float lr = log(max(x, 0.5));
 
-  float gas = discGas(ang, x, lr);
+  float gas = discGas(ang, x, lr, dk);
   // Concentric lanes and slow spiral arms.
   float lanes = tnoise(vec3(lr * 5.5, 0.23, 0.61) + uNoiseOff.zxy);
   float arms = uArms > 0.5 ? 0.5 + 0.5 * cos(uArms * (ang - uTime * 0.07) + 4.5 * lr) : 0.5;
   float dens = clamp((gas - 0.5) * 2.6 + 0.6, 0.05, 1.7) * (0.7 + 0.6 * smoothstep(0.3, 0.7, lanes));
   dens = mix(1.0, dens, uTurb) * mix(1.0, 0.6 + 0.8 * arms, 0.5 * uTurb);
   float plunge = (1.0 - edge) * smoothstep(0.55, 1.0, x) * gas * gas;
+#if STYLE == 1
+  // Laminar: smooth gas, resolved into fine ringlets (faded out before they alias).
+  float rk = 1.0 - smoothstep(0.012, 0.03, px * 10.0 / max(rc, 0.3));
+  float ringlet = tnoise(vec3(lr * 11.0, 0.41, 0.17) + uNoiseOff.zxy);
+  dens = mix(1.0, dens, 0.35) * (1.0 + rk * 0.9 * (smoothstep(0.3, 0.7, ringlet) - 0.5));
+  plunge *= 0.3;
+#elif STYLE == 3
+  float fil = filaments(ang, x, lr, px / uDiscIn);
+  dens = mix(dens, fil * (0.7 + 0.5 * gas), 0.85);
+  // Streams spiral in from the truncation edge to the horizon.
+  float inner = smoothstep(0.9, 1.1, x) * (1.0 - edge);
+  plunge = inner * pow(1.0 - abs(sin(3.0 * ang + 6.0 * lr - uTime * 0.25)), 14.0) * 2.2;
+#endif
 
   // Doppler beaming and gravitational redshift: the approaching side is brighter and bluer.
   vec3 phiHat = normalize(vec3(-pc.z, 0.0, pc.x)) * uSpin;
@@ -148,6 +199,10 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
   float I = (prof * dens + plunge * 0.12) * boost * uBright * 3.2 * lit;
   // A brief over-brightening as the disc flashes on.
   I *= 1.0 + 1.5 * smoothstep(0.0, 0.15, uIgnite) * (1.0 - smoothstep(0.15, 0.55, uIgnite));
+#if REFINED
+  // Soft highlight roll-off before scene bloom, retaining channel ratios on the approaching side.
+  I = I / (1.0 + I * 0.27);
+#endif
   // Optically thick in the bright body of the disc, thin at the edges; slabs thicken at grazing angles.
   float tau = (edge * outer * (0.7 + 0.8 * min(dens, 1.2)) + plunge * 0.15) * lit * (1.1 + uThick);
   float a = 1.0 - exp(-tau / max(abs(dir.y), 0.08));
@@ -300,7 +355,7 @@ void main() {
       }
 
       // Corona: a puffy glow above and below the disc, integrated analytically along the segment.
-      if (uIgnite > 0.001) {
+      if (uIgnite > 0.001 && T > 0.015) {
         vec3 mid = (p + pPrev) * 0.5;
         float rm = length(mid.xz);
         float h = coronaH * rm + 0.015;
@@ -313,6 +368,30 @@ void main() {
           col += T * coronaCol * rad * gs * uBright * (0.25 + 1.4 * uThick) * (1.0 + 0.8 * uQuasar);
         }
       }
+
+#if STYLE == 2
+      // Ember: a fat, smoky torus around the disc; clumps glow dull red and dust lanes absorb.
+      if (uIgnite > 0.001 && T > 0.015) {
+        vec3 mid = (p + pPrev) * 0.5;
+        float rm = length(mid.xz);
+        float h = 0.26 * rm + 0.04;
+        float win = smoothstep(uDiscIn * 0.95, uDiscIn * 1.9, rm) * (1.0 - smoothstep(uDiscOut * 0.62, uDiscOut * 1.05, rm));
+        float yy = mid.y / h;
+        if (win > 0.001 && yy * yy < 6.0) {
+          float am = atan(mid.z, mid.x) * uSpin - 0.35 * pow(max(rm / uDiscIn, 0.8), -1.5) * uTime * 0.3;
+          vec3 qt = vec3(cos(am) * rm * 0.55, mid.y * 1.6, sin(am) * rm * 0.55) + uNoiseOff;
+          vec4 nz = tnoise4(qt);
+          float clump = smoothstep(0.32, 0.78, nz.x);
+          float rho = exp(-yy * yy) * win * uIgnite;
+          // Lanes: thin sheets roughly parallel to the plane, rippled.
+          float laneWave = 0.5 + 0.5 * cos(mid.y * 21.0 + rm * 5.4 + nz.y * 5.2);
+          float lane = smoothstep(0.57, 0.9, mix(laneWave, nz.z, 0.45));
+          vec3 emb = heatRamp(uKOut + 0.25 + 1.1 * clump * exp(-yy * yy * 2.0)) * uTint;
+          col += T * emb * rho * (0.13 + 0.52 * clump * clump) * segLen * min(uBright, 2.0);
+          T *= exp(-rho * (0.42 + 1.8 * lane) * segLen);
+        }
+      }
+#endif
 
       // The collapsing ember of the formation.
       if (uEmber > 0.001) {
@@ -414,6 +493,11 @@ void main() {
   } else {
     gl_FragDepth = gl_FragCoord.z;
   }
+#if REFINED
+  // Photon's ring, jets and lensed light may overlap. Roll off only the combined highlight peak.
+  float peak = max(col.r, max(col.g, col.b));
+  col /= 1.0 + max(0.0, peak - 2.2) * 0.16;
+#endif
   gl_FragColor = vec4(min(col, vec3(40.0)) * uAlpha, alpha * uAlpha);
 }
 `;
@@ -491,7 +575,8 @@ export class BlackHoleView implements BodyView {
       uKOut: { value: THREE.MathUtils.lerp(0.45, 1.9, p.temp) },
       uTint: { value: new THREE.Vector3(...p.tint) },
       uBright: { value: p.bright },
-      uThick: { value: p.thick },
+      // Hot discs are razor-thin; embers keep their puffed corona.
+      uThick: { value: p.accretionProfile && p.variant === 'hot' ? Math.min(p.thick, 0.06) : p.thick },
       uTurb: { value: p.turb },
       uArms: { value: p.arms },
       uBeaming: { value: p.beaming },
@@ -566,6 +651,10 @@ export class BlackHoleView implements BodyView {
       COMPANION: this.p.companion ? 1 : 0,
       GALAXY: this.p.lensedGalaxy ? 1 : 0,
       WORMHOLE: this.p.wormhole ? 1 : 0,
+      // Each disc variant is built differently, not only tinted (see discSample / the march).
+      REFINED: this.p.accretionProfile ? 1 : 0,
+      STYLE: !this.p.accretionProfile ? 0 : this.p.variant === 'hot' ? 1 : this.p.variant === 'ember' ? 2 : this.p.variant === 'exotic' ? 3 : 0,
+      DETAIL: this.p.accretionProfile && !this.museum && level !== 'low' ? 1 : 0,
     };
   }
 
@@ -687,7 +776,9 @@ export class BlackHoleView implements BodyView {
     const k = smooth(band(this.reveal, 0.5, 0.9));
     if (k <= 0.001 || p.variant === 'wormhole') return null;
     this.glow.color.setRGB(1.0, 0.55, 0.2).lerp(HOT, p.temp);
-    this.glow.intensity = k * (2.5 + p.bright * 1.5 + p.quasar * 5);
+    this.glow.intensity = p.accretionProfile
+      ? k * (1.3 + Math.min(1.8, p.bright * 0.72) + p.quasar * 2.2)
+      : k * (2.5 + p.bright * 1.5 + p.quasar * 5);
     return this.glow;
   }
 

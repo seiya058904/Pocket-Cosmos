@@ -295,8 +295,8 @@ export class InterimGame implements GameKit {
     return JSON.stringify({ wallet: this.wallet });
   }
 
-  importSave() {
-    return false;
+  importSave(): 'invalid' {
+    return 'invalid';
   }
 
   resetSave() {
@@ -305,5 +305,6 @@ export class InterimGame implements GameKit {
     this.discovered = 0;
     this.items = [];
     this.pend = null;
+    return true;
   }
 }
