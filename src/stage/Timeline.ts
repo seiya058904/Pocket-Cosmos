@@ -164,4 +164,11 @@ export class Timeline {
     this.finished = true;
     this.onFinish?.();
   }
+
+  /** Stop at the current frame without firing pending events. */
+  cancel(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.onFinish?.();
+  }
 }

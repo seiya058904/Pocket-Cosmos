@@ -15,6 +15,7 @@ const SPACING = 3.1;
 export const ORB_RADIUS = 0.95;
 /** How many neighbours on each side of the focus get a live body. */
 const LIVE_WINDOW = 3;
+const CONCURRENT_LOADS = 2;
 
 export interface MuseumItem {
   id: string;
@@ -47,7 +48,8 @@ interface Slot {
   orb: OrbVisual;
   holder: THREE.Group;
   body: BodyView | null;
-  loading: boolean;
+  loading: { cancelled: boolean } | null;
+  failed: boolean;
   /** Hidden while it travels (collect / take out animations own it). */
   detached: boolean;
 }
@@ -65,6 +67,7 @@ export class Museum {
   private focusVel = 0;
   private focusTarget = 0;
   private dragging = false;
+  private loadingCount = 0;
   active = false;
   private readonly tmp = new THREE.Vector3();
   private readonly studio = new THREE.Vector3();
@@ -129,7 +132,8 @@ export class Museum {
         orb: this.orbFactory(item.grade),
         holder: new THREE.Group(),
         body: null,
-        loading: false,
+        loading: null,
+        failed: false,
         detached: false,
       };
       slot.item = item;
@@ -263,12 +267,22 @@ export class Museum {
     const cam = this.stage.camera;
     this.camRight.setFromMatrixColumn(cam.matrixWorld, 0);
     this.camUp.setFromMatrixColumn(cam.matrixWorld, 1);
+    let nextLoad: Slot | undefined;
+    let nextDistance = Infinity;
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
-      const near = Math.abs(i - this.focusPos) <= LIVE_WINDOW + 0.5;
+      const distance = Math.abs(i - this.focusPos);
+      const near = distance <= LIVE_WINDOW + 0.5;
       s.holder.visible = near && !s.detached;
-      if (near && !s.body && !s.loading) void this.loadBody(s);
-      if (!near && s.body && Math.abs(i - this.focusPos) > LIVE_WINDOW + 2) this.unloadBody(s);
+      if (near && !s.body && !s.loading && !s.failed && distance < nextDistance) {
+        nextLoad = s;
+        nextDistance = distance;
+      }
+      if (!near) {
+        if (s.loading) s.loading.cancelled = true;
+        s.failed = false;
+        if (s.body && distance > LIVE_WINDOW + 2) this.unloadBody(s);
+      }
       if (s.holder.visible) {
         s.orb.update(time, dt);
         // A slow, individual turn so the shelf feels alive.
@@ -282,14 +296,18 @@ export class Museum {
         s.orb.setKeyLight?.(this.studio);
       }
     }
+    if (nextLoad && this.loadingCount < CONCURRENT_LOADS) void this.loadBody(nextLoad);
   }
 
   private async loadBody(s: Slot): Promise<void> {
-    s.loading = true;
+    const job = { cancelled: false };
+    s.loading = job;
+    ++this.loadingCount;
+    let view: BodyView | undefined;
     try {
       const fam = await loadFamily(s.item.spec.family);
-      if (!this.slots.includes(s)) return;
-      const view = fam.createView(s.item.spec, { quality: 'low', role: 'museum' });
+      if (job.cancelled) return;
+      view = fam.createView(s.item.spec, { quality: 'low', role: 'museum' });
       const scale = (ORB_RADIUS * 0.8) / Math.max(1, view.extent);
       view.setScale(scale);
       view.setReveal(1);
@@ -297,18 +315,22 @@ export class Museum {
       // Compile off screen first: a new kind of specimen would otherwise stall the frame it
       // appears in (often the moment a sealed orb lands).
       await view.ready;
+      if (job.cancelled) return;
       await this.stage.precompile([view.root]);
-      if (!this.slots.includes(s) || !this.active) {
-        view.dispose();
-        return;
-      }
+      if (job.cancelled) return;
       s.holder.add(view.root);
-      this.stage.addBody(view);
+      this.stage.addBody(view, false, true);
       s.body = view;
+      view = undefined;
     } catch (err) {
-      console.warn('Museum body failed to load', s.item.id, err);
+      if (!job.cancelled) {
+        s.failed = true;
+        console.warn('Museum body failed to load', s.item.id, err);
+      }
     } finally {
-      s.loading = false;
+      if (view) this.stage.removeBody(view);
+      s.loading = null;
+      --this.loadingCount;
     }
   }
 
@@ -319,6 +341,7 @@ export class Museum {
   }
 
   private disposeSlot(s: Slot): void {
+    if (s.loading) s.loading.cancelled = true;
     this.unloadBody(s);
     s.orb.dispose();
     s.holder.removeFromParent();
@@ -327,7 +350,11 @@ export class Museum {
   setActive(active: boolean): void {
     this.active = active;
     this.group.visible = active;
-    if (!active) for (const s of this.slots) this.unloadBody(s);
+    if (!active) for (const s of this.slots) {
+      if (s.loading) s.loading.cancelled = true;
+      s.failed = false;
+      this.unloadBody(s);
+    }
   }
 
   dispose(): void {

@@ -462,16 +462,19 @@ export class PostFX {
     const camPos = au.uCamPos.value as THREE.Vector3;
     camPos.setFromMatrixPosition(camera.matrixWorld);
     this.prepareAtmospheres(atmospheres, camPos);
-    r.setRenderTarget(this.hdrA);
-    this.atmoQuad.render(r);
-    let hdr = this.hdrA;
+    let hdr = this.sceneRT;
+    if (au.uAtmoCount.value > 0) {
+      r.setRenderTarget(this.hdrA);
+      this.atmoQuad.render(r);
+      hdr = this.hdrA;
+    }
 
     // 3. Glass: copy the scene so glass can refract it, then draw glass on top.
     if (glass) {
-      this.copyMat.uniforms.tDiffuse.value = this.hdrA.texture;
+      this.copyMat.uniforms.tDiffuse.value = hdr.texture;
       r.setRenderTarget(this.hdrB);
       this.copyQuad.render(r);
-      this.glassUniforms.tScene.value = this.hdrA.texture;
+      this.glassUniforms.tScene.value = hdr.texture;
       this.glassUniforms.tDepth.value = this.sceneRT.depthTexture;
       const background = scene.background;
       const autoClear = r.autoClear;

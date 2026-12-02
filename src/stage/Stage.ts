@@ -35,6 +35,7 @@ export class Stage {
   /** Shared time uniform (seconds) for background and effects. */
   readonly timeUniform = { value: 0 };
   readonly bodies = new Set<BodyView>();
+  private readonly museumBodies = new Set<BodyView>();
   readonly animated = new Set<Animated>();
   /** The body that casts sun shadows and is framed by the free camera. */
   hero: BodyView | null = null;
@@ -145,8 +146,9 @@ export class Stage {
     this.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
-  addBody(body: BodyView, hero = false): void {
+  addBody(body: BodyView, hero = false, museum = false): void {
     this.bodies.add(body);
+    if (museum) this.museumBodies.add(body);
     body.setSunDirection(this.sunDir);
     if (!body.root.parent) this.scene.add(body.root);
     if (hero) this.hero = body;
@@ -154,6 +156,7 @@ export class Stage {
 
   removeBody(body: BodyView, dispose = true): void {
     this.bodies.delete(body);
+    this.museumBodies.delete(body);
     if (this.hero === body) this.hero = null;
     body.root.removeFromParent();
     if (dispose) body.dispose();
@@ -177,12 +180,14 @@ export class Stage {
       // Program parameters are fixed synchronously inside the call, against the current target.
       const r = this.renderer;
       const prev = r.getRenderTarget();
+      let done: Promise<unknown>;
       r.setRenderTarget(this.post.sceneTarget);
-      const done = r.compileAsync(scratch, this.camera, this.scene);
-      r.setRenderTarget(prev);
+      try {
+        done = r.compileAsync(scratch, this.camera, this.scene);
+      } finally {
+        r.setRenderTarget(prev);
+      }
       await done;
-    } catch (err) {
-      console.warn('Shader prewarm failed', err);
     } finally {
       for (const { o, parent, visible } of restore) {
         // Removed meanwhile (e.g. its body was disposed): leave it detached.
@@ -212,7 +217,7 @@ export class Stage {
     if (level === this.quality.level) return;
     this.quality = qualitySettings(level);
     this.post.setQuality(this.quality);
-    for (const b of this.bodies) b.setQuality(level);
+    for (const b of this.bodies) if (!this.museumBodies.has(b)) b.setQuality(level);
     this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
     this.pixelRatio = this.maxPixelRatio;
     this.onResize();
@@ -240,9 +245,9 @@ export class Stage {
     for (const a of this.animated) a.update(time, dt);
     if (this.freeCamera) this.controls.update(dt);
     this.camera.updateMatrixWorld();
-    for (const b of this.bodies) b.update(time, dt, this.camera);
+    for (const b of this.bodies) if (shownInScene(b.root)) b.update(time, dt, this.camera);
     this.onBeforeRender?.(time, dt);
-    this.hero?.prerender?.(this.renderer, this.scene);
+    if (this.hero && shownInScene(this.hero.root)) this.hero.prerender?.(this.renderer, this.scene);
     this.atmospheres.length = 0;
     for (const b of this.bodies) {
       // A body hidden through a parent (a detached museum slot, the museum ring while away) must

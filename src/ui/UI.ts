@@ -126,6 +126,7 @@ export const MUSEUM_FILTERS: Array<[string, string]> = [
 export class UI {
   private readonly root: HTMLElement;
   private mode: UIMode = 'boot';
+  private retryPending = false;
 
   // top bar
   private readonly top: HTMLElement;
@@ -346,8 +347,14 @@ export class UI {
     return this.selectedTier;
   }
 
+  setPendingRetry(on: boolean): void {
+    if (this.retryPending === on) return;
+    this.retryPending = on;
+    this.renderPod();
+  }
+
   private stepTier(dir: number): void {
-    if (!this.pods.length) return;
+    if (!this.pods.length || this.retryPending) return;
     this.selectedTier = (this.selectedTier + dir + this.pods.length) % this.pods.length;
     this.renderPod();
     this.handlers.onSelectTier(this.selectedTier);
@@ -361,6 +368,13 @@ export class UI {
     this.tierDots.replaceChildren(
       ...this.pods.map((q, i) => h('span', { class: `${i === this.selectedTier ? 'on' : ''} ${q.unlocked ? '' : 'locked'}` })),
     );
+    if (this.retryPending) {
+      this.openBtn.style.display = '';
+      this.openBtn.textContent = '重试';
+      this.openBtn.disabled = false;
+      this.lockNote.textContent = '有待处置的天体';
+      return;
+    }
     if (!p.unlocked) {
       this.openBtn.style.display = 'none';
       this.lockNote.textContent = p.lockNote;

@@ -25,7 +25,6 @@ interface Hero {
   spec: BodySpec;
   view: BodyView;
   appraisal: AppraisalView | null;
-  appraising: Promise<AppraisalView> | null;
   /** Museum entry when inspecting a collected body. */
   entry: CollectionEntry | null;
 }
@@ -79,7 +78,11 @@ export class Flow {
   // ------------------------------------------------------------------ public intents (UI)
 
   async start(): Promise<void> {
-    await this.warmUp();
+    try {
+      await this.warmUp();
+    } catch (err) {
+      console.warn('Warm-up skipped', err);
+    }
     this.refreshHud();
     this.director.take();
     this.director.set(this.observatoryShot());
@@ -96,6 +99,7 @@ export class Flow {
   }
 
   selectTier(tier: number): void {
+    if (this.state !== 'observatory' || this.game.pending()) return;
     this.fx.pod.setTier(tier);
     this.audio.ui('tap');
   }
@@ -105,17 +109,25 @@ export class Flow {
     // Claim the state before awaiting, so a double click can't open two pods.
     this.state = 'birth';
     this.audio.unlock();
-    const tier = this.ui.tier;
-    const spec = await this.game.open(tier);
-    if (!spec) {
-      this.state = 'observatory';
-      this.audio.ui('error');
-      this.ui.toast('星尘不足');
-      return;
+    try {
+      const pending = this.game.pending();
+      if (pending) {
+        await this.resumePending(pending.spec, pending.appraisal);
+        return;
+      }
+      const spec = await this.game.open(this.ui.tier);
+      if (!spec) {
+        this.state = 'observatory';
+        this.audio.ui('error');
+        this.ui.toast('星尘不足');
+        return;
+      }
+      this.audio.ui('confirm');
+      this.refreshHud();
+      await this.birth(spec);
+    } catch (err) {
+      this.recoverDiscovery(err);
     }
-    this.audio.ui('confirm');
-    this.refreshHud();
-    await this.birth(spec);
   }
 
   collect(): void {
@@ -154,7 +166,16 @@ export class Flow {
   }
 
   takeOut(): void {
-    if (this.state === 'museum') void this.takeOutSequence();
+    if (this.state !== 'museum') return;
+    const item = this.museum.focusedItem;
+    void this.takeOutSequence().catch((err) => {
+      this.resetFailedSequence(err);
+      if (item) this.museum.setDetached(item.id, false);
+      this.museum.setActive(true);
+      this.audio.mood('museum');
+      this.enterMuseumState();
+      this.ui.toast('暂时无法取出，请重试');
+    });
   }
 
   putBack(): void {
@@ -263,6 +284,7 @@ export class Flow {
   private refreshHud(): void {
     this.ui.setBalance(this.game.balance());
     this.ui.setPods(this.game.pods(), this.ui.tier);
+    this.ui.setPendingRetry(Boolean(this.game.pending()));
     this.ui.setMuseumCount(this.game.collection().length);
     this.ui.setExplorationNote(this.game.explorationNote());
   }
@@ -275,7 +297,7 @@ export class Flow {
     view.setReveal(0);
     this.stage.addBody(view, true);
     view.root.position.copy(ORIGIN);
-    return { spec, view, appraisal: entry?.appraisal ?? null, appraising: null, entry };
+    return { spec, view, appraisal: entry?.appraisal ?? null, entry };
   }
 
   /**
@@ -285,8 +307,11 @@ export class Flow {
   private async prewarm(view: BodyView, reveal = 0): Promise<void> {
     // Fully formed while compiling, so every part's program is built.
     view.setReveal(1);
-    await this.stage.precompile([view.root], [view]);
-    view.setReveal(reveal);
+    try {
+      await this.stage.precompile([view.root], [view]);
+    } finally {
+      if (view.root.parent) view.setReveal(reveal);
+    }
   }
 
   /**
@@ -295,29 +320,35 @@ export class Flow {
    * shared by every later body and orb).
    */
   private async warmUp(): Promise<void> {
-    try {
-      const fam = await loadFamily('terrestrial');
-      const def = fam.archetypes.find((a) => a.id === 'verdant') ?? fam.archetypes[0];
-      if (!def) return;
-      const view = fam.createView(buildSpec(def, 7, 2), { quality: this.stage.quality.level, role: 'hero' });
-      view.root.visible = false;
-      await view.ready;
-      await this.prewarm(view);
-      view.dispose();
-    } catch (err) {
-      console.warn('Warm-up skipped', err);
-    }
-    // Effects that first appear mid-sequence (dust burst, glass, scanner) and families' shared data.
-    const orbs = [this.fx.createOrb(4, 'hero'), this.fx.createOrb(4, 'museum')];
-    for (const o of orbs) o.setForm(1);
-    await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object, this.fx.pod.object]);
-    for (const o of orbs) o.dispose();
     for (const f of FAMILIES) {
       try {
         (await loadFamily(f)).prepare?.();
       } catch {
         // A family that fails to load is reported by the catalog.
       }
+    }
+    let view: BodyView | undefined;
+    try {
+      const fam = await loadFamily('terrestrial');
+      const def = fam.archetypes.find((a) => a.id === 'verdant') ?? fam.archetypes[0];
+      if (def) {
+        view = fam.createView(buildSpec(def, 7, 2), { quality: this.stage.quality.level, role: 'hero' });
+        view.root.visible = false;
+        await view.ready;
+        await this.prewarm(view);
+      }
+    } catch (err) {
+      console.warn('Warm-up skipped', err);
+    } finally {
+      view?.dispose();
+    }
+    // Effects that first appear mid-sequence (dust burst, glass, scanner) and families' shared data.
+    const orbs = [this.fx.createOrb(4, 'hero'), this.fx.createOrb(4, 'museum')];
+    for (const o of orbs) o.setForm(1);
+    try {
+      await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object, this.fx.pod.object]);
+    } finally {
+      for (const o of orbs) o.dispose();
     }
     this.audio.prepare?.();
   }
@@ -338,6 +369,35 @@ export class Flow {
     this.hero = null;
   }
 
+  private resetFailedSequence(err: unknown): void {
+    console.warn('Sequence could not complete', err);
+    this.timeline?.cancel();
+    this.timeline = null;
+    this.travelOrb?.dispose();
+    this.travelOrb = null;
+    this.disposeHero();
+    this.audio.hurry?.();
+    this.audio.ui('error');
+    this.scan.set(0, 1, 0);
+    this.ui.hideTitle();
+    this.ui.hideAppraisal();
+    this.ui.setLabelBusy(false);
+    const dust = this.fx.dust;
+    for (const phase of ['burst', 'disc', 'condense', 'dissolve', 'stream'] as const) dust.setPhase(phase, 0);
+    dust.setClock(null);
+    dust.setOpacity(1);
+    const post = this.stage.post.transition;
+    post.fade = post.flash = post.prism = post.aberration = post.zoomBlur = 0;
+  }
+
+  private recoverDiscovery(err: unknown): void {
+    this.resetFailedSequence(err);
+    this.setPodDepart(0);
+    this.director.take();
+    this.enterObservatory(false);
+    this.ui.toast(this.game.pending() ? '天体已保留，请重试' : '暂时无法开启，请重试');
+  }
+
   private async birth(spec: BodySpec): Promise<void> {
     this.state = 'birth';
     this.ui.setMode('birth');
@@ -348,11 +408,9 @@ export class Flow {
     this.director.drift = 0;
     const hero = await this.createHero(spec, null);
     this.hero = hero;
-    hero.appraising = this.game.appraise(spec).then((a) => (hero.appraisal = a));
     // The body stays hidden until the dust collapses into it; it builds and compiles meanwhile.
     hero.view.root.visible = false;
     let bodyReady = false;
-    void hero.view.ready.then(() => this.prewarm(hero.view)).then(() => (bodyReady = true));
 
     const g = spec.grade;
     const accent = new THREE.Color(GRADE_COLORS[g]);
@@ -443,7 +501,13 @@ export class Flow {
     tl.at(ignite + formLen - 0.4, () => this.audio.stinger(g));
     tl.at(ignite + formLen - 0.2, () => this.ui.showTitle(spec.name || '无名天体', this.kindName(hero), g));
     tl.hold(ignite + formLen + 1.4);
-    await this.run(tl);
+    await Promise.all([
+      this.run(tl),
+      this.game.appraise(spec).then((a) => (hero.appraisal = a)),
+      Promise.resolve(hero.view.ready).then(() => {
+        if (this.hero === hero) return this.prewarm(hero.view);
+      }).then(() => (bodyReady = true)),
+    ]);
     post.fade = 0;
     post.flash = 0;
     post.prism = 0;
@@ -455,7 +519,6 @@ export class Flow {
     dust.setClock(null);
     pod.object.visible = false;
     this.ui.hideTitle();
-    await hero.appraising;
     await this.appraisal(false);
   }
 
@@ -962,16 +1025,18 @@ export class Flow {
   // ------------------------------------------------------------------ resume / input
 
   private async resumePending(spec: BodySpec, appraisal: AppraisalView | null): Promise<void> {
-    const hero = await this.createHero(spec, null);
-    this.hero = hero;
-    hero.appraisal = appraisal ?? (await this.game.appraise(spec));
-    await hero.view.ready;
-    await this.prewarm(hero.view);
-    hero.view.setReveal(1);
-    this.fx.pod.object.visible = false;
-    const dist = this.stage.fitDistance(hero.view.extent, 0.7);
-    this.director.set(orbitShot(ORIGIN, dist, 0.6, 0.2, 35));
-    await this.appraisal(true);
+    try {
+      const hero = await this.createHero(spec, null);
+      this.hero = hero;
+      [hero.appraisal] = await Promise.all([appraisal ?? this.game.appraise(spec), hero.view.ready]);
+      await this.prewarm(hero.view, 1);
+      this.fx.pod.object.visible = false;
+      const dist = this.stage.fitDistance(hero.view.extent, 0.7);
+      this.director.set(orbitShot(ORIGIN, dist, 0.6, 0.2, 35));
+      await this.appraisal(true);
+    } catch (err) {
+      this.recoverDiscovery(err);
+    }
   }
 
   private bindInput(): void {
