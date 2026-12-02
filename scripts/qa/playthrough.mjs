@@ -72,10 +72,21 @@ if (opts.stress) {
       check('One opening creates one new discovery', appraisal.discovered === initial.discovered + 1 && !!appraisal.pending);
       await record('appraisal');
       await page.screenshot({ animations: 'disabled', path: join(out, `${opts.profile ?? 'desktop'}-appraisal.png`) });
+      if (opts.fault) {
+        await page.evaluate(() => {
+          const fx = window.__pc.flow.fx;
+          const original = fx.createOrb.bind(fx);
+          fx.createOrb = (...args) => {
+            fx.createOrb = original;
+            throw new Error('QA: orb creation failed after collection');
+          };
+        });
+      }
       await click(collectButton(page));
       await state(page, 'museum');
       const museum = await snapshot(page);
       check('Collect saves one item and clears pending discovery', museum.count === initial.count + 1 && !museum.pending);
+      if (opts.fault) check('A failed seal returns to the museum after the save', await page.getByText('已收藏，可在馆内查看', { exact: true }).isVisible());
       await record('museum');
       await page.screenshot({ animations: 'disabled', path: join(out, `${opts.profile ?? 'desktop'}-museum.png`) });
 
@@ -83,6 +94,21 @@ if (opts.stress) {
       for (const index of [1, 2, 0]) await click(filters.nth(index));
       check('Only one museum filter is active', await page.locator('.filters [aria-pressed="true"]').count() === 1);
       await page.getByRole('button', { name: '取出鉴赏', exact: true }).waitFor();
+      if (opts.fault) {
+        await page.evaluate(() => {
+          const stage = window.__pc.stage;
+          const original = stage.precompile.bind(stage);
+          stage.precompile = (objects, bodies) => {
+            if (!bodies?.length) return original(objects, bodies);
+            stage.precompile = original;
+            return Promise.reject(new Error('QA: inspection prewarm failed once'));
+          };
+        });
+        await click(takeOutButton(page));
+        await page.getByText('暂时无法取出，请重试', { exact: true }).waitFor();
+        await state(page, 'museum');
+        check('A failed inspection preserves the specimen and its balance', (await snapshot(page)).count === museum.count && (await snapshot(page)).balance === museum.balance);
+      }
       await click(takeOutButton(page));
       await state(page, 'inspect');
       await record('inspection');

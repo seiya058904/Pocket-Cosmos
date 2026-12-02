@@ -136,7 +136,13 @@ export class Flow {
 
   collect(): void {
     if (this.state === 'inspect') this.putBack();
-    else if (this.state === 'appraisal' && this.hero?.appraisal) void this.sealSequence();
+    else if (this.state === 'appraisal' && this.hero?.appraisal) {
+      const id = this.hero.spec.id;
+      void this.sealSequence().catch((err) => {
+        if (this.game.collection().some((entry) => entry.id === id)) this.recoverMuseum(id, err, '已收藏，可在馆内查看');
+        else this.recoverDiscovery(err);
+      });
+    }
   }
 
   sell(): void {
@@ -176,18 +182,12 @@ export class Flow {
   takeOut(): void {
     if (this.state !== 'museum') return;
     const item = this.museum.focusedItem;
-    void this.takeOutSequence().catch((err) => {
-      this.resetFailedSequence(err);
-      if (item) this.museum.setDetached(item.id, false);
-      this.museum.setActive(true);
-      this.audio.mood('museum');
-      this.enterMuseumState();
-      this.ui.toast('暂时无法取出，请重试');
-    });
+    if (item) void this.takeOutSequence().catch((err) => this.recoverMuseum(item.id, err, '暂时无法取出，请重试'));
   }
 
   putBack(): void {
-    if (this.state === 'inspect') void this.putBackSequence();
+    const id = this.hero?.entry?.id;
+    if (this.state === 'inspect' && id) void this.putBackSequence().catch((err) => this.recoverMuseum(id, err, '已放回收藏馆'));
   }
 
   sellInspected(): void {
@@ -212,7 +212,8 @@ export class Flow {
   // ------------------------------------------------------------------ frame
 
   private update(time: number, dt: number): void {
-    this.stage.resolutionLocked = this.timeline !== null;
+    this.stage.resolutionLocked = this.timeline !== null || this.state === 'boot' || this.state === 'birth'
+      || this.state === 'travel' || this.state === 'sealing' || this.state === 'selling';
     if (this.pendingQuality && !this.timeline && (this.state === 'observatory' || this.state === 'museum')) {
       this.stage.setQuality(this.pendingQuality);
       this.pendingQuality = null;
@@ -414,6 +415,31 @@ export class Flow {
     this.director.take();
     this.enterObservatory(false);
     this.ui.toast(this.game.pending() ? '天体已保留，请重试' : '暂时无法开启，请重试');
+  }
+
+  private recoverMuseum(id: string, err: unknown, message: string): void {
+    this.resetFailedSequence(err);
+    try {
+      let items = this.filteredCollection();
+      if (!items.some((item) => item.id === id)) {
+        this.museumFilter = 'all';
+        this.ui.setFilter('all');
+        items = this.filteredCollection();
+      }
+      this.museum.setItems(items, id);
+      this.museum.setDetached(id, false);
+      this.museum.setActive(true);
+      this.audio.mood('museum');
+      this.enterMuseumState();
+      this.ui.toast(message);
+    } catch (rebuildError) {
+      console.warn('Museum could not be restored', rebuildError);
+      this.museum.setActive(false);
+      this.setPodDepart(0);
+      this.director.take();
+      this.enterObservatory(false);
+      this.ui.toast('收藏已保留，请稍后查看');
+    }
   }
 
   private async birth(spec: BodySpec): Promise<void> {

@@ -197,13 +197,13 @@ export class Stage {
     try {
       // Program parameters are fixed synchronously inside the call, against the current target.
       const r = this.renderer;
-      // The first terrestrial shadow map enables full shadow sampling. Prepare it while the body
-      // is offscreen so the same programs are ready at ignition.
-      for (const b of bodies) b.prerender?.(r, scratch);
       const prev = r.getRenderTarget();
       let done: Promise<unknown>;
-      r.setRenderTarget(this.post.sceneTarget);
       try {
+        // The first terrestrial shadow map enables full shadow sampling. Prepare it while the
+        // body is offscreen so the same programs are ready at ignition.
+        for (const b of bodies) b.prerender?.(r, scratch);
+        r.setRenderTarget(this.post.sceneTarget);
         done = r.compileAsync(scratch, this.camera, this.scene);
       } finally {
         r.setRenderTarget(prev);
@@ -269,7 +269,7 @@ export class Stage {
     this.camera.updateMatrixWorld();
     for (const b of this.bodies) if (shownInScene(b.root)) b.update(time, dt, this.camera);
     this.onBeforeRender?.(time, dt);
-    if (this.hero && shownInScene(this.hero.root)) this.hero.prerender?.(this.renderer, this.scene);
+    if (this.hero && this.bodies.has(this.hero) && shownInScene(this.hero.root)) this.hero.prerender?.(this.renderer, this.scene);
     this.atmospheres.length = 0;
     for (const b of this.bodies) {
       // A body hidden through a parent (a detached museum slot, the museum ring while away) must
