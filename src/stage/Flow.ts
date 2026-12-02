@@ -725,7 +725,7 @@ export class Flow {
         p.project(cam);
         const x = (p.x * 0.5 + 0.5) * vw;
         const y = (-p.y * 0.5 + 0.5) * vh;
-        this.ui.placePin(key, x, y, facing > 0.15, x < cx);
+        this.ui.placePin(key, x, y, facing > 0.15, x < cx, vw);
       });
     }
     if (this.museum.active && this.state === 'museum') this.syncPlaques();

@@ -195,6 +195,7 @@ export class UI {
   private toastList: ToastRec[] = [];
   private readonly hint: HTMLElement;
   private hintSwap = 0;
+  private hintBounds: DOMRect | null = null;
 
   constructor(root: HTMLElement, private readonly handlers: UIHandlers) {
     this.root = root;
@@ -601,13 +602,18 @@ export class UI {
   }
 
   /** Position a pin at screen coordinates; `visible` false hides it (e.g. behind the body). */
-  placePin(key: string, x: number, y: number, visible: boolean, flip: boolean): void {
+  placePin(key: string, x: number, y: number, visible: boolean, flip: boolean, viewportWidth: number): void {
     const el = this.pins.get(key);
     if (!el) return;
-    el.classList.toggle('hidden-behind', !visible);
-    el.classList.toggle('flip', flip);
     const w = this.pinWidths.get(key) ?? 0;
+    if (!flip && x + w > viewportWidth - 8 && x - w >= 8) flip = true;
+    else if (flip && x - w < 8 && x + w <= viewportWidth - 8) flip = false;
     const dx = flip ? -w + 4.5 : -4.5;
+    const hint = this.hintBounds;
+    const overlapsHint = hint && x + dx < hint.right + 4 && x + dx + w > hint.left - 4
+      && y + 9 > hint.top - 4 && y - 9 < hint.bottom + 4;
+    el.classList.toggle('hidden-behind', !visible || Boolean(overlapsHint));
+    el.classList.toggle('flip', flip);
     el.style.transform = `translate(${(x + dx).toFixed(1)}px, ${(y - 9).toFixed(1)}px)`;
   }
 
@@ -693,6 +699,7 @@ export class UI {
     const visible = !this.hint.classList.contains('is-hidden');
     if (!text) {
       this.hint.classList.add('is-hidden');
+      this.hintBounds = null;
       return;
     }
     const apply = () => {
@@ -705,6 +712,7 @@ export class UI {
         if (top > window.innerHeight * 0.3) this.root.style.setProperty('--hint-bottom', `${Math.round(window.innerHeight - top + 12)}px`);
       }
       this.hint.classList.remove('is-hidden');
+      this.hintBounds = this.mode === 'appraisal' || this.mode === 'inspect' ? this.hint.getBoundingClientRect() : null;
     };
     if (visible && this.hint.textContent !== text) {
       this.hint.classList.add('is-hidden');
