@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 
 export function options(argv = process.argv.slice(2)) {
   const result = { positional: [] };
-  const flags = new Set(['software', 'smoke', 'quick', 'allow-no-gpu', 'stress', 'session', 'reduced', 'blind', 'fault']);
+  const flags = new Set(['software', 'smoke', 'quick', 'allow-no-gpu', 'stress', 'session', 'reduced', 'blind', 'fault', 'catalogue', 'pods']);
   while (argv.length) {
     const arg = argv.shift();
     if (!arg.startsWith('--')) {

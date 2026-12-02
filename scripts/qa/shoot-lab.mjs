@@ -6,7 +6,7 @@ const opts = options();
 const [out, port, ...queries] = opts.positional;
 opts.out ??= out;
 opts.port ??= port;
-if (!opts.smoke && !opts.blind && !queries.length) throw new Error('Usage: node scripts/qa/shoot-lab.mjs <outDir> <port> "arch=ocean&seed=3" […]');
+if (!opts.smoke && !opts.blind && !opts.catalogue && !queries.length) throw new Error('Usage: node scripts/qa/shoot-lab.mjs <outDir> <port> "arch=ocean&seed=3" […]');
 await run('shoot-lab', opts, async ({ browser, url, out, report }) => {
   const viewport = { width: Number(opts.width ?? 1100), height: Number(opts.height ?? 720) };
   const page = await browser.newPage({ viewport });
@@ -37,6 +37,11 @@ await run('shoot-lab', opts, async ({ browser, url, out, report }) => {
     await collectRejections(page, report.issues);
     return;
   }
+  if (opts.catalogue) {
+    const samples = await catalogueCases();
+    await writeFile(join(out, 'catalogue-cases.json'), `${JSON.stringify(samples, null, 2)}\n`);
+    queries.push(...samples.cases.map(({ query }) => query));
+  }
   report.result = [];
   for (const query of queries) {
     await readyLab(page, url, Object.fromEntries(new URLSearchParams(query)));
@@ -63,3 +68,35 @@ await run('shoot-lab', opts, async ({ browser, url, out, report }) => {
     await collectRejections(page, report.issues);
   }
 });
+
+async function catalogueCases() {
+  await import('../register-ts.mjs');
+  const { loadAllFamilies } = await import('../../src/cosmos/archetypes.ts');
+  const cases = new Map();
+  const missing = [];
+  for (const family of await loadAllFamilies()) {
+    const traits = new Set(family.traits.map((trait) => trait.id));
+    const variants = new Set();
+    for (const archetype of family.archetypes) {
+      for (const grade of [3, 4, 2, 1, 0]) {
+        if (!archetype.gradeWeights[grade]) continue;
+        for (let seed = 1; seed <= 320; seed++) {
+          const body = archetype.build(seed, grade);
+          const r = body.render;
+          const wave = r.giant?.waveShape;
+          const variant = r.variant ?? r.structure?.variant ?? r.structure?.biome ?? r.star?.nebula?.morphology
+            ?? (wave === undefined ? 'base' : wave > 0.5 ? 'chevron' : 'meander');
+          const key = `${archetype.id}/${variant}`;
+          const covers = body.traits.filter((id) => traits.delete(id));
+          if (variants.has(key) && !covers.length) continue;
+          variants.add(key);
+          const query = `arch=${archetype.id}&seed=${seed}&grade=${grade}&role=museum&q=low`;
+          cases.set(query, { query, family: family.family, variant: key, traits: body.traits, firstCoverage: covers });
+        }
+      }
+    }
+    missing.push(...[...traits].map((id) => `${family.family}/${id}`));
+  }
+  if (missing.length) throw new Error(`No generated specimen observed for ${missing.join(', ')}`);
+  return { cases: [...cases.values()] };
+}

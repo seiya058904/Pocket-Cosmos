@@ -365,7 +365,8 @@ export class Flow {
     for (const o of orbs) o.setForm(1);
     try {
       const podObjects = this.fx.pod.compileObjects ?? [this.fx.pod.object];
-      await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object, ...podObjects]);
+      await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object]);
+      await this.stage.precompile(podObjects, [], true);
     } finally {
       for (const o of orbs) o.dispose();
     }

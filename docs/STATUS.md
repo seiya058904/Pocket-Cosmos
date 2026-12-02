@@ -57,9 +57,11 @@ Known: on a cold browser profile the first appraisal still shows 2–4 GPU-side 
 70–130 ms (no main-thread work; Chrome compiles its own UI shaders once and caches them), and
 creating the AudioContext inside the first gesture costs ~0.2–0.3 s in headless Chrome.
 
-## Flagship iteration (in progress) — hand-off
+## Flagship iteration — local candidate (2026-12-02)
 
-Read [`HANDOFF.md`](HANDOFF.md) first. It holds the current progress, how to resume (the unfinished
-work is on branch `wip/flagship-round1`) and the full approved plan, all in Chinese.
+Read [HANDOFF.md](HANDOFF.md) for the six-milestone checkpoint, the candidate branch, and the
+location of the local QA evidence. The original WIP is preserved for comparison. The current
+candidate includes the four mechanical guards, the revised specimen materials and UI motion,
+and the portable browser QA workflow.
 
 Still open from before: before sharing, confirm reuse permission with the Tiny Planet author (see `NOTICE.md`).

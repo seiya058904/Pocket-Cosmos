@@ -12,10 +12,11 @@ Use `serve.mjs --mode preview --port 5173` for the production build. Browser scr
 
 | Command | Coverage |
 | --- | --- |
-| `node scripts/qa/playthrough.mjs` | Full DOM-driven browser journey, modal focus, museum filters, wallet and collection invariants, plus backup export/import. Use `--stress --count 37` for repeated openings, `--fault` for an injected appraisal failure and retry, or `--profile phone --reduced` for a mobile reduced-motion journey. |
+| `node scripts/qa/playthrough.mjs` | Full DOM-driven browser journey, modal focus, museum filters, wallet and collection invariants, plus backup export/import. Use `--stress --count 37` for repeated openings, `--fault` for injected flow failures, `--pods` for first and rapid tier switches, or `--profile phone --reduced` for a mobile reduced-motion journey. |
 | `node scripts/qa/audio-qa.mjs` | Synthesized sound metrics in OfflineAudioContext, with a deliberate hard-cut control. Add `--session` for the full-session rendering check. |
 | `node scripts/qa/offline-pwa.mjs` | Production preview only. Checks worker activation, scope and cached assets, then launches and collects offline and checks the restored save. Repeat with `--base-url` for a locally served subpath. Use `--dual dist` for the isolated A/B update test. |
 | `node scripts/qa/sweep-all.mjs` | Catalogue × 4 seeds × 5 grades × 3 reveal points. Samples the center of the final framebuffer and blocks of HDR targets. Add `--arches ocean,barren --seeds 1 --grades 2 --reveals 0.5,1` for a sample run. |
+| `node scripts/qa/shoot-lab.mjs --catalogue` | Picks fixed generated examples for variants and trait IDs, then captures their museum-role views. Uses Node 24 and records the selected seeds and coverage with the images. |
 | `node scripts/qa/seq-frames.mjs` | Birth, appraisal, collection and sale through game controls. Screenshots at progress points. Set `--seed` and optionally `--outcomes keep`. |
 | `node scripts/qa/stress.mjs` | By default 37 openings, including keep, inspect and return cycles. Exports balance, catalog and renderer resource samples. Set `--count` for shorter runs. |
 | `node scripts/qa/perf-lab.mjs` | Three runs of 60 frames per hero and close-up scene, plus a 12-body museum grid and empty comparison. Captures both timer-query and synchronized wall-time observations. |

@@ -1,11 +1,49 @@
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { collectRejections, integer, options, run } from './common.mjs';
-import { collectButton, museumButton, newGame, openButton, putBackButton, sellButton, snapshot, state, takeOutButton, waitAppraisal } from './flow.mjs';
+import { collectButton, newGame, openButton, putBackButton, sellButton, snapshot, state, summarize, takeOutButton, waitAppraisal } from './flow.mjs';
 
 const opts = options();
 if (opts.stress) {
   await import('./stress.mjs');
+} else if (opts.pods) {
+  await run('pod-switch', opts, async ({ browser, url, report }) => {
+    const { page, context, renderer } = await newGame(browser, url, report, { quick: true, quality: opts.quality });
+    const track = () => page.evaluate(() => {
+      const { flow, stage } = window.__pc;
+      const pod = flow.fx.pod;
+      return { tier: pod.pod.tier, models: pod.compileObjects.map((o) => o.uuid),
+        programs: stage.renderer.info.programs.map((p) => p.id), geometries: stage.renderer.info.memory.geometries };
+    });
+    try {
+      await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
+      const arrow = await page.getByRole('button', { name: '下一个探索舱', exact: true }).boundingBox();
+      if (!arrow) throw new Error('Pod tier control is not visible');
+      const x = arrow.x + arrow.width / 2;
+      const y = arrow.y + arrow.height / 2;
+      await page.mouse.move(x, y);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const before = await track();
+      await page.evaluate(() => { window.__qaFrames = []; window.__qaTicking = true; });
+      const seen = [];
+      for (let i = 0; i < 12; i++) {
+        const next = (i + 1) % 4;
+        await page.mouse.click(x, y);
+        await page.waitForFunction((tier) => window.__pc.flow.fx.pod.pod.tier === tier, next);
+        seen.push(next);
+      }
+      const after = await track();
+      const intervals = await page.evaluate(() => { window.__qaTicking = false; return window.__qaFrames; });
+      report.result = { renderer, before, after, seen, frames: summarize(intervals) };
+      assert.equal(before.models.length, 4);
+      assert.deepEqual(after, before);
+      assert.equal(report.result.frames.above50, 0);
+      await collectRejections(page, report.issues);
+    } finally {
+      await context.close();
+    }
+  });
 } else {
   await run('playthrough', opts, async ({ browser, url, out, report }) => {
     const seed = integer(opts.seed, 7, 'seed', 0);

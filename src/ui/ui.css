@@ -851,6 +851,11 @@ body.ready .stage-canvas {
   flex: none;
 }
 
+.pin .text {
+  padding: 1px 4px;
+  background-color: var(--abyss);
+}
+
 .pin .text .num {
   color: var(--brass);
   margin-left: 6px;

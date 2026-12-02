@@ -186,7 +186,7 @@ export class Stage {
    * synchronous compile. Each object goes back to its parent (or stays detached) and keeps its
    * visibility; bodies are kept out of the atmosphere list meanwhile.
    */
-  async precompile(objects: readonly THREE.Object3D[], bodies: readonly BodyView[] = []): Promise<void> {
+  async precompile(objects: readonly THREE.Object3D[], bodies: readonly BodyView[] = [], upload = false): Promise<void> {
     const scratch = new THREE.Scene();
     const restore = objects.map((o) => ({ o, parent: o.parent, visible: o.visible }));
     const listed = bodies.filter((b) => this.bodies.delete(b));
@@ -209,6 +209,21 @@ export class Stage {
         r.setRenderTarget(prev);
       }
       await done;
+      if (upload) {
+        // Compile alone leaves vertex/index uploads until the first visible draw. Warm those
+        // buffers too for the pod tiers that can appear immediately on user input.
+        scratch.environment = this.scene.environment;
+        scratch.environmentIntensity = this.scene.environmentIntensity;
+        scratch.environmentRotation.copy(this.scene.environmentRotation);
+        scratch.add(this.keyLight.clone(), this.fillLight.clone());
+        const target = r.getRenderTarget();
+        try {
+          r.setRenderTarget(this.post.sceneTarget);
+          r.render(scratch, this.camera);
+        } finally {
+          r.setRenderTarget(target);
+        }
+      }
     } finally {
       for (const { o, parent, visible } of restore) {
         // Removed meanwhile (e.g. its body was disposed): leave it detached.

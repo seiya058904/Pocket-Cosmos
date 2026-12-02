@@ -37,7 +37,8 @@ await run('perf-lab', opts, async ({ browser, url, report }) => {
     await readyLab(page, url, { q: quality, arch: archetype, seed, grade, zoom: 0.55 });
     await bench({ role: 'closeup', archetype, family, seed, grade, zoom: 0.55 });
   }
-  const grid = Array.from({ length: 12 }, (_, i) => archetypes[i % archetypes.length]);
+  const grid = ['verdant', 'ocean', 'barren', 'jovian', 'icegiant', 'reddwarf', 'whitedwarf',
+    'dyson', 'ringworld', 'blackhole', 'shattered', 'nebula'];
   await readyLab(page, url, { q: 'low', grid: grid.join(','), grade });
   await bench({ role: 'museum-grid', archetypes: grid, grade });
   await page.evaluate(() => window.__lab.views().forEach((view) => { view.root.visible = false; }));
