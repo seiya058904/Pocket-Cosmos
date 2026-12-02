@@ -33,3 +33,5 @@ node scripts/qa/shoot-lab.mjs --blind --port 5173 --out 'C:/temp/qa/blind'
 Pass `--upstream-dir` and `--master-url` for reference shots. Missing upstream files fall back
 to the loopback baseline and the [upstream research notes](../../docs/research/). Give blind
 reviewers only the `images/` directory and keep `answer-key.json` separate.
+Each reviewer records catalogue IDs keyed by image file name. Pass the key and both review JSON
+files to `grade-blind.mjs` to generate a confusion matrix for each reviewer and check the 22/23 gate.

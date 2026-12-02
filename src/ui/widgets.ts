@@ -4,16 +4,6 @@ import { reducedMotion } from './motion';
 export const GRADE_NAMES = ['凡品', '良品', '珍品', '绝品', '孤品'] as const;
 /** The single character carved into the appraisal seal. */
 export const GRADE_CHARS = ['凡', '良', '珍', '绝', '孤'] as const;
-/** The single source of the grade accents (the 3D effects read these; CSS gets --g0..--g4). */
-export const GRADE_COLORS = ['#a9b6c6', '#86d4b4', '#78a8ff', '#b991ff', '#f2c46d'] as const;
-/** Seal ink. */
-export const CINNABAR = '#cf4436';
-
-/** Publish the palette constants to CSS custom properties (called once at startup). */
-export function applyPalette(root: HTMLElement = document.documentElement): void {
-  GRADE_COLORS.forEach((c, i) => root.style.setProperty(`--g${i}`, c));
-  root.style.setProperty('--cinnabar', CINNABAR);
-}
 
 export function formatNumber(n: number): string {
   return Math.round(n).toLocaleString('en-US');
@@ -43,7 +33,7 @@ export function createSeal(grade: number): SVGSVGElement {
     svgEl('feComposite', { in: 'SourceGraphic', in2: 'm', operator: 'in' }),
   );
   const defs = svgEl('defs', {}, filter);
-  const ink = svgEl('g', { filter: `url(#${id})`, fill: CINNABAR, class: 'ink' });
+  const ink = svgEl('g', { filter: `url(#${id})`, fill: 'var(--cinnabar)', class: 'ink' });
   // Outer border carved as a slightly irregular square frame.
   ink.append(
     svgEl('path', {

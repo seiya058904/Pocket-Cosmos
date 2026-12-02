@@ -873,12 +873,15 @@ export class PlanetView {
     // Ocean
     this.wants.ocean = hasOcean;
     const ou = this.oceanMat.uniforms;
+    const oceanWorld = p.preset === 'ocean';
+    const iceWorld = p.preset === 'glacier';
     ou.uOpenOceanFlow.value = p.preset === 'ocean' && p.seaLevel > 0.5 ? 0.8 : 0;
+    ou.uSeaIceBias.value = iceWorld ? -0.26 : oceanWorld ? 0.18 : 0;
     ou.uOceanRadius.value = oceanR;
     ou.uShallow.value.set(p.cShallow);
     ou.uDeep.value.set(p.cDeep);
     ou.uClarity.value = p.oceanClarity;
-    ou.uFoam.value = lava ? 0 : p.foam;
+    ou.uFoam.value = lava ? 0 : p.foam * (oceanWorld ? 0.62 : 1);
     ou.uWaves.value = p.waves;
     ou.uGlow.value = p.oceanGlow;
     ou.uLava.value = lava ? 1 : 0;
@@ -892,7 +895,7 @@ export class PlanetView {
     u.uCloudRadius.value = cloudR;
     u.uCloudCoverage.value = p.cloudCoverage;
     u.uCloudScale.value = p.cloudScale;
-    u.uCloudOpacity.value = p.cloudOpacity;
+    u.uCloudOpacity.value = p.cloudOpacity * (oceanWorld ? 0.72 : 1);
     u.uCloudShadow.value = p.cloudShadows;
     this.cloudMat.uniforms.uRadius.value = cloudR;
     this.cirrusMat.uniforms.uRadius.value = cloudR + 0.022;

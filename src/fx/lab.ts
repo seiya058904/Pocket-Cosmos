@@ -7,6 +7,7 @@
  *      &stand=1&t=<frozen time>&q=low|medium|high&ui=0
  */
 import * as THREE from 'three';
+import '../ui/palette.css';
 import type { BodyView } from '../bodies/BodyView';
 import { loadFamily } from '../cosmos/archetypes';
 import { buildSpec } from '../cosmos/buildSpec';

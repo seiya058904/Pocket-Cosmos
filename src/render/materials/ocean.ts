@@ -38,6 +38,7 @@ uniform vec3 uIceColor;
 uniform vec3 uSkyTint;
 uniform float uShoreGlow;
 uniform float uOpenOceanFlow;
+uniform float uSeaIceBias;
 uniform vec3 uGlowColor;
 
 varying vec3 vWorldPos;
@@ -179,7 +180,7 @@ void main() {
   }
 
   // Sea ice where it is cold.
-  float temp = vData.y + uTempOffset;
+  float temp = vData.y + uTempOffset + uSeaIceBias;
   float ice = 0.0;
   if (temp < uSnowLine + 0.03) {
     float iceN = snoise(dir * 26.0) * 0.6 + snoise(dir * 70.0) * 0.4;
@@ -188,6 +189,12 @@ void main() {
   if (ice > 0.0) {
     float cracks = smoothstep(0.92, 1.0, 1.0 - abs(snoise(dir * 45.0)));
     vec3 iceAlb = mix(uIceColor, uIceColor * vec3(0.6, 0.78, 0.95), cracks * 0.6);
+    if (uSeaIceBias < 0.0) {
+      // Continental ice reads as a solid plate. Blue shear lines separate the white rafts.
+      float shear = abs(snoise(dir * vec3(13.0, 42.0, 22.0) + uSeedOffset));
+      float seams = 1.0 - smoothstep(0.018, 0.08, shear);
+      iceAlb = mix(iceAlb, iceAlb * vec3(0.28, 0.63, 0.91), seams * 0.9);
+    }
     vec3 iceCol = iceAlb * (sunLight * (0.25 + 0.75 * max(dot(up, L), 0.0)) + ambient);
     iceCol += sunLight * pow(NdotH, 80.0) * 0.25;
     col = mix(col, iceCol, ice);
@@ -230,6 +237,7 @@ export function createOceanMaterial(
       ...shared,
       uOceanRadius: { value: 1 },
       uOpenOceanFlow: { value: 0 },
+      uSeaIceBias: { value: 0 },
       uShallow: { value: new THREE.Color() },
       uDeep: { value: new THREE.Color() },
       uClarity: { value: 0.6 },

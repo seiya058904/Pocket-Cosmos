@@ -1,10 +1,12 @@
+@import './palette.css';
+
 /*
  * Pocket Cosmos UI. Visual language: an antique star chart and an astronomer's instruments —
  * deep chart-blue, warm ivory type, engraved brass controls and one cinnabar appraisal seal.
  * The celestial body is always the subject; the UI frames it from the edges.
  *
  * Every duration and easing comes from the motion tokens below (tests/motion-tokens.test.ts fails
- * on raw values elsewhere). Grade colours and the cinnabar ink are set from widgets.ts at startup.
+ * on raw values elsewhere). Grade colours and seal ink come from palette.css.
  */
 
 /* @tokens */
@@ -52,7 +54,7 @@
 
   /* type */
   --font-ui: 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
-  --font-name: 'Songti SC', 'STSong', 'Source Han Serif SC', 'Noto Serif SC', 'Source Han Serif', 'KaiTi', 'STKaiti', serif;
+  --font-name: var(--font-ui);
   --font-num: 'Bahnschrift', 'DIN Alternate', 'DIN Condensed', 'Roboto Condensed', 'Segoe UI', system-ui, sans-serif;
   --fs-caption: 12px;
   --fs-small: 13px;

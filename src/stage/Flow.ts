@@ -4,7 +4,7 @@ import { FAMILIES, loadFamily } from '../cosmos/archetypes';
 import { buildSpec } from '../cosmos/buildSpec';
 import type { BodySpec } from '../cosmos/spec';
 import type { AppraisalView, SettingsView, UI } from '../ui/UI';
-import { GRADE_COLORS } from '../ui/widgets';
+import { gradeAccent, gradeColor } from '../fx/palette';
 import { reducedMotion } from '../ui/motion';
 import type { QualityLevel } from '../render/quality';
 import { CameraDirector, cloneShot, orbitShot, type Shot } from './CameraDirector';
@@ -431,7 +431,7 @@ export class Flow {
     let bodyReady = false;
 
     const g = spec.grade;
-    const accent = new THREE.Color(GRADE_COLORS[g]);
+    const accent = gradeAccent(g);
     const pod = this.fx.pod;
     const dust = this.fx.dust;
     dust.setGrade(g);
@@ -583,7 +583,7 @@ export class Flow {
     } else {
       this.ui.setLabelBusy(true);
       const r = Math.max(1, Math.min(extent, 1.25));
-      this.scan.setColor(GRADE_COLORS[hero.spec.grade]);
+      this.scan.setColor(gradeColor(hero.spec.grade));
       const scanStart = 0.6;
       const scanLen = 2.6;
       tl.at(scanStart, () => this.audio.scan(scanLen));

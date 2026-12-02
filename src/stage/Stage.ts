@@ -197,6 +197,9 @@ export class Stage {
     try {
       // Program parameters are fixed synchronously inside the call, against the current target.
       const r = this.renderer;
+      // The first terrestrial shadow map enables full shadow sampling. Prepare it while the body
+      // is offscreen so the same programs are ready at ignition.
+      for (const b of bodies) b.prerender?.(r, scratch);
       const prev = r.getRenderTarget();
       let done: Promise<unknown>;
       r.setRenderTarget(this.post.sceneTarget);

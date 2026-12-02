@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { collectRejections, identity, integer, observePage, options, readyLab, run } from './common.mjs';
 import { summarize } from './flow.mjs';
 
@@ -31,9 +32,10 @@ await run('perf-lab', opts, async ({ browser, url, report }) => {
   };
   for (const archetype of archetypes) for (const seed of seeds) {
     await readyLab(page, url, { q: quality, arch: archetype, seed, grade });
-    await bench({ role: 'hero', archetype, seed, grade, zoom: 1 });
+    const family = await page.evaluate(() => window.__lab.current()[0].family);
+    await bench({ role: 'hero', archetype, family, seed, grade, zoom: 1 });
     await readyLab(page, url, { q: quality, arch: archetype, seed, grade, zoom: 0.55 });
-    await bench({ role: 'closeup', archetype, seed, grade, zoom: 0.55 });
+    await bench({ role: 'closeup', archetype, family, seed, grade, zoom: 0.55 });
   }
   const grid = Array.from({ length: 12 }, (_, i) => archetypes[i % archetypes.length]);
   await readyLab(page, url, { q: 'low', grid: grid.join(','), grade });
@@ -52,6 +54,33 @@ await run('perf-lab', opts, async ({ browser, url, report }) => {
   report.result.hardwareTiming = report.result.rows.every((row) => row.gpu) ? 'available' : 'pending';
   if (report.result.hardwareTiming !== 'available' && !opts['allow-no-gpu'] && !opts.software) {
     report.issues.push({ kind: 'gpu-timing', text: 'Hardware timer samples unavailable. Wall-time fallback does not satisfy the GPU gate.' });
+  }
+  if (opts['baseline-report'] && report.result.hardwareTiming === 'available') {
+    const baseline = JSON.parse(await readFile(opts['baseline-report'], 'utf8')).result;
+    if (baseline?.hardwareTiming !== 'available' || baseline.quality !== quality || baseline.renderer?.renderer !== renderer.renderer
+       || baseline.viewport.width !== viewport.width || baseline.viewport.height !== viewport.height
+       || baseline.frames !== frames || baseline.repetitions !== repetitions) {
+      throw new Error('GPU baseline must use matching hardware, quality, viewport and sampling');
+    }
+    for (const row of report.result.rows) {
+      let budget;
+      if (row.role === 'museum-grid') budget = 3;
+      if (row.role === 'closeup' && row.family === 'anomaly') budget = 4.5;
+      if (row.role === 'hero') {
+        budget = { giant: 1.5, star: 1.5, structure: 0.9, anomaly: 3 }[row.family];
+        if (row.family === 'terrestrial') {
+          const match = baseline.rows.find((old) => old.role === row.role && old.archetype === row.archetype && old.seed === row.seed && old.grade === row.grade);
+          if (!Number.isFinite(match?.gpuDeltaMs)) throw new Error(`Missing terrestrial baseline for ${row.archetype}/${row.seed}/${row.grade}`);
+          budget = match.gpuDeltaMs * 1.15;
+        }
+      }
+      if (budget === undefined) continue;
+      row.budgetMs = budget;
+      const limitStrict = row.role === 'hero' && (row.family === 'giant' || row.family === 'star');
+      if (row.gpuDeltaMs > budget || (limitStrict && row.gpuDeltaMs === budget)) {
+        report.issues.push({ kind: 'gpu-budget', text: `${row.archetype ?? row.role} ${row.role}: ${row.gpuDeltaMs.toFixed(3)} ms, budget ${budget.toFixed(3)} ms` });
+      }
+    }
   }
   await collectRejections(page, report.issues);
 });

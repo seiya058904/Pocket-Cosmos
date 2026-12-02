@@ -3,16 +3,25 @@ import * as THREE from 'three';
 /** Appraisal grade 0..4 (凡品 良品 珍品 绝品 孤品), see DESIGN.md §3. */
 export type FxGrade = 0 | 1 | 2 | 3 | 4;
 
-/** Grade accents from DESIGN.md §3 (sRGB hex). */
-export const GRADE_ACCENT = ['#a9b6c6', '#86d4b4', '#78a8ff', '#b991ff', '#f2c46d'] as const;
+const accents: string[] = [];
 
 export function clampGrade(grade: number): FxGrade {
   return Math.max(0, Math.min(4, Math.round(grade))) as FxGrade;
 }
 
+/** Resolve the sRGB grade accent once for the 3D effects. The CSS paint uses the same token. */
+export function gradeColor(grade: number): string {
+  const index = clampGrade(grade);
+  if (accents[index]) return accents[index];
+  if (typeof document === 'undefined') return '#ede6d6';
+  const color = getComputedStyle(document.documentElement).getPropertyValue(`--g${index}`).trim();
+  if (color) accents[index] = color;
+  return color || '#ede6d6';
+}
+
 /** Linear-RGB accent colour of a grade. */
 export function gradeAccent(grade: number, target = new THREE.Color()): THREE.Color {
-  return target.set(GRADE_ACCENT[clampGrade(grade)]);
+  return target.set(gradeColor(grade));
 }
 
 /**

@@ -1,7 +1,7 @@
 import { cssEase, DUR, motion } from '../stage/Timeline';
 import { h, icon, ICONS } from './dom';
 import { animateIn, exitMs, reducedMotion } from './motion';
-import { applyPalette, countUp, createSeal, Dial, formatNumber, GRADE_COLORS, GRADE_NAMES, stardustAmount } from './widgets';
+import { countUp, createSeal, Dial, formatNumber, GRADE_NAMES, stardustAmount } from './widgets';
 
 export type UIMode = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'inspect';
 
@@ -198,7 +198,6 @@ export class UI {
 
   constructor(root: HTMLElement, private readonly handlers: UIHandlers) {
     this.root = root;
-    applyPalette();
 
     // --- top bar ---
     const wordmark = h('div', { class: 'wordmark' }, icon(ICONS.orbit, 'orbit-mark'), h('span', { class: 'zh', text: '口袋宇宙' }));
@@ -462,7 +461,7 @@ export class UI {
   }
 
   showTitle(name: string, kind: string, grade: number): void {
-    this.titleCard.style.setProperty('--accent', GRADE_COLORS[grade] ?? 'var(--brass)');
+    this.titleCard.style.setProperty('--accent', `var(--g${grade}, var(--brass))`);
     this.titleCard.replaceChildren(h('span', { class: 'found', text: '发现新天体' }), h('span', { class: 'name body-name', text: name }), h('span', { class: 'kind', text: kind }));
     // Start from the hidden style so the entrance always plays.
     this.titleCard.classList.remove('shown');
@@ -478,7 +477,7 @@ export class UI {
   /** Fill the label; everything starts hidden and is revealed by `revealStep`. */
   showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string } = {}): void {
     this.clearRevealTimers();
-    const accent = GRADE_COLORS[v.grade] ?? 'var(--brass)';
+    const accent = `var(--g${v.grade}, var(--brass))`;
     this.label.style.setProperty('--accent', accent);
     this.root.style.setProperty('--accent', accent);
     const sealSlot = h('div', { class: 'seal-slot' });
