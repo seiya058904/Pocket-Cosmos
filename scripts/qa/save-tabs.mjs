@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { collectRejections, observePage, options, run } from './common.mjs';
+import { collectButton, museumButton, openButton, sellButton, state, waitAppraisal } from './flow.mjs';
+
+const opts = options();
+const notice = '本页进度仅保留在当前会话';
+const saveKeys = ['pocketcosmos.save', 'pocketcosmos.save.a', 'pocketcosmos.save.b', 'pocketcosmos.save.corrupt'];
+const saved = (page) => page.evaluate(() => JSON.parse(window.__pc.game.exportSave()).data);
+const disk = (page) => page.evaluate((keys) => keys.map((key) => localStorage.getItem(key)), saveKeys);
+
+async function ready(page) {
+  await page.waitForFunction(() => window.__pc && document.body.classList.contains('ready'), null, { timeout: 90_000 });
+  await page.locator('#loader').waitFor({ state: 'detached' });
+  await state(page, 'observatory');
+}
+
+async function settings(page) {
+  await page.getByRole('button', { name: '设置', exact: true }).tap();
+  return page.getByRole('dialog', { name: '设置' });
+}
+
+await run('save-tabs', opts, async ({ browser, report, out, url }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('pocketcosmos.settings')) {
+      localStorage.setItem('pocketcosmos.settings', JSON.stringify({ quickShows: true }));
+    }
+  });
+  const pages = await Promise.all([context.newPage(), context.newPage()]);
+  const start = new URL(url);
+  start.searchParams.set('quality', 'low');
+  const result = report.result = {};
+  try {
+    await Promise.all(pages.map((page) => observePage(page, report.issues, report.notes)));
+    await Promise.all(pages.map((page) => page.goto(start.href).then(() => ready(page))));
+    const roles = await Promise.all(pages.map((page) => page.evaluate(() => window.__pc.game.saveReadOnly)));
+    assert.equal(roles.filter((readOnly) => readOnly === true).length, 1, 'Two simultaneous launches have exactly one reader');
+    const reader = pages[roles.indexOf(true)];
+    const writer = pages[roles.indexOf(false)];
+    assert.ok(writer, 'One of the two pages owns the save');
+    await reader.getByRole('status').filter({ hasText: notice }).waitFor({ state: 'visible' });
+    result.singleWriterOnSimultaneousStart = true;
+
+    await writer.bringToFront();
+    await openButton(writer).tap();
+    await waitAppraisal(writer);
+    await collectButton(writer).tap();
+    await state(writer, 'museum');
+    await writer.locator('.museum-bar .back-link').tap();
+    await state(writer, 'observatory');
+    const kept = await saved(writer);
+    assert.equal(kept.collection.length, 1);
+    const shared = await disk(writer);
+
+    await reader.bringToFront();
+    await reader.reload();
+    await ready(reader);
+    assert.deepEqual(await saved(reader), kept, 'The second page starts from the latest saved progress');
+    await openButton(reader).tap();
+    await waitAppraisal(reader);
+    await sellButton(reader).tap();
+    await state(reader, 'observatory');
+    const session = await saved(reader);
+    assert.ok(session.balance > kept.balance, 'A second tab can continue its temporary session');
+    assert.deepEqual(await disk(reader), shared, 'Playing in a reader tab cannot change the shared save');
+
+    await museumButton(reader).tap();
+    await state(reader, 'museum');
+    await reader.locator('.museum-bar').getByRole('status').filter({ hasText: notice }).waitFor({ state: 'visible' });
+    await reader.screenshot({ path: join(out, 'reader-museum.png') });
+    await reader.locator('.museum-bar .back-link').tap();
+    await state(reader, 'observatory');
+    const readSettings = await settings(reader);
+    assert.equal(await readSettings.getByRole('button', { name: '导入', exact: true }).isDisabled(), true);
+    assert.equal(await readSettings.getByRole('button', { name: '重新开始', exact: true }).isDisabled(), true);
+    const [backup] = await Promise.all([
+      reader.waitForEvent('download'),
+      readSettings.getByRole('button', { name: '导出', exact: true }).tap(),
+    ]);
+    const chunks = [];
+    for await (const chunk of await backup.createReadStream()) chunks.push(chunk);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')).data, session);
+    await reader.screenshot({ path: join(out, 'reader-settings.png') });
+    result.readerPreservesAndExports = true;
+
+    await writer.bringToFront();
+    const writeSettings = await settings(writer);
+    const replacement = { ...kept, balance: kept.balance + 123 };
+    await Promise.all([
+      writer.waitForEvent('framenavigated', { predicate: (frame) => frame === writer.mainFrame() }),
+      writeSettings.locator('input[type=file]').setInputFiles({
+        name: 'save-tabs.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(replacement)),
+      }),
+    ]);
+    await ready(writer);
+    assert.equal(await writer.evaluate(() => window.__pc.game.saveReadOnly), false, 'Reload after import reacquires the lock');
+    assert.equal((await saved(writer)).balance, replacement.balance);
+    result.writerImportAndReload = true;
+
+    await writer.close();
+    await reader.reload();
+    await ready(reader);
+    const reloaded = await saved(reader);
+    assert.equal(await reader.evaluate(() => window.__pc.game.saveReadOnly), false, 'Reload after the other tab closes grants the lock');
+    assert.equal(reloaded.balance, replacement.balance);
+    assert.deepEqual(reloaded.collection, kept.collection);
+    const reset = await settings(reader);
+    await reset.getByRole('button', { name: '重新开始', exact: true }).tap();
+    await Promise.all([
+      reader.waitForEvent('framenavigated', { predicate: (frame) => frame === reader.mainFrame() }),
+      reset.getByRole('button', { name: '再点一次清空', exact: true }).tap(),
+    ]);
+    await ready(reader);
+    assert.equal(await reader.evaluate(() => window.__pc.game.saveReadOnly), false);
+    assert.equal((await saved(reader)).collection.length, 0);
+    result.handoffAndReset = true;
+    await collectRejections(reader, report.issues);
+  } finally {
+    await context.close();
+  }
+});

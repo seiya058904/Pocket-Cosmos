@@ -154,6 +154,7 @@ export class UI {
   private readonly soundBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
   private balance = 0;
+  private saveSessionNote: HTMLElement | null = null;
   private balanceTimer: (() => void) | null = null;
 
   // observatory
@@ -340,6 +341,10 @@ export class UI {
     this.setShown(this.label, mode === 'appraisal' || mode === 'inspect');
     this.setShown(this.pinsLayer, mode === 'appraisal' || mode === 'inspect');
     this.setShown(this.museumBar, mode === 'museum');
+    if (this.saveSessionNote) {
+      const header = mode === 'museum' ? this.museumBar : this.top;
+      if (this.saveSessionNote.parentElement !== header) header.append(this.saveSessionNote);
+    }
     this.setShown(this.plaquesLayer, mode === 'museum');
     this.syncMuseumChrome();
     if (mode !== 'birth') this.setSkipHint(false);
@@ -871,6 +876,11 @@ export class UI {
 
   // ---------------------------------------------------------------- settings
 
+  showReadOnlySave(): void {
+    this.saveSessionNote = h('span', { class: 'save-session-note', role: 'status', text: '本页进度仅保留在当前会话' });
+    this.top.append(this.saveSessionNote);
+  }
+
   openSettings(): void {
     // Quality rebuilds materials: never mid-sequence (the button is hidden then, this is a guard).
     if (CINEMATIC.has(this.mode)) return;
@@ -936,6 +946,7 @@ export class UI {
     };
     let confirmReset = false;
     const reset = h('button', { class: 'text-btn interactive', text: '重新开始' });
+    importBtn.disabled = file.disabled = reset.disabled = this.saveSessionNote !== null;
     reset.onclick = () => {
       if (!confirmReset) {
         confirmReset = true;
@@ -962,6 +973,7 @@ export class UI {
         reset,
       ),
       file,
+      this.saveSessionNote ? h('p', { class: 'setting-status', text: '先导出本页进度，再关闭其他游戏窗口并重新加载。' }) : null,
       importStatus,
       h('button', { class: 'btn interactive', text: '完成', onclick: () => close() }),
     );

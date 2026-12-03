@@ -4,7 +4,7 @@ import { Flow } from './stage/Flow';
 import { createFxKit } from './stage/fxKit';
 import { GameSystemsKit } from './cosmos/gameKit';
 import { createAudioKit } from './audio/audioKit';
-import type { AudioKit, FxKit, GameKit } from './stage/kits';
+import type { AudioKit, FxKit } from './stage/kits';
 import { Stage } from './stage/Stage';
 import { UI, type SettingsView, type UIHandlers } from './ui/UI';
 
@@ -113,7 +113,8 @@ const handlers: UIHandlers = {
 };
 const ui = new UI(document.getElementById('ui')!, handlers);
 // The game model loads the catalog and the local save (the loader stays up meanwhile).
-const game: GameKit = await GameSystemsKit.create();
+const game = await GameSystemsKit.create();
+if (game.saveReadOnly) ui.showReadOnlySave();
 ui.setMuted(audio.muted());
 audio.setVolumes(settings.master, settings.music, settings.sfx);
 flow = new Flow(stage, ui, game, fx, audio, settings);
@@ -145,7 +146,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 declare global {
   interface Window {
-    __pc?: { stage: Stage; ui: UI; flow: Flow; game: GameKit };
+    __pc?: { stage: Stage; ui: UI; flow: Flow; game: GameSystemsKit };
   }
 }
 window.__pc = { stage, ui, flow, game };

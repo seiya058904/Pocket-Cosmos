@@ -42,6 +42,8 @@ export interface LoadResult {
 export interface SaveStoreOptions {
   /** Storage backend; defaults to `localStorage` when usable. `null` = memory only. */
   storage?: StorageLike | null;
+  /** Read the shared save without changing it while another document holds the write lock. */
+  readOnly?: boolean;
   key?: string;
   /** Debounce for autosaves, ms. */
   debounceMs?: number;
@@ -51,6 +53,27 @@ export interface SaveStoreOptions {
 
 export const SAVE_KEY = 'pocketcosmos.save';
 const HEADER = 'PCSAVE';
+
+/** Reserve the shared save for this document before constructing the synchronous store. */
+export function acquireSaveWriter(): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const locks = globalThis.navigator?.locks;
+      if (!locks) {
+        // Browsers without Web Locks retain the exact-slot conflict checks.
+        resolve(true);
+        return;
+      }
+      void locks.request(SAVE_KEY, { ifAvailable: true }, (lock) => {
+        resolve(Boolean(lock));
+        // Keep the lock through pagehide so the final synchronous save is still protected.
+        if (lock) return new Promise<void>(() => {});
+      }).catch(() => resolve(false));
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
 /** cyrb53: a fast 53-bit string hash (hex), used as the slot checksum. */
 export function checksum(text: string): string {
@@ -174,6 +197,7 @@ export function parseSaveText(text: string, now = Date.now()): ImportResult {
 export class SaveStore {
   readonly key: string;
   private storage: StorageLike | null;
+  private readonly readOnly: boolean;
   private readonly debounceMs: number;
   private readonly now: () => number;
   private readonly handlers = new Set<(w: SaveWarning) => void>();
@@ -192,6 +216,7 @@ export class SaveStore {
   constructor(opts: SaveStoreOptions = {}) {
     this.key = opts.key ?? SAVE_KEY;
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
+    this.readOnly = opts.readOnly ?? false;
     this.debounceMs = opts.debounceMs ?? 1200;
     this.now = opts.now ?? (() => Date.now());
     if (opts.onWarning) this.handlers.add(opts.onWarning);
@@ -202,7 +227,7 @@ export class SaveStore {
 
   /** Whether saves reach persistent storage. */
   get persistent(): boolean {
-    return !!this.storage && !this.blocked;
+    return !!this.storage && !this.blocked && !this.readOnly;
   }
 
   private slotKey(s: 'a' | 'b'): string {
@@ -345,6 +370,7 @@ export class SaveStore {
 
   /** Queue an autosave (debounced), or write immediately for critical events. */
   save(data: SaveData, immediate = false): void {
+    if (this.readOnly) return;
     this.dirty = data;
     if (immediate) {
       this.flush();
@@ -365,7 +391,7 @@ export class SaveStore {
     }
     const data = this.dirty;
     if (!data) return true;
-    if (!this.storage || this.blocked || !this.storageUnchanged()) return false;
+    if (!this.storage || this.readOnly || this.blocked || !this.storageUnchanged()) return false;
     this.dirty = null;
     data.updatedAt = this.now();
     const json = JSON.stringify(data);
@@ -426,6 +452,7 @@ export class SaveStore {
   }
 
   private write(key: string, value: string): boolean {
+    if (this.readOnly) return false;
     try {
       this.storage!.setItem(key, value);
       return true;
@@ -436,7 +463,7 @@ export class SaveStore {
 
   /** Remove every stored copy (reset). */
   clear(): void {
-    if (this.storage && (this.blocked || !this.storageUnchanged())) return;
+    if (this.readOnly || (this.storage && (this.blocked || !this.storageUnchanged()))) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.dirty = null;

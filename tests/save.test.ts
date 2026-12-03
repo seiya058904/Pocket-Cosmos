@@ -4,7 +4,7 @@ import { appraise } from '../src/cosmos/appraisal';
 import { Game } from '../src/cosmos/game';
 import { GameSystemsKit } from '../src/cosmos/gameKit';
 import { newSave, SAVE_VERSION } from '../src/save/schema';
-import { MemoryStorage, SAVE_KEY, SaveStore, decodeSlot, encodeSlot, parseSaveText } from '../src/save/store';
+import { acquireSaveWriter, MemoryStorage, SAVE_KEY, SaveStore, decodeSlot, encodeSlot, parseSaveText } from '../src/save/store';
 import type { SaveV1 } from '../src/save/migrate';
 import { stubCatalog, stubFeatures } from './helpers';
 
@@ -178,6 +178,45 @@ test('a stale store refuses to replace a newer save or clear it', () => {
   assert.deepEqual(warnings, ['conflict']);
   assert.deepEqual(storage.keys().map((key) => [key, storage.getItem(key)]), before);
   assert.equal(new SaveStore({ storage }).load().data?.balance, 120);
+});
+
+test('a read-only store can recover a save without writing or removing shared data', () => {
+  const storage = new MemoryStorage();
+  const current = newSave(7, 1, [3, 0, 0, 0], 120);
+  storage.setItem(`${SAVE_KEY}.a`, encodeSlot(JSON.stringify(current), 1));
+  storage.setItem(`${SAVE_KEY}.b`, 'damaged');
+  storage.setItem(SAVE_KEY, JSON.stringify({ slot: 'b', seq: 2 }));
+  storage.setItem(`${SAVE_KEY}.corrupt`, 'existing backup');
+  const snapshot = () => storage.keys().map((key) => [key, storage.getItem(key)]);
+  const before = snapshot();
+  const store = new SaveStore({ storage, readOnly: true, onWarning: quiet });
+  const player = new Game({ catalog, store });
+  assert.equal(player.balance, current.balance);
+  assert.equal(player.loadInfo?.recovered, true);
+  assert.equal(player.persistent, false);
+
+  player.openPod(0);
+  player.flush();
+  assert.equal(player.importSave(JSON.stringify(current)).ok, false);
+  assert.equal(player.reset(), false);
+  assert.ok(parseSaveText(player.exportSave()).ok);
+  store.clear();
+  assert.deepEqual(snapshot(), before);
+});
+
+test('an unavailable lock API keeps compatibility, but a failed request cannot grant write access', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  assert.equal(await acquireSaveWriter(), true);
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { locks: { request: () => Promise.reject(new Error('lock denied')) } },
+  });
+  assert.equal(await acquireSaveWriter(), false);
 });
 
 test('a store detects a same-sequence slot replacement', () => {

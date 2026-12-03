@@ -1,6 +1,6 @@
 import type { CodexPage, CollectionEntry, GameKit, PendingBody } from '../stage/kits';
 import type { AppraisalView, PodTierView } from '../ui/UI';
-import { SaveStore } from '../save/store';
+import { acquireSaveWriter, SaveStore } from '../save/store';
 import type { CollectionItem } from '../save/schema';
 import type { Appraisal } from './appraisal';
 import { loadCatalog, type Catalog } from './catalog';
@@ -65,7 +65,7 @@ export class GameSystemsKit implements GameKit {
   readonly game: Game;
   private notices: string[] = [];
 
-  constructor(game: Game) {
+  constructor(game: Game, readonly saveReadOnly = false) {
     this.game = game;
     for (const w of game.warnings) this.notices.push(w.message);
     game.on('warning', (w) => this.notices.push(w.message));
@@ -81,10 +81,13 @@ export class GameSystemsKit implements GameKit {
   /** Load the catalog and the local save, request persistent storage, flush on page hide. */
   static async create(): Promise<GameSystemsKit> {
     const catalog = await loadCatalog();
-    const store = new SaveStore();
-    store.attachLifecycle();
-    void store.requestPersistence();
-    return new GameSystemsKit(new Game({ catalog, store }));
+    const saveReadOnly = !(await acquireSaveWriter());
+    const store = new SaveStore({ readOnly: saveReadOnly });
+    if (!saveReadOnly) {
+      store.attachLifecycle();
+      void store.requestPersistence();
+    }
+    return new GameSystemsKit(new Game({ catalog, store }), saveReadOnly);
   }
 
   balance(): number {
