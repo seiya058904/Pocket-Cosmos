@@ -193,7 +193,7 @@ test('nominal terrain success with an incomplete mesh uses the existing fallback
   assert.equal(service.pendingCount, 0);
 });
 
-test('nominal terrain success with a mismatched prop buffer uses the existing fallback', async (t) => {
+test('malformed prop buffers, kinds and villages recover through the worker fallback', async (t) => {
   const workers = installFakeWorker(t);
   const service = new TerrainService(1);
   t.after(() => service.dispose());
@@ -206,11 +206,21 @@ test('nominal terrain success with a mismatched prop buffer uses the existing fa
   worker.onmessage?.({ data: result });
   assert.equal((await good).props, placement);
 
-  const damaged = service.generate(shape, request);
   const [first, ...other] = placement.sets;
-  const props = { ...placement, sets: [{ ...first, positions: new Float32Array(first.positions.length + 1) }, ...other] };
-  worker.onmessage?.({ data: { ...result, id: worker.jobs[1].id, props } });
-  assert.deepEqual((await damaged).props, placement);
-  assert.equal(worker.terminated, true);
-  assert.equal(service.pendingCount, 0);
+  const malformed = [
+    { ...placement, sets: [{ ...first, positions: new Float32Array(first.positions.length + 1) }, ...other] },
+    { ...placement, sets: [{ ...first, kind: 'toString' }, ...other] },
+    { ...placement, villages: [null] },
+    { ...placement, villages: [{ dir: [1, 0], radius: 0.05 }] },
+  ];
+  for (const props of malformed) {
+    const retry = new TerrainService(1);
+    t.after(() => retry.dispose());
+    const retryWorker = workers.at(-1)!;
+    const damaged = retry.generate(shape, request);
+    retryWorker.onmessage?.({ data: { ...result, id: retryWorker.jobs[0].id, props: props as TerrainJobResult['props'] } });
+    assert.deepEqual((await damaged).props, placement);
+    assert.equal(retryWorker.terminated, true);
+    assert.equal(retry.pendingCount, 0);
+  }
 });

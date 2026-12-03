@@ -1,7 +1,7 @@
 import type { MeshData, MoonResult, TerrainResult } from '../../planet/generator';
 import type { Landmarks } from '../../planet/landmarks';
 import type { ShapeParams } from '../../planet/params';
-import type { PropPlacement, PropSet } from '../../planet/props';
+import { PROP_VARIANTS, type PropPlacement, type PropSet } from '../../planet/props';
 import type { TerrainJob, TerrainJobResult } from './terrainWorker';
 
 export interface TerrainRequest {
@@ -52,7 +52,8 @@ function completeMesh(mesh: MeshData | undefined): boolean {
 }
 
 function completePropSet(set: PropSet): boolean {
-  if (typeof set?.kind !== 'string' || !Number.isSafeInteger(set.count) || set.count < 0) return false;
+  if (typeof set?.kind !== 'string' || !Object.hasOwn(PROP_VARIANTS, set.kind)
+    || !Number.isSafeInteger(set.count) || set.count < 0) return false;
   const { count } = set;
   return [set.positions, set.ups, set.forwards, set.colors, set.colors2]
     .every((buffer) => buffer instanceof Float32Array && buffer.length === count * 3)
@@ -71,8 +72,13 @@ function completeResult(job: TerrainJob, result: TerrainJobResult): boolean {
       if (!field || field.size !== size || !Array.isArray(field.faces) || field.faces.length !== 6
         || !field.faces.every((face) => face instanceof Uint16Array && face.length === size * size * 2)) return false;
     }
-    if (job.props && (!Array.isArray(result.props?.sets) || !result.props.sets.every(completePropSet)
-      || !Array.isArray(result.props.villages))) return false;
+    if (job.props) {
+      const props = result.props;
+      if (!Array.isArray(props?.sets) || !props.sets.every(completePropSet)
+        || !Array.isArray(props.villages) || !props.villages.every((village) =>
+          Array.isArray(village?.dir) && village.dir.length === 3 && village.dir.every(Number.isFinite)
+          && Number.isFinite(village.radius) && village.radius > 0)) return false;
+    }
   }
   return !job.moons || (Array.isArray(result.moons) && result.moons.length === job.shape.moons
     && result.moons.every((moon) => completeMesh(moon?.mesh)));
