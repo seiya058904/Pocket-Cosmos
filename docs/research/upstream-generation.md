@@ -1072,7 +1072,7 @@ For Pocket Cosmos, a short code of `{version, seed, typeId}` with all parameters
 
 ## Appendix: benchmark harness (scratch; may be cleared)
 
-Folder: `C:/Users/lenovo/AppData/Local/Temp/claude/11ef2edca5f5881f/2302ddfd-ea07-4569-90d1-67a71daeb291/scratchpad/bench-gen/`
+Folder used for the original run: `bench-gen/` in the temporary research workspace.
 
 | Script | What it does |
 |---|---|

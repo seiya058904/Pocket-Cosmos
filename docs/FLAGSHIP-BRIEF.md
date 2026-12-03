@@ -1,6 +1,6 @@
 # Pocket Cosmos — flagship iteration: shared brief for every workstream
 
-Project: `D:/xia zai/AI project/Project in Iteration/Pocket cosmos` (TypeScript strict + Three.js r186 + Vite 8).
+Project: Pocket Cosmos (strict TypeScript, Three.js r186 and Vite 8).
 Read first: `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/STATUS.md` (and `docs/FX.md` / `docs/research/` when relevant).
 See [HANDOFF.md](HANDOFF.md) for the implementation checkpoint and the original approved brief.
 

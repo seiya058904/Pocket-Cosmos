@@ -64,4 +64,4 @@ location of the local QA evidence. The original WIP is preserved for comparison.
 candidate includes the four mechanical guards, the revised specimen materials and UI motion,
 and the portable browser QA workflow.
 
-Still open from before: before sharing, confirm reuse permission with the Tiny Planet author (see `NOTICE.md`).
+The Tiny Planet author has granted permission to publish Pocket Cosmos. See [NOTICE.md](../NOTICE.md).

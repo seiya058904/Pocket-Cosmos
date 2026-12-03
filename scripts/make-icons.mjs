@@ -1,18 +1,14 @@
 // Renders the Pocket Cosmos app icons (a tiny world in a glass orb on a brass orbit) to
 // public/icons/ with headless Chromium. Usage: node scripts/make-icons.mjs
-// Requires playwright-core (resolved from the globally installed @playwright/cli by default;
-// override with PLAYWRIGHT_CORE=<path to playwright-core>).
-import { createRequire } from 'node:module';
+// Uses the same Playwright and Chromium configuration as scripts/qa/README.md.
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { launch } from './qa/common.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'icons');
 mkdirSync(out, { recursive: true });
-const require = createRequire(import.meta.url);
-const pwPath = process.env.PLAYWRIGHT_CORE ?? 'C:/Users/lenovo/AppData/Roaming/npm/node_modules/@playwright/cli/node_modules/playwright-core';
-const { chromium } = require(pwPath);
 
 /** @param {number} inset fraction of the canvas kept clear around the art (maskable safe zone) */
 function svg(inset) {
@@ -50,7 +46,7 @@ const targets = [
   ['icon-maskable-512.png', 512, 0.1],
 ];
 
-const browser = await chromium.launch({ headless: true });
+const browser = await launch('smoke');
 for (const [name, size, inset] of targets) {
   const page = await browser.newPage({ viewport: { width: size, height: size } });
   await page.setContent(`<html><body style="margin:0">${svg(inset).replace('<svg ', `<svg width="${size}" height="${size}" `)}</body></html>`);
