@@ -34,6 +34,13 @@ interface Pending {
   reject: (e: Error) => void;
 }
 
+interface Running {
+  item: Pending;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+const TERRAIN_WORKER_TIMEOUT = 30_000;
+
 /**
  * A small pool of terrain workers with a priority queue and promise-based results. Falls back to
  * generating on the main thread when workers are unavailable.
@@ -42,7 +49,7 @@ export class TerrainService {
   private readonly workers: Worker[] = [];
   private readonly idle: Worker[] = [];
   private readonly queue: Pending[] = [];
-  private readonly running = new Map<Worker, Pending>();
+  private readonly running = new Map<Worker, Running>();
   private mainThreadJob: Pending | null = null;
   private nextId = 1;
   private disposed = false;
@@ -108,7 +115,8 @@ export class TerrainService {
     while (this.idle.length > 0 && this.queue.length > 0) {
       const w = this.idle.pop()!;
       const item = this.queue.shift()!;
-      this.running.set(w, item);
+      const timeout = setTimeout(() => this.onWorkerError(w, 'Terrain worker timed out'), TERRAIN_WORKER_TIMEOUT);
+      this.running.set(w, { item, timeout });
       try {
         w.postMessage(item.job);
       } catch (err) {
@@ -125,8 +133,19 @@ export class TerrainService {
   }
 
   private onResult(w: Worker, res: TerrainJobResult): void {
-    const item = this.running.get(w);
-    if (!item || item.job.id !== res.id) return; // Late or duplicate result from a previous job.
+    const running = this.running.get(w);
+    if (!running) return;
+    if (!res || !Number.isInteger(res.id) || typeof res.ok !== 'boolean' || !Number.isFinite(res.ms)) {
+      this.onWorkerError(w, 'Invalid terrain worker response');
+      return;
+    }
+    const { item, timeout } = running;
+    if (item.job.id !== res.id) return; // Late or duplicate result from a previous job.
+    if (res.ok && ((item.job.terrain && !res.terrain) || (item.job.moons && !Array.isArray(res.moons)))) {
+      this.onWorkerError(w, 'Incomplete terrain worker response');
+      return;
+    }
+    clearTimeout(timeout);
     this.running.delete(w);
     this.idle.push(w);
     this.complete(item, res);
@@ -137,12 +156,13 @@ export class TerrainService {
     if (!this.workers.includes(w)) return;
     console.warn('Terrain worker failed; switching to main-thread generation', err);
     this.stopWorkers();
-    for (const item of this.running.values()) this.enqueue(item);
+    for (const { item } of this.running.values()) this.enqueue(item);
     this.running.clear();
     this.pump();
   }
 
   private stopWorkers(): void {
+    for (const { timeout } of this.running.values()) clearTimeout(timeout);
     for (const w of this.workers) {
       w.onmessage = null;
       w.onerror = null;
@@ -174,7 +194,8 @@ export class TerrainService {
     if (this.disposed) return;
     this.disposed = true;
     this.stopWorkers();
-    for (const item of [...this.queue, ...this.running.values()]) item.reject(new Error('disposed'));
+    for (const item of this.queue) item.reject(new Error('disposed'));
+    for (const { item } of this.running.values()) item.reject(new Error('disposed'));
     this.mainThreadJob?.reject(new Error('disposed'));
     this.mainThreadJob = null;
     this.queue.length = 0;

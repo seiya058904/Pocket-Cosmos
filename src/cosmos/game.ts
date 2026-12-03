@@ -4,6 +4,7 @@ import { newSave, type CollectionItem, type HistoryEntry, type PendingDiscovery,
 import { exportSaveText, parseSaveText, type LoadResult, type SaveStore, type SaveWarning } from '../save/store';
 import { appraise, type Appraisal } from './appraisal';
 import type { Catalog } from './catalog';
+import { recoverSavedRenders } from './recoverRender';
 import {
   CODEX_ARCHETYPE_MILESTONES,
   CODEX_TRAIT_MILESTONES,
@@ -119,6 +120,7 @@ export class Game {
     this.autoClaim = opts.autoClaim ?? false;
     this.loadInfo = this.store ? this.store.load() : null;
     this.data = this.loadInfo?.data ?? this.fresh();
+    if (this.loadInfo?.data) recoverSavedRenders(this.catalog, this.data, this.loadInfo.repairs);
     this.store?.onWarning((w) => {
       this.warnings.push(w);
       this.emit('warning', w);
@@ -577,6 +579,7 @@ export class Game {
   importSave(text: string): { ok: true; repairs: string[] } | { ok: false; error: string } {
     const r = parseSaveText(text, this.now());
     if (!r.ok) return r;
+    recoverSavedRenders(this.catalog, r.data, r.repairs);
     if (this.store && !this.store.replace(r.data)) return { ok: false, error: 'storage' };
     const before = this.data.balance;
     this.data = r.data;

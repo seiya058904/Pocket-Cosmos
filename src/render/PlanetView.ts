@@ -18,7 +18,7 @@ import { acquireTerrainMicroTexture } from './materials/microTexture';
 import { createOceanMaterial } from './materials/ocean';
 import { createPropMaterial, createPropShadowMaterial } from './materials/props';
 import { createRingGeometry, createRingMaterial } from './materials/rings';
-import { createTerrainMaterial } from './materials/terrain';
+import { createTerrainMaterial, SPECIMEN_SURFACES } from './materials/terrain';
 import { cloudPuffGeometry, orbitalSegmentGeometry, propGeometry, propMatrix, satelliteGeometry, shadowGeometry } from './propGeometry';
 import type { QualityDefines } from './quality';
 import { SHADOW_LAYER, SunShadow } from './SunShadow';
@@ -840,6 +840,7 @@ export class PlanetView {
       this.biomeTex.needsUpdate = true;
     }
     const tu = this.terrainMat.uniforms;
+    tu.uSpecimenSurface.value = SPECIMEN_SURFACES.get(p.preset) ?? 0;
     tu.uMareBasins.value = p.mareBasins ?? 0;
     tu.uGlacialRelief.value = p.glacialRelief ?? 0;
     tu.uAlienFlora.value = p.preset === 'xeno' ? p.alienFlora : 0;

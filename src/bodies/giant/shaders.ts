@@ -362,6 +362,8 @@ void main() {
   // Screen-space bump from the cloud-height field: storms and zones read in relief close up.
   // It fades out at small sizes, where per-pixel derivatives would only add shimmer.
   float relief = uRelief * (1.0 - smoothstep(0.012, 0.04, fp));
+  // Ice belts read as smooth haze. Strong derivative normals turn narrow veils into a comb.
+  if (uPolarCap > 0.0) relief *= 0.22;
   vec3 Nb = N;
   if (uRelief > 0.0) {
     vec3 dpx = dFdx(vWorldPos);

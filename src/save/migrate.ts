@@ -172,6 +172,15 @@ export function isBodySpec(x: unknown): x is BodySpec {
   );
 }
 
+function storedBodySpec(value: unknown): BodySpec | null {
+  if (isBodySpec(value)) return value;
+  if (isObj(value) && !isObj(value.render) && FAMILIES.includes(value.family as BodyFamily)) {
+    const spec = { ...value, render: {} };
+    if (isBodySpec(spec)) return spec;
+  }
+  return null;
+}
+
 function isSavedValue(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
@@ -297,11 +306,11 @@ export function repairSave(input: unknown, now = Date.now(), freshSeed: () => nu
   const collection: CollectionItem[] = [];
   const ids = new Set<string>();
   for (const it of Array.isArray(r.collection) ? r.collection : []) {
-    if (!isObj(it) || !isBodySpec(it.spec)) {
+    const spec = isObj(it) ? storedBodySpec(it.spec) : null;
+    if (!isObj(it) || !spec) {
       note('dropped an unreadable museum item');
       continue;
     }
-    const spec = it.spec;
     if (ids.has(spec.id)) {
       note(`dropped duplicate museum item ${spec.id}`);
       continue;
@@ -327,18 +336,19 @@ export function repairSave(input: unknown, now = Date.now(), freshSeed: () => nu
   let pending: PendingDiscovery | null = null;
   if (isObj(r.pending)) {
     const p = r.pending;
-    if (isBodySpec(p.spec) && !ids.has(p.spec.id)) {
+    const spec = storedBodySpec(p.spec);
+    if (spec && !ids.has(spec.id)) {
       let appraisal: Appraisal | null = null;
       if (isAppraisal(p.appraisal)) appraisal = p.appraisal;
       else if (isObj(p.appraisal) && isSavedValue(p.appraisal.value)) {
-        appraisal = salvageAppraisal(p.spec, p.appraisal, toTier(p.tier));
+        appraisal = salvageAppraisal(spec, p.appraisal, toTier(p.tier));
         note('pending appraisal repaired');
       } else if (p.appraisal) note('pending appraisal discarded (will be redone)');
       pending = {
-        id: p.spec.id,
+        id: spec.id,
         index: int(p.index, 0),
         tier: toTier(p.tier),
-        spec: p.spec,
+        spec,
         openedAt: num(p.openedAt, now),
         pityForced: p.pityForced === true,
         paid: p.paid === 'stardust' ? 'stardust' : 'pod',

@@ -9,6 +9,15 @@ import { NOISE_GLSL } from '../shaders/noise';
 import { HEIGHT_FIELD_GLSL } from '../shaders/heightField';
 import type { QualityDefines } from '../quality';
 
+const VERDANT_SURFACE = 1;
+const GLACIER_SURFACE = 2;
+const CRYSTAL_SURFACE = 3;
+const DESERT_SURFACE = 4;
+export const SPECIMEN_SURFACES: ReadonlyMap<string, number> = new Map([
+  ['verdant', VERDANT_SURFACE], ['glacier', GLACIER_SURFACE],
+  ['crystal', CRYSTAL_SURFACE], ['desert', DESERT_SURFACE],
+]);
+
 const VERT = /* glsl */ `
 attribute vec4 aData;
 attribute float aAO;
@@ -62,6 +71,7 @@ float materialGrain(vec3 dir, float layer) {
 uniform float uLapse;
 uniform float uMareBasins;
 uniform float uGlacialRelief;
+uniform int uSpecimenSurface;
 uniform float uAlienFlora;
 uniform vec3 uSnowColor;
 uniform vec3 uRockColor;
@@ -340,6 +350,18 @@ void main() {
 
   // --- Pocket Cosmos surface features (each skipped when its amount is 0) ---
   if (!underwater) {
+    if (uSpecimenSurface == ${VERDANT_SURFACE}) {
+      // Humid, gentle slopes keep living forest patches even on the copper autumn worlds.
+      float canopy = smoothstep(0.20, 0.52, moist + 0.08 * n1) * smoothstep(0.23, 0.44, temp);
+      vec3 forest = albedo * vec3(0.48, 0.68, 0.42) + vec3(0.012, 0.064, 0.019);
+      albedo = mix(albedo, forest, canopy * (1.0 - rockAmt) * 0.76);
+    }
+    if (uSpecimenSurface == ${GLACIER_SURFACE}) {
+      // Frost shelves connect the white caps to cold exposed rock and leave warm valleys visible.
+      float shelf = (1.0 - smoothstep(uSnowLine - 0.01, uSnowLine + 0.16, temp + nd * 0.045)) * (1.0 - 0.62 * rockAmt);
+      snow = max(snow, shelf * 0.88);
+      albedo = mix(albedo, albedo * vec3(0.55, 0.77, 0.95) + vec3(0.014, 0.029, 0.045), 0.68);
+    }
     if (uDunes > 0.0) {
       float sandy = smoothstep(0.5, 0.64, temp) * (1.0 - smoothstep(0.16, 0.36, moist)) * (1.0 - rockAmt) * (1.0 - snow) * uDunes;
       if (sandy > 0.01) {
@@ -355,11 +377,15 @@ void main() {
       }
     }
     if (uCrystal > 0.0) {
+      bool gemstone = uSpecimenSurface == ${CRYSTAL_SURFACE};
+      if (gemstone) snow *= 0.24;
       crystalAmt = uCrystal * (0.5 + 0.5 * max(rockAmt, smoothstep(0.04, 0.25, landElev))) * (1.0 - snow * 0.6);
+      if (gemstone) crystalAmt = max(crystalAmt, 0.56 + 0.18 * rockAmt);
+      if (uSpecimenSurface == ${DESERT_SURFACE}) crystalAmt *= 0.52; // Crystal outcrops remain distinct against desert sand.
       vec3 cid;
-      vec2 vd = voronoi3(dir * uDetailFreq * 0.42 + uSeedOffset * 0.05, cid);
+      vec2 vd = voronoi3(dir * uDetailFreq * (gemstone ? 0.27 : 0.42) + uSeedOffset * 0.05, cid);
       vec3 hc = hash33(cid + 7.0);
-      vec3 facet = uCrystalColor * (0.3 + 1.0 * hc.x);
+      vec3 facet = uCrystalColor * (gemstone ? 0.18 + 0.76 * hc.x : 0.3 + hc.x);
       facet = mix(facet, facet.gbr, hc.y * 0.3);
       // Dark seams between facets.
       facet *= 0.55 + 0.45 * smoothstep(0.0, 0.2, vd.y - vd.x);
@@ -633,6 +659,7 @@ export function createTerrainMaterial(
     uLapse: { value: 0.45 },
     uMareBasins: { value: 0 },
     uGlacialRelief: { value: 0 },
+    uSpecimenSurface: { value: 0 },
     uAlienFlora: { value: 0 },
     uSnowColor: { value: new THREE.Color() },
     uRockColor: { value: new THREE.Color() },

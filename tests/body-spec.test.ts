@@ -3,6 +3,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { FAMILIES, loadAllFamilies } from '../src/cosmos/archetypes';
+import { appraise } from '../src/cosmos/appraisal';
+import { loadCatalog } from '../src/cosmos/catalog';
+import { Game } from '../src/cosmos/game';
+import { newSave, type CollectionItem } from '../src/save/schema';
+import { exportSaveText, MemoryStorage, SaveStore } from '../src/save/store';
 import { buildSpec } from '../src/cosmos/buildSpec';
 import type { BodyFeatures } from '../src/cosmos/features';
 import { GRADES, type BodySpec } from '../src/cosmos/spec';
@@ -52,4 +57,57 @@ test('every archetype builds a finite, deterministic, serializable specification
       assert.deepEqual(await family.measure(copy), features, spec.id);
     }
   }
+});
+
+test('imports recover missing non-terrestrial renders while retaining identity and appraisal', async () => {
+  const catalog = await loadCatalog();
+  const legacy = golden.bodies.filter(({ spec }) => spec.family !== 'terrestrial');
+  const collection = legacy.map(({ spec, measure }, index) => ({
+    id: spec.id,
+    index,
+    spec,
+    appraisal: appraise(spec, measure, catalog.traitsOf(spec.family)),
+    tier: 0,
+    acquiredAt: 2,
+    discoveredAt: 1,
+  } satisfies CollectionItem));
+  const storage = new MemoryStorage();
+  const makeGame = () => new Game({ catalog, store: new SaveStore({ storage, onWarning: () => {} }) });
+  const g = makeGame();
+  const baseline = newSave(7, 1, [3, 0, 0, 0], 0);
+  const intact = { ...baseline, collection };
+  assert.ok(g.importSave(exportSaveText(intact)).ok);
+  assert.deepEqual(makeGame().museum.map((item) => item.spec), collection.map((item) => item.spec));
+
+  const broken = { ...baseline, collection: collection.map((item) => ({ ...item, spec: { ...item.spec, render: {} } })) };
+  const result = g.importSave(exportSaveText(broken));
+  assert.ok(result.ok);
+  assert.equal(result.repairs.filter((repair) => repair.startsWith('render restored')).length, collection.length);
+  const restored = new Map(makeGame().museum.map((item) => [item.id, item]));
+  for (const item of collection) {
+    const actual = restored.get(item.id);
+    const archetype = catalog.archetype(item.spec.archetype);
+    assert.ok(actual && archetype);
+    assert.deepEqual(actual.appraisal, item.appraisal, item.id);
+    assert.deepEqual(actual.spec, {
+      ...item.spec,
+      render: archetype.build(item.spec.seed, item.spec.grade).render,
+    }, item.id);
+  }
+
+  const jovian = collection.find((item) => item.spec.archetype === 'jovian')!;
+  const v1 = {
+    version: 1,
+    seed: 8,
+    stardust: 72,
+    pods: { near: 2 },
+    discovered: 5,
+    pending: { tier: 0, at: 1, spec: { ...jovian.spec, render: null }, appraisal: jovian.appraisal },
+    museum: [],
+  };
+  assert.ok(g.importSave(JSON.stringify(v1)).ok);
+  const pending = makeGame().pending;
+  assert.ok(pending);
+  assert.deepEqual(pending.appraisal, jovian.appraisal);
+  assert.deepEqual(pending.spec, restored.get(jovian.id)?.spec);
 });

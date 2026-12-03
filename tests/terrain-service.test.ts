@@ -144,3 +144,34 @@ test('fallback honors cancellation before generation begins', async () => {
   await assert.rejects(service.generate(shape, { terrain: false, token }), /cancelled/);
   service.dispose();
 });
+
+test('malformed worker replies drain live jobs through fallback', async (t) => {
+  const workers = installFakeWorker(t);
+  const service = new TerrainService(2);
+  t.after(() => service.dispose());
+  const first = service.generate(shape, { terrain: false });
+  const second = service.generate(shape, { terrain: false });
+  const queued = service.generate(shape, { terrain: false, priority: 10 });
+  workers[0].onmessage?.({ data: null as unknown as TerrainJobResult });
+  await Promise.all([first, second, queued]);
+  assert.ok(workers.every((worker) => worker.terminated));
+  assert.equal(service.pendingCount, 0);
+});
+
+test('a silent worker hits its own deadline and completed jobs clear theirs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const workers = installFakeWorker(t);
+  const service = new TerrainService(1);
+  t.after(() => service.dispose());
+  const first = service.generate(shape, { terrain: false });
+  workers[0].finish(0);
+  await first;
+  t.mock.timers.tick(25_000);
+  const silent = service.generate(shape, { terrain: false });
+  t.mock.timers.tick(5_000);
+  assert.equal(workers[0].terminated, false);
+  t.mock.timers.tick(25_000);
+  await silent;
+  assert.equal(workers[0].terminated, true);
+  assert.equal(service.pendingCount, 0);
+});

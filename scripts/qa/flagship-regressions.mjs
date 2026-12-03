@@ -50,6 +50,8 @@ const scenarios = {
 
     const broken = structuredClone(before);
     broken.collection[0].appraisal.minerals = {};
+    const recoverCollectionRender = broken.collection[0].spec.family !== 'terrestrial';
+    if (recoverCollectionRender) broken.collection[0].spec.render = {};
     await importAndReload(page, await settings(page), broken);
     const repaired = await saved(page);
     assert.equal(repaired.collection.length, before.collection.length);
@@ -57,14 +59,27 @@ const scenarios = {
     assert.ok(Array.isArray(repaired.collection[0].appraisal.minerals.resources));
     assert.equal((await snapshot(page)).count, before.collection.length);
     result.malformedAppraisalRecovered = true;
+    if (recoverCollectionRender) {
+      assert.equal(repaired.collection[0].spec.id, before.collection[0].spec.id);
+      assert.ok(Object.keys(repaired.collection[0].spec.render).length > 0);
+      result.missingCollectionRenderRecovered = true;
+    }
 
     await openButton(page).click();
     await waitAppraisal(page);
     const zeroSale = await saved(page);
+    const recoverRender = zeroSale.pending.spec.family !== 'terrestrial';
+    if (recoverRender) zeroSale.pending.spec.render = {};
     zeroSale.pending.appraisal.value = 0;
     zeroSale.pending.appraisal.breakdown.total = 0;
     await importAndReload(page, await settings(page), zeroSale);
     await waitAppraisal(page);
+    if (recoverRender) {
+      const reloaded = (await saved(page)).pending;
+      assert.equal(reloaded.id, zeroSale.pending.id);
+      assert.ok(Object.keys(reloaded.spec.render).length > 0);
+      result.missingRenderRecovered = true;
+    }
     await sellButton(page).click();
     await state(page, 'observatory', 12_000);
     const after = await saved(page);

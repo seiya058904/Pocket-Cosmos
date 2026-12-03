@@ -861,7 +861,7 @@ export class Flow {
 
   private museumInsets(): void {
     const height = window.innerHeight;
-    const bottom = window.innerWidth > height ? Math.min(height * 0.20, Math.max(0, (570 - height) * 0.55)) : 0;
+    const bottom = window.innerWidth > height ? Math.min(height * 0.27, Math.max(0, (570 - height) * 0.62)) : 0;
     this.stage.setViewInsets(0, bottom);
   }
 
