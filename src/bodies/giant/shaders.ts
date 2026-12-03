@@ -143,6 +143,9 @@ float flowNoise(vec3 q, vec3 off, float fp, out float lo) {
   lo = 0.0;
   float amp = 0.5;
   float freq = uNoiseScale * sqrt(uStretch) * fp;
+  // The compressed ice bands need the true footprint after latitude stretch and wind warping.
+  // The isotropic estimate misses the high frequencies at an oblique limb.
+  if (uPolarCap > 0.0) freq = max(freq, length(fwidth(s)));
   for (int i = 0; i < OCTAVES; i++) {
     sum += amp * (1.0 - smoothstep(0.25, 0.6, freq)) * snoise(s);
     if (i == 1) lo = sum;

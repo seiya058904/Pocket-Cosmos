@@ -134,11 +134,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasSaveIdentity(doc: unknown): boolean {
   if (!isRecord(doc) || !Number.isInteger(doc.version)) return false;
-  if (doc.app === SAVE_APP) return true;
-  // Prototype saves predate the app marker. Require their identifying layout before replacement.
-  return doc.app === undefined && doc.version === 1
-    && Number.isFinite(doc.seed) && Number.isFinite(doc.stardust) && Number.isFinite(doc.discovered)
-    && isRecord(doc.pods) && Array.isArray(doc.museum);
+  if (doc.version === 1) {
+    // Prototype saves predate the app marker. Require the original layout before replacement.
+    return (doc.app === undefined || doc.app === SAVE_APP)
+      && Number.isFinite(doc.seed) && Number.isFinite(doc.stardust) && Number.isFinite(doc.discovered)
+      && isRecord(doc.pods) && Array.isArray(doc.museum);
+  }
+  if (doc.app !== SAVE_APP) return false;
+  if (doc.version !== SAVE_VERSION) return true; // Let the migrator report an unsupported version.
+  // Repair damaged values after identifying the document. A truncated header can't replace a save.
+  return 'masterSeed' in doc && 'balance' in doc && Array.isArray(doc.pods)
+    && 'pending' in doc && Array.isArray(doc.collection) && Array.isArray(doc.history);
 }
 
 /** Read a backup (export envelope, a raw save document, or a copied storage slot). */
@@ -310,11 +316,17 @@ export class SaveStore {
       break;
     }
     if (!res.data && anyStored) {
-      res.warnings.push({ code: 'corrupt', message: '存档已损坏，已开始新的进度（原数据已备份）' });
-      this.backupCorrupt(slots.map((x) => x.text));
+      const backedUp = this.backupCorrupt(slots.map((x) => x.text));
+      if (!backedUp) this.blocked = true;
+      res.warnings.push({ code: 'corrupt', message: backedUp
+        ? '存档已损坏，已开始新的进度（原数据已备份）'
+        : '存档已损坏，原数据仍保留。本次进度可手动导出' });
     } else if (res.recovered) {
-      this.backupCorrupt(slots.filter((x) => !x.dec.ok).map((x) => x.text));
-      res.warnings.push({ code: 'recovered', message: '最新存档损坏，已从备份恢复', detail: slots.map((x) => `${x.s}: ${x.dec.ok ? 'ok' : x.dec.reason}`) });
+      const backedUp = this.backupCorrupt(slots.filter((x) => x.s !== res.slot).map((x) => x.text));
+      if (!backedUp) this.blocked = true;
+      res.warnings.push({ code: 'recovered', message: backedUp
+        ? '最新存档损坏，已从备份恢复'
+        : '已恢复旧进度，损坏的存档仍保留。本次进度可手动导出', detail: slots.map((x) => `${x.s}: ${x.dec.ok ? 'ok' : x.dec.reason}`) });
     }
     if (res.repairs.length > 0) res.warnings.push({ code: 'repaired', message: '存档已自动修复', detail: res.repairs });
     this.reportAll(res.warnings);
@@ -326,14 +338,9 @@ export class SaveStore {
   }
 
   /** Keep unreadable slots aside instead of overwriting the only copy of someone's progress. */
-  private backupCorrupt(texts: Array<string | null>): void {
+  private backupCorrupt(texts: Array<string | null>): boolean {
     const kept = texts.filter((t): t is string => t !== null);
-    if (kept.length === 0 || !this.storage) return;
-    try {
-      this.storage.setItem(`${this.key}.corrupt`, JSON.stringify({ at: this.now(), slots: kept }));
-    } catch {
-      // no room for the backup; nothing more we can do
-    }
+    return kept.length === 0 || this.write(`${this.key}.corrupt`, JSON.stringify({ at: this.now(), slots: kept }));
   }
 
   /** Queue an autosave (debounced), or write immediately for critical events. */
@@ -368,15 +375,19 @@ export class SaveStore {
     if (!this.write(this.slotKey(target), text)) {
       this.dirty = data;
       if (!this.storageUnchanged()) return false;
-      // Preserve the current slot while freeing space occupied by the stale copy.
-      try {
-        this.storage.removeItem(this.slotKey(target));
-        this.expectedSlots[target] = null;
-      } catch {
-        // The slot may still be replaceable.
+      let retried = false;
+      if (this.slot && this.expectedSlots[target] !== null) {
+        // Free a stale slot only while a known-good copy remains in the other slot.
+        try {
+          this.storage.removeItem(this.slotKey(target));
+          this.expectedSlots[target] = null;
+        } catch {
+          // The slot may still be replaceable.
+        }
+        if (!this.storageUnchanged()) return false;
+        retried = this.write(this.slotKey(target), text);
       }
-      if (!this.storageUnchanged()) return false;
-      if (!this.write(this.slotKey(target), text)) {
+      if (!retried) {
         if (!this.warnedFailure) {
           this.warnedFailure = true;
           this.warn({ code: 'quota', message: '存储空间不足，最新进度暂未保存' });

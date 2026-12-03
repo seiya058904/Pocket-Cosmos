@@ -50,7 +50,10 @@ export class Flow {
   private readonly ovA = new THREE.Vector3();
   private readonly ovB = new THREE.Vector3();
   private museumFilter = 'all';
-  private museumDrag: { id: number; x: number; time: number; moved: boolean } | null = null;
+  private museumDrag: { id: number; x: number; startX: number; startY: number; time: number; moved: boolean } | null = null;
+  private readonly museumRay = new THREE.Raycaster();
+  private readonly museumHit = new THREE.Sphere(new THREE.Vector3(), ORB_RADIUS);
+  private readonly museumPointer = new THREE.Vector2();
   private pendingQuality: QualityLevel | null = null;
   /** Real seconds the current timeline has spent held at a gate (keeps ambient motion alive). */
   private heldSeconds = 0;
@@ -847,12 +850,19 @@ export class Flow {
 
   private enterMuseumState(): void {
     this.state = 'museum';
+    this.museumInsets();
     this.ui.setPlaques(this.museum.items().map((x) => ({ id: x.id, name: x.name, code: x.code, grade: x.grade })));
     this.ui.setMode('museum');
     this.ui.setMuseumFocus(this.museum.focusedItem);
     this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
     this.stage.controls.enabled = false;
     this.director.take();
+  }
+
+  private museumInsets(): void {
+    const height = window.innerHeight;
+    const bottom = window.innerWidth > height ? Math.min(height * 0.20, Math.max(0, (570 - height) * 0.55)) : 0;
+    this.stage.setViewInsets(0, bottom);
   }
 
   private enterMuseum(focusId: string | null): void {
@@ -1107,13 +1117,14 @@ export class Flow {
     window.addEventListener('resize', () => {
       if (this.state === 'appraisal' || this.state === 'inspect') this.appraisalInsets();
       if (this.state === 'observatory') this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+      if (this.state === 'museum') this.museumInsets();
     });
     canvas.addEventListener('pointerdown', (e) => {
       if (this.ui.modalOpen || e.button !== 0) return;
       this.audio.unlock();
       if (this.state === 'museum') {
         if (this.museumDrag || !this.museum.count) return;
-        this.museumDrag = { id: e.pointerId, x: e.clientX, time: e.timeStamp, moved: false };
+        this.museumDrag = { id: e.pointerId, x: e.clientX, startX: e.clientX, startY: e.clientY, time: e.timeStamp, moved: false };
         canvas.setPointerCapture(e.pointerId);
       } else {
         this.hurry();
@@ -1122,14 +1133,13 @@ export class Flow {
     canvas.addEventListener('pointermove', (e) => {
       const drag = this.museumDrag;
       if (!drag || drag.id !== e.pointerId || this.ui.modalOpen || this.state !== 'museum') return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+      drag.moved = true;
       const dx = e.clientX - drag.x;
       const dt = Math.max(1 / 240, Math.min(0.1, (e.timeStamp - drag.time) / 1000));
       drag.x = e.clientX;
       drag.time = e.timeStamp;
-      if (dx !== 0) {
-        drag.moved = true;
-        this.museum.drag(dx, window.innerWidth, dt);
-      }
+      if (dx !== 0) this.museum.drag(dx, window.innerWidth, dt);
     });
     const end = (e: PointerEvent) => {
       const drag = this.museumDrag;
@@ -1137,7 +1147,15 @@ export class Flow {
       this.museumDrag = null;
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
       if (drag.moved) this.museum.release();
-      if (this.state === 'museum') this.ui.setMuseumFocus(this.museum.focusedItem);
+      if (this.state !== 'museum') return;
+      this.ui.setMuseumFocus(this.museum.focusedItem);
+      if (!drag.moved && e.type === 'pointerup' && !this.ui.modalOpen && this.museum.focusIndex >= 0) {
+        const box = canvas.getBoundingClientRect();
+        this.museumPointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
+        this.museumRay.setFromCamera(this.museumPointer, this.stage.camera);
+        this.museum.slotWorldPosition(this.museum.focusIndex, this.museumHit.center);
+        if (this.museumRay.ray.intersectsSphere(this.museumHit)) this.takeOut();
+      }
     };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);

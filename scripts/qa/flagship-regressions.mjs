@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { collectRejections, integer, options, run } from './common.mjs';
-import { collectButton, newGame, openButton, sellButton, snapshot, state, takeOutButton, waitAppraisal } from './flow.mjs';
+import { collectButton, newGame, openButton, sellButton, snapshot, state, waitAppraisal } from './flow.mjs';
 
 const opts = options();
 const title = '设置';
@@ -39,6 +39,10 @@ const scenarios = {
     await upload(await settings(page), { app: 'qa-unrelated-notebook', version: 2, entries: ['test'] });
     await page.getByText('无法读取这个存档文件', { exact: true }).waitFor({ timeout: 6_000 });
     assert.deepEqual(await saved(page), before, 'The foreign file could not replace the running save');
+    const dialog = page.getByRole('dialog', { name: title });
+    await upload(dialog, { app: before.app, version: before.version });
+    await dialog.getByText('无法读取这个存档文件', { exact: true }).waitFor({ timeout: 6_000 });
+    assert.deepEqual(await saved(page), before, 'A truncated save header could not replace the running save');
     await page.reload();
     await page.waitForFunction(() => document.body.classList.contains('ready') && !document.getElementById('loader'), null, { timeout: 90_000 });
     assert.deepEqual(await saved(page), before, 'The same save survives reload');
@@ -114,6 +118,8 @@ const scenarios = {
     });
     assert.deepEqual(result.accelerated, { visual: 3.2, audio: 2.5 });
     await waitAppraisal(page);
+    const shownValue = await page.locator('.label .value-row .amount .num').textContent();
+    assert.equal(await sellButton(page).locator('.price').textContent(), `✦ ${shownValue}`);
     const family = (await saved(page)).pending.spec.family;
     await collectButton(page).click();
     await state(page, 'museum');
@@ -121,12 +127,25 @@ const scenarios = {
     await filters.getByRole('button', { name: family === 'terrestrial' ? '巨星' : '行星', exact: true }).click();
     await page.getByRole('button', { name: '查看全部', exact: true }).click();
     assert.equal(await filters.getByRole('button', { name: '全部', exact: true }).getAttribute('aria-pressed'), 'true');
-    await takeOutButton(page).waitFor();
     assert.equal((await snapshot(page)).count, 1);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await takeOutButton(page).click();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForFunction(() => {
+      const plaque = document.querySelector('.plaque:not(.out) .plaque-card');
+      const actions = document.querySelector('.museum-actions');
+      return plaque && actions && plaque.getBoundingClientRect().bottom + 4 <= actions.getBoundingClientRect().top;
+    }, null, { timeout: 6_000 });
+    const center = await page.evaluate(() => {
+      const { stage, flow } = window.__pc;
+      const p = flow.museum.slotWorldPosition(flow.museum.focusIndex).project(stage.camera);
+      return { x: (p.x + 1) * innerWidth / 2, y: (1 - p.y) * innerHeight / 2 };
+    });
+    await page.mouse.click(28, 145);
+    assert.equal((await snapshot(page)).state, 'museum', 'A tap in the background keeps the collection open');
+    await page.mouse.click(center.x, center.y);
     await state(page, 'inspect');
+    result.landscapeMuseum = { plaqueClearsActions: true, orbOpensInspection: true };
     await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
     await page.evaluate(() => { window.__pc.stage.manualFrames = true; });
     try {

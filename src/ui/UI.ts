@@ -602,6 +602,11 @@ export class UI {
 
   /** Lock the label's buttons while a sequence runs. */
   setLabelBusy(busy: boolean): void {
+    if (!busy && this.labelParts) {
+      this.stopCount?.();
+      this.stopCount = null;
+      this.labelParts.amount.textContent = formatNumber(this.labelParts.view.value);
+    }
     this.label.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = busy));
   }
 

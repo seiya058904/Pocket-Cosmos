@@ -151,6 +151,18 @@ export class SpaceBackground {
     (this.sunMaterial.uniforms.uSunColor.value as THREE.Color).copy(color).multiplyScalar(intensity);
   }
 
+  releaseForContextLoss(scene: THREE.Scene): void {
+    // Detach Three's old GPU deletion handlers while the context is still lost.
+    scene.background = null;
+    this.stars.geometry.dispose();
+    this.cubeTarget?.dispose();
+    this.cubeTarget = null;
+  }
+
+  restore(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+    this.build(renderer, scene, this.lastSeed, true);
+  }
+
   /** Regenerate stars + nebula for a seed (cheap; nebula is rendered once into a cube map). */
   build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, seed: number, force = false): void {
     if (seed === this.lastSeed && !force) return;

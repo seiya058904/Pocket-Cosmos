@@ -36,6 +36,7 @@ export class Stage {
   readonly timeUniform = { value: 0 };
   readonly bodies = new Set<BodyView>();
   private readonly museumBodies = new Set<BodyView>();
+  private readonly compilingBodies = new Set<BodyView>();
   private readonly linkedPrograms = new WeakSet<WebGLProgram>();
   readonly animated = new Set<Animated>();
   /** The body that casts sun shadows and is framed by the free camera. */
@@ -146,12 +147,16 @@ export class Stage {
     event.preventDefault();
     this.contextLost = true;
     this.frameTimes.length = 0;
+    this.scene.environment = null;
+    this.environmentTarget?.dispose();
+    this.environmentTarget = null;
+    this.space.releaseForContextLoss(this.scene);
   };
 
   private readonly onContextRestored = () => {
     // Three has rebuilt its GPU state. Render target pixels still need to be baked again.
     this.bakeEnvironment();
-    this.space.build(this.renderer, this.scene, SKY_SEED, true);
+    this.space.restore(this.renderer, this.scene);
     this.timer.reset();
     this.contextLost = false;
   };
@@ -180,6 +185,7 @@ export class Stage {
   removeBody(body: BodyView, dispose = true): void {
     this.bodies.delete(body);
     this.museumBodies.delete(body);
+    this.compilingBodies.delete(body);
     if (this.hero === body) this.hero = null;
     body.root.removeFromParent();
     if (dispose) {
@@ -212,6 +218,7 @@ export class Stage {
     const scratch = new THREE.Scene();
     const restore = objects.map((o) => ({ o, parent: o.parent, visible: o.visible }));
     const listed = bodies.filter((b) => this.bodies.delete(b));
+    for (const b of listed) this.compilingBodies.add(b);
     for (const o of objects) {
       scratch.add(o);
       o.visible = true;
@@ -251,10 +258,12 @@ export class Stage {
         // Removed meanwhile (e.g. its body was disposed): leave it detached.
         if (o.parent !== scratch) continue;
         o.visible = visible;
-        if (parent) parent.add(o);
+        if (parent && !this.disposed) parent.add(o);
         else o.removeFromParent();
       }
-      for (const b of listed) if (b.root.parent) this.bodies.add(b);
+      for (const b of listed) {
+        if (this.compilingBodies.delete(b) && !this.disposed && b.root.parent) this.bodies.add(b);
+      }
     }
   }
 
@@ -423,8 +432,10 @@ export class Stage {
     this.environmentTarget = null;
     this.settleShaderLinks();
     for (const b of this.bodies) b.dispose();
+    for (const b of this.compilingBodies) b.dispose();
     this.bodies.clear();
     this.museumBodies.clear();
+    this.compilingBodies.clear();
     this.space.dispose();
     this.post.dispose();
     this.controls.dispose();

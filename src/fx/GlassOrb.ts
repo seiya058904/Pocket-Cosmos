@@ -135,7 +135,8 @@ void main() {
     float edgeS = sin(grow * PI * 0.5);
     float az = fract(0.5 - atan(n.z, n.x) / TAU);
     float formCover = uForm >= 1.0 ? 1.0 : (grow > 0.0 ? 1.0 - smoothstep(edgeS - fw, edgeS + fw, alat) : 0.0);
-    float head = exp(-pow((ringT - az) * 14.0, 2.0)) * (1.0 - step(1.0, ringT));
+    float headOffset = (ringT - az) * 14.0;
+    float head = exp(-headOffset * headOffset) * (1.0 - step(1.0, ringT));
     float ring = pxLine(lat, fw, 0.7) * step(az, ringT) * (1.0 - smoothstep(0.0, 0.25, grow)) * (0.8 + 1.6 * head);
     float growing = step(1e-4, grow) * (1.0 - smoothstep(0.8, 0.95, edgeS));
     float edge = pxLine(alat - edgeS, fw, 0.6) * growing;
@@ -204,7 +205,8 @@ void main() {
       // The glint only sweeps across the front face as the sphere closes.
       float gT = smoothstep(0.86, 1.0, uForm);
       float band = dot(Nv.xy, normalize(vec2(1.0, 0.55)));
-      glint = exp(-pow((band - mix(-1.25, 1.25, gT)) / 0.04, 2.0)) * sin(gT * PI) * cover * 0.35;
+      float glintOffset = (band - mix(-1.25, 1.25, gT)) / 0.04;
+      glint = exp(-glintOffset * glintOffset) * sin(gT * PI) * cover * 0.35;
     }
   } else {
     src = refl * 0.5 + spec * 0.15 + innerGlow * 0.6;

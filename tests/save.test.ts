@@ -294,19 +294,23 @@ test('import and reset only succeed once the replacement survives reload', () =>
   assert.equal(storage.keys().filter((key) => key.startsWith(SAVE_KEY + '.')).length, 1);
 });
 
-test('an unrelated import cannot replace the running or persisted game', () => {
+test('unrelated files and truncated backups cannot replace the running or persisted game', () => {
   const storage = new MemoryStorage();
   const g = newGame(storage);
   const first = g.openPod(0);
   const unrelated = { app: 'unrelated-app', version: 2, entries: [1, 2, 3] };
   const markerless = { version: 2 };
   const notLegacy = { version: 1, seed: 1234 };
+  const truncated = { app: g.state.app, version: g.state.version };
   const texts = [
     JSON.stringify(unrelated),
     JSON.stringify(markerless),
     JSON.stringify(notLegacy),
+    JSON.stringify(truncated),
     JSON.stringify({ app: 'pocketcosmos', kind: 'backup', data: unrelated }),
+    JSON.stringify({ app: 'pocketcosmos', kind: 'backup', data: truncated }),
     encodeSlot(JSON.stringify(unrelated), 1),
+    encodeSlot(JSON.stringify(truncated), 1),
   ];
   for (const text of texts) assert.deepEqual(g.importSave(text), { ok: false, error: 'not-a-save' });
   assert.equal(g.pending?.id, first.id);
@@ -336,6 +340,28 @@ test('quota-full storage still loads the existing save', (t) => {
   assert.equal(restored.pending?.id, p.id);
   assert.equal(restored.discovered, 1);
   assert.deepEqual(restored.state, g.state);
+});
+
+test('a failed corrupt backup leaves both original slots intact', () => {
+  for (const recovered of [false, true]) {
+    class QuotaStorage extends MemoryStorage {
+      override setItem(): void { throw new Error('QuotaExceededError'); }
+      seed(key: string, value: string): void { super.setItem(key, value); }
+    }
+    const storage = new QuotaStorage();
+    const previous = newSave(8, 1, [3, 0, 0, 0], 160);
+    storage.seed(`${SAVE_KEY}.a`, recovered ? encodeSlot(JSON.stringify(previous), 1) : 'damaged-a');
+    storage.seed(`${SAVE_KEY}.b`, 'damaged-b');
+    storage.seed(SAVE_KEY, JSON.stringify({ slot: 'b', seq: 2 }));
+    const slots = storage.keys().map((key) => [key, storage.getItem(key)]);
+    const game = newGame(storage);
+    assert.equal(game.balance, recovered ? previous.balance : 0);
+    assert.equal(game.persistent, false);
+    assert.ok(game.loadInfo?.warnings.some((warning) => warning.message.includes('仍保留')));
+    game.openPod(0);
+    game.flush();
+    assert.deepEqual(storage.keys().map((key) => [key, storage.getItem(key)]), slots);
+  }
 });
 
 test('damaged appraisal arrays recover without losing the saved value or the usable readings', () => {

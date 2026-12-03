@@ -151,7 +151,8 @@ vec3 field(vec3 p, vec3 Ls) {
   vec3 v = p - uS0;
   float ds = length(v);
   float cav = smoothstep(uCavity * 0.5, uCavity * 1.05, ds);
-  float shell = exp(-pow((ds - uCavity) / (0.1 * uCavity + 0.035), 2.0)) * edge * smoothstep(0.32, 0.6, n);
+  float shellOffset = (ds - uCavity) / (0.1 * uCavity + 0.035);
+  float shell = exp(-shellOffset * shellOffset) * edge * smoothstep(0.32, 0.6, n);
   gas = gas * cav + shell * 0.7;
   dust *= cav;
   rim *= cav;
