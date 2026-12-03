@@ -5,6 +5,7 @@
  * See NOTICE.md.
  */
 import * as THREE from 'three';
+import { reducedMotion } from '../ui/motion';
 
 interface ControlsEventMap {
   start: object;
@@ -124,6 +125,11 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     up.normalize();
 
     const dragging = this.pointers.size > 0;
+    const calm = reducedMotion();
+    if (calm) {
+      this.velYaw = this.velPitch = 0;
+      this.spin = 0;
+    }
     const follow = 1 - Math.exp(-dt / FOLLOW_TAU);
     let yaw = this.pendYaw * follow;
     let pitch = this.pendPitch * follow;
@@ -141,7 +147,7 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     // Idle turntable: eases in after a pause, out as soon as anything happens.
     const busy = dragging || this.velYaw !== 0 || this.velPitch !== 0 || Math.abs(this.pendZoom) > 1e-4;
     this.idleTime = busy ? 0 : this.idleTime + dt;
-    const want = this.autoRotateDelay > 0 && this.idleTime > this.autoRotateDelay ? this.autoRotateSpeed : 0;
+    const want = !calm && this.autoRotateDelay > 0 && this.idleTime > this.autoRotateDelay ? this.autoRotateSpeed : 0;
     this.spin += (want - this.spin) * (1 - Math.exp(-dt / (want > this.spin ? 1.6 : 0.25)));
     if (Math.abs(this.spin) > 1e-5) yaw += this.spin * dt;
 

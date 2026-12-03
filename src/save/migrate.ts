@@ -160,7 +160,7 @@ export function isBodySpec(x: unknown): x is BodySpec {
     typeof x.seed === 'number' &&
     typeof x.archetype === 'string' &&
     FAMILIES.includes(x.family as BodyFamily) &&
-    typeof x.grade === 'number' &&
+    typeof x.grade === 'number' && Number.isInteger(x.grade) &&
     x.grade >= 0 &&
     x.grade <= 4 &&
     typeof x.name === 'string' &&
@@ -172,27 +172,81 @@ export function isBodySpec(x: unknown): x is BodySpec {
   );
 }
 
+function isSavedValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isScore(value: unknown): value is Appraisal['ecology'] {
+  return isObj(value) && Number.isFinite(value.score)
+    && typeof value.topic === 'string' && typeof value.detail === 'string' && Array.isArray(value.terms);
+}
+
+function isScale(value: unknown): value is Appraisal['scale'] {
+  return isObj(value) && typeof value.className === 'string' && Number.isFinite(value.km)
+    && typeof value.text === 'string' && typeof value.topic === 'string' && typeof value.detail === 'string';
+}
+
+function isCivilization(value: unknown): value is Appraisal['civilization'] {
+  return isObj(value) && Number.isInteger(value.stage) && Number.isFinite(value.k)
+    && typeof value.name === 'string' && typeof value.topic === 'string' && typeof value.detail === 'string';
+}
+
+function isResource(value: unknown): value is Appraisal['minerals']['resources'][number] {
+  return isObj(value) && typeof value.id === 'string' && typeof value.name === 'string' && Number.isFinite(value.presence);
+}
+
+function isTrait(value: unknown): value is Appraisal['traits'][number] {
+  return isObj(value) && typeof value.id === 'string' && typeof value.name === 'string'
+    && typeof value.desc === 'string' && typeof value.topic === 'string' && Number.isFinite(value.valueMul);
+}
+
+function isBreakdown(value: unknown): value is Appraisal['breakdown'] {
+  return isObj(value) && typeof value.gradeName === 'string' && Number.isFinite(value.base)
+    && Array.isArray(value.factors) && value.factors.every((f) => isObj(f) && typeof f.label === 'string' && Number.isFinite(f.pct))
+    && Array.isArray(value.traits) && value.traits.every((t) => isObj(t) && typeof t.name === 'string' && Number.isFinite(t.mul));
+}
+
 export function isAppraisal(x: unknown): x is Appraisal {
-  if (!isObj(x)) return false;
+  if (!isObj(x) || !isObj(x.minerals)) return false;
+  const resources = x.minerals.resources;
   return (
-    typeof x.v === 'number' &&
-    typeof x.value === 'number' &&
-    Number.isInteger(x.value) &&
-    x.value >= 0 &&
-    isObj(x.scale) &&
-    isObj(x.ecology) &&
-    isObj(x.civilization) &&
-    isObj(x.minerals) &&
-    isObj(x.energy) &&
-    Array.isArray(x.traits) &&
-    isObj(x.breakdown)
+    Number.isFinite(x.v) &&
+    isSavedValue(x.value) &&
+    isScale(x.scale) &&
+    isScore(x.ecology) &&
+    isCivilization(x.civilization) &&
+    isScore(x.minerals) && Array.isArray(resources) && resources.every(isResource) &&
+    isScore(x.energy) &&
+    Array.isArray(x.traits) && x.traits.every(isTrait) &&
+    isBreakdown(x.breakdown)
   );
 }
 
-/** Re-derive an appraisal for a damaged record: from its stored features if any (deterministic). */
+/** Re-derive damaged readings from saved features while retaining usable readings and the price. */
 function salvageAppraisal(spec: BodySpec, broken: unknown, tier: PodTier): Appraisal {
-  const features = isObj(broken) && isObj(broken.features) ? broken.features : {};
-  return appraise(spec, features, [], { tier });
+  const saved = isObj(broken) ? broken : {};
+  const repaired = appraise(spec, isObj(saved.features) ? saved.features : {}, [], { tier });
+  if (isScale(saved.scale)) repaired.scale = saved.scale;
+  if (isScore(saved.ecology)) repaired.ecology = saved.ecology;
+  if (isCivilization(saved.civilization)) repaired.civilization = saved.civilization;
+  if (isScore(saved.energy)) repaired.energy = saved.energy;
+  if (isObj(saved.minerals)) {
+    const storedResources = saved.minerals.resources;
+    const resources = Array.isArray(storedResources) ? storedResources.filter(isResource) : repaired.minerals.resources;
+    const score = isScore(saved.minerals) ? saved.minerals : repaired.minerals;
+    repaired.minerals = { ...score, resources };
+  }
+  if (Array.isArray(saved.traits)) {
+    if (saved.traits.every(isTrait)) repaired.traits = saved.traits;
+    else {
+      const traits = saved.traits.filter(isTrait);
+      repaired.traits = repaired.traits.map((t) => traits.find((stored) => stored.id === t.id) ?? t);
+    }
+  }
+  if (isSavedValue(saved.value)) repaired.value = saved.value;
+  if (isBreakdown(saved.breakdown)) repaired.breakdown = { ...saved.breakdown };
+  repaired.breakdown.total = repaired.value;
+  return repaired;
 }
 
 function quad(x: unknown, max = Number.MAX_SAFE_INTEGER): Quad {
@@ -274,8 +328,12 @@ export function repairSave(input: unknown, now = Date.now(), freshSeed: () => nu
   if (isObj(r.pending)) {
     const p = r.pending;
     if (isBodySpec(p.spec) && !ids.has(p.spec.id)) {
-      const appraisal = p.appraisal === null || p.appraisal === undefined ? null : isAppraisal(p.appraisal) ? p.appraisal : null;
-      if (p.appraisal && !appraisal) note('pending appraisal discarded (will be redone)');
+      let appraisal: Appraisal | null = null;
+      if (isAppraisal(p.appraisal)) appraisal = p.appraisal;
+      else if (isObj(p.appraisal) && isSavedValue(p.appraisal.value)) {
+        appraisal = salvageAppraisal(p.spec, p.appraisal, toTier(p.tier));
+        note('pending appraisal repaired');
+      } else if (p.appraisal) note('pending appraisal discarded (will be redone)');
       pending = {
         id: p.spec.id,
         index: int(p.index, 0),

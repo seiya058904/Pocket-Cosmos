@@ -122,9 +122,9 @@ export interface GameKit {
   appraise(spec: BodySpec): Promise<AppraisalView>;
   /** Move the pending body into the museum. */
   collect(): CollectionEntry | null;
-  /** Sell the pending body; returns the stardust earned. */
-  sellPending(): number;
-  sellFromMuseum(id: string): number;
+  /** Sell the pending body or a specimen; null means there was no sale. */
+  sellPending(): number | null;
+  sellFromMuseum(id: string): number | null;
   collection(): CollectionEntry[];
   totalValue(): number;
   /** Codex rows for the 图鉴 screen. */

@@ -1,8 +1,7 @@
 import { acquireTerrainMicroTexture } from '../../render/materials/microTexture';
 import type { ArchetypeDef, FamilyModule } from '../../cosmos/archetypes';
 import type { BodySpec } from '../../cosmos/spec';
-import { sanitizeParams, type PlanetParams } from '../../planet/params';
-import { measureTerrestrial } from './measure';
+import { measureTerrestrial, planetParamsOf } from './measure';
 import { TerrestrialView } from './TerrestrialView';
 import { TERRESTRIAL_TRAITS } from './traits';
 import { buildBarren, buildCrystal, buildDesert, buildEcumenopolis, buildGlacier, buildLava, buildOcean, buildVerdant, buildXeno } from './worlds';
@@ -101,7 +100,7 @@ const family: FamilyModule = {
   archetypes,
   traits: TERRESTRIAL_TRAITS,
   createView(spec: BodySpec, opts) {
-    const planet = sanitizeParams((spec.render as { planet: PlanetParams }).planet);
+    const { params: planet } = planetParamsOf(spec);
     const hero = opts.role === 'hero';
     // Museum orbs are small on screen: coarse mesh, low quality, no shadow maps, few props.
     return new TerrestrialView(planet, {

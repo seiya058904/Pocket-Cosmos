@@ -379,13 +379,31 @@ export interface MeasureJobResult {
   error?: string;
 }
 
+// The canonical mesh normally finishes far sooner, including on mobile. A dead worker
+// should fall back instead of holding the playing sequence at its appraisal gate forever.
+const MEASURE_WORKER_TIMEOUT = 15_000;
 let worker: Worker | null = null;
 let workerBroken = false;
 let nextJob = 1;
-const inflight = new Map<number, { resolve: (f: BodyFeatures) => void; reject: (e: Error) => void }>();
+const inflight = new Map<number, {
+  resolve: (f: BodyFeatures) => void;
+  reject: (e: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}>();
 
-function failAll(err: Error): void {
-  for (const job of inflight.values()) job.reject(err);
+function failWorker(w: Worker, reason: unknown): void {
+  if (worker !== w) return;
+  worker = null;
+  workerBroken = true;
+  w.onmessage = null;
+  w.onerror = null;
+  w.onmessageerror = null;
+  w.terminate();
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  for (const job of inflight.values()) {
+    clearTimeout(job.timeout);
+    job.reject(err);
+  }
   inflight.clear();
 }
 
@@ -394,20 +412,24 @@ function measureWorker(): Worker | null {
   if (worker) return worker;
   try {
     const w = new Worker(new URL('./measureWorker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<MeasureJobResult>) => {
-      const job = inflight.get(e.data.id);
+    w.onmessage = ({ data }: MessageEvent<MeasureJobResult>) => {
+      if (worker !== w) return;
+      if (!data || typeof data.id !== 'number' || typeof data.ok !== 'boolean') {
+        failWorker(w, 'Invalid measurement worker response');
+        return;
+      }
+      const job = inflight.get(data.id);
       if (!job) return;
-      inflight.delete(e.data.id);
-      if (e.data.ok && e.data.features) job.resolve(e.data.features);
-      else job.reject(new Error(e.data.error ?? 'measurement failed'));
+      inflight.delete(data.id);
+      clearTimeout(job.timeout);
+      if (data.ok && data.features) job.resolve(data.features);
+      else job.reject(new Error(data.error ?? 'measurement failed'));
     };
     w.onerror = (e) => {
-      console.warn('Measure worker failed; measuring on the main thread', e.message);
-      workerBroken = true;
-      w.terminate();
-      worker = null;
-      failAll(new Error('measure worker failed'));
+      e.preventDefault();
+      failWorker(w, e.message);
     };
+    w.onmessageerror = () => failWorker(w, 'Could not read the measurement worker response');
     worker = w;
     return w;
   } catch (err) {
@@ -432,8 +454,13 @@ export async function measureTerrestrial(spec: BodySpec): Promise<BodyFeatures> 
       try {
         return await new Promise<BodyFeatures>((resolve, reject) => {
           const id = nextJob++;
-          inflight.set(id, { resolve, reject });
-          w.postMessage({ id, render: spec.render, seed: spec.seed } satisfies MeasureJob);
+          const timeout = setTimeout(() => failWorker(w, 'Measurement worker timed out'), MEASURE_WORKER_TIMEOUT);
+          inflight.set(id, { resolve, reject, timeout });
+          try {
+            w.postMessage({ id, render: spec.render, seed: spec.seed } satisfies MeasureJob);
+          } catch (err) {
+            failWorker(w, err);
+          }
         });
       } catch (err) {
         console.warn('Worker measurement failed; retrying on the main thread', err);

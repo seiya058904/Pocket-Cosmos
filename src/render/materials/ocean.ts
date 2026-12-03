@@ -141,23 +141,15 @@ void main() {
 
   // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; the waves break
   // it up into ripples.
-  float NdotV = max(dot(N, V), 0.0);
-  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(mix(up, N, 0.6), V), 0.0), 5.0);
+  float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(mix(up, N, 0.6), V), 0.0, 1.0), 5.0);
   vec3 R = reflect(-V, N);
   float elevR = dot(R, up);
   vec3 skyRefl = uSkyTint * mix(1.15, 0.55, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.6 + 0.02);
   col = mix(col, skyRefl, fres * 0.55);
 
-  // Sun glint (GGX distribution, Schlick Fresnel).
-  vec3 H = normalize(L + V);
-  float NdotH = max(dot(N, H), 0.0);
-  float rough = mix(0.07, 0.2, uWaves);
-  float a2 = rough * rough * rough * rough;
-  float dd = NdotH * NdotH * (a2 - 1.0) + 1.0;
-  float D = a2 / (PI * dd * dd);
-  float F = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-  float spec = D * F / (4.0 * max(NdotV, 0.2)) * max(dot(N, L), 0.0);
-  col += sunLight * min(spec, 60.0);
+  // The sun glint keeps a broad, bounded peak so the water remains readable around it.
+  float rough = mix(0.14, 0.27, uWaves);
+  col += sunLight * boundedSunSpecular(N, V, L, rough, 0.02) * 1.65;
 
   // Shoreline foam.
 #ifdef FLAT_SHADED
@@ -171,10 +163,11 @@ void main() {
     if (zone > 0.0) {
       float fn = snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0));
       float bands = sin(dz * 260.0 - uTime * 1.8 + fn * 2.2) * 0.5 + 0.5;
-      float foam = smoothstep(0.6, 0.95, bands * zone + fn * 0.2) * zone;
-      foam = max(foam, smoothstep(0.75, 1.0, zone) * (0.6 + 0.4 * fn));
-      foam *= uFoam;
-      col = mix(col, vec3(0.95) * (sunLight * (0.4 + 0.6 * NdotL) + ambient), foam);
+      float lace = smoothstep(0.64, 0.96, bands * zone + fn * 0.2) * zone;
+      float waterline = 1.0 - smoothstep(0.0, 0.008, dz);
+      float foam = max(lace * 0.72, waterline * (0.46 + 0.24 * fn)) * uFoam;
+      vec3 foamColor = vec3(0.85, 0.91, 0.93) * (sunLight * (0.4 + 0.6 * NdotL) + ambient);
+      col = mix(col, foamColor, foam);
       alpha = max(alpha, foam);
     }
   }
@@ -196,7 +189,7 @@ void main() {
       iceAlb = mix(iceAlb, iceAlb * vec3(0.28, 0.63, 0.91), seams * 0.9);
     }
     vec3 iceCol = iceAlb * (sunLight * (0.25 + 0.75 * max(dot(up, L), 0.0)) + ambient);
-    iceCol += sunLight * pow(NdotH, 80.0) * 0.25;
+    iceCol += sunLight * boundedSunSpecular(N, V, L, 0.27, 0.04) * 0.55;
     col = mix(col, iceCol, ice);
     alpha = mix(alpha, 1.0, ice);
   }

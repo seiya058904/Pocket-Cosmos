@@ -83,7 +83,10 @@ syncMute();
 row(mix, 'timing', [
   ['×1', () => engine.setTimeScale(1)],
   ['×2 简洁', () => engine.setTimeScale(2)],
-  ['hurry', () => engine.hurry()],
+  ['hurry', () => {
+    engine.setTimeScale(3.2);
+    engine.hurry();
+  }],
 ]);
 
 // ------------------------------------------------------------------ music

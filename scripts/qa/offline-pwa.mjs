@@ -7,7 +7,7 @@ import { collectButton, newGame, openButton, snapshot, state, waitAppraisal } fr
 const opts = options();
 await run('offline-pwa', opts, async ({ browser, url, report }) => {
   if (opts.dual) {
-    await verifyVersionSwitch(browser, report, opts.dual);
+    await verifyVersionSwitch(browser, report, opts.dual, opts['dual-baseline']);
     return;
   }
   const seed = integer(opts.seed, 7, 'seed', 0);
@@ -79,29 +79,39 @@ await run('offline-pwa', opts, async ({ browser, url, report }) => {
   }
 });
 
-async function verifyVersionSwitch(browser, report, outputDirectory) {
+async function readBuild(outputDirectory) {
   const directory = resolve(outputDirectory);
   const shell = await readFile(resolve(directory, 'index.html'), 'utf8');
   const worker = await readFile(resolve(directory, 'sw.js'), 'utf8');
   const entry = shell.match(/\bsrc="\.\/([^"\s]+\.js)"/)?.[1];
   if (!entry?.startsWith('assets/')) throw new Error('Production shell did not name a JS entry');
+  return { directory, shell, worker, entry };
+}
+
+async function verifyVersionSwitch(browser, report, outputDirectory, baselineDirectory) {
+  const candidate = await readBuild(outputDirectory);
+  const baseline = baselineDirectory ? await readBuild(baselineDirectory) : candidate;
+  if (baselineDirectory && baseline.worker === candidate.worker) throw new Error('Expected two different production builds');
+  const builds = { A: baseline, B: candidate };
   const scope = '/qa-upgrade/';
-  const renamed = (version) => entry.replace('assets/', `assets/${version}-`);
   const mime = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
   let deployed = 'A';
   const server = createServer(async (request, response) => {
     const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
     const version = deployed;
+    const { directory, shell, worker, entry } = builds[version];
+    const servedEntry = baselineDirectory ? entry : entry.replace('assets/', `assets/${version}-`);
     if (!pathname.startsWith(scope)) return response.writeHead(404).end();
     const file = pathname.slice(scope.length);
     const headers = { 'cache-control': 'no-store', 'content-type': mime[extname(file)] ?? 'text/html; charset=utf-8' };
     if (file === '' || file === 'index.html') {
-      return response.writeHead(200, headers).end(shell.replace('<head>', `<head><meta name="qa-build" content="${version}">`).replaceAll(entry, renamed(version)));
+      return response.writeHead(200, headers).end(shell.replace('<head>', `<head><meta name="qa-build" content="${version}">`).replaceAll(entry, servedEntry));
     }
     if (file === 'sw.js') {
-      return response.writeHead(200, headers).end(worker.replace(/const VERSION = '[^']+';/, `const VERSION = 'qa-${version}';`).replaceAll(entry, renamed(version)));
+      const source = baselineDirectory ? worker : worker.replace(/const VERSION = '[^']+';/, `const VERSION = 'qa-${version}';`).replaceAll(entry, servedEntry);
+      return response.writeHead(200, headers).end(source);
     }
-    const path = resolve(directory, file === renamed(version) ? entry : file);
+    const path = resolve(directory, file === servedEntry ? entry : file);
     if (!path.startsWith(`${directory}${sep}`)) return response.writeHead(404).end();
     try {
       const content = await readFile(path);
@@ -145,7 +155,7 @@ async function verifyVersionSwitch(browser, report, outputDirectory) {
     await ready(refreshed);
     const after = await version(refreshed);
     const restored = await snapshot(refreshed);
-    report.result = { ...report.result, route: url.href, whileWaiting, after, kept, restored, renderer: game.renderer };
+    report.result = { ...report.result, twoProductionBuilds: Boolean(baselineDirectory), route: url.href, whileWaiting, after, kept, restored, renderer: game.renderer };
     if (whileWaiting.some((build) => build !== 'A') || after !== 'B' || restored.count !== kept.count || restored.balance !== kept.balance) {
       throw new Error('Version switch changed an active shell or lost saved progress');
     }

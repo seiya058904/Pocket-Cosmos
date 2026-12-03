@@ -170,7 +170,7 @@ vec3 field(vec3 p, vec3 Ls) {
       dust = max(dust, pil * edge * 1.6);
       gas = max(gas, pil * edge * 0.3);
       // The tips and the star-facing faces of the pillars glow.
-      rim = max(rim, finger * (1.0 - up * 0.5) * smoothstep(0.2, 0.0, abs(ds - uCavity * 1.12)) * edge);
+      rim = max(rim, finger * (1.0 - up * 0.5) * (1.0 - smoothstep(0.0, 0.2, abs(ds - uCavity * 1.12))) * edge);
     }
   }
 #endif

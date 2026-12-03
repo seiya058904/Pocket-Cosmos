@@ -87,16 +87,16 @@ export class Museum {
     const trackMat = new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(0.85, 0.74, 0.5) } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      // uv.x runs across the band (RingGeometry: radial in uv.x? use distance from centre instead)
       fragmentShader:
-        'uniform vec3 uColor; varying vec2 vUv; void main(){ float d = abs(length(vUv - 0.5) * 2.0 - 1.0); float a = exp(-d * d * 4.0e5) * 0.55 + exp(-d * d * 6.0e3) * 0.05; gl_FragColor = vec4(uColor * a, 1.0); }',
+        'uniform vec3 uColor; varying vec2 vUv; void main(){ float d = abs(length(vUv - 0.5) * 2.0 - 1.0); float a = exp(-d * d * 4.0e5) * 0.32 + exp(-d * d * 1.0e4) * 0.026; gl_FragColor = vec4(uColor * a, 1.0); }',
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.track = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), trackMat);
     this.track.rotation.x = -Math.PI / 2;
-    this.track.position.y = -ORB_RADIUS * 1.55;
+    // Leave a clear band of negative space below the stand for the projected catalogue number.
+    this.track.position.y = -ORB_RADIUS * 1.83;
     this.track.renderOrder = -1;
     this.group.add(this.track);
   }

@@ -395,7 +395,7 @@ void main() {
       vec2 fc = uv * 26.0 + vSeed * 17.0;
       vec2 fi = floor(fc);
       float fh = hash11(fi.x * 31.0 + fi.y * 7.0 + vSeed * 3.1);
-      float dot1 = smoothstep(0.22, 0.05, length(fract(fc) - 0.5)) * step(0.82, fh);
+      float dot1 = (1.0 - smoothstep(0.05, 0.22, length(fract(fc) - 0.5))) * step(0.82, fh);
       float keep = aaKeep(fpx * 26.0 * 0.5);
       vec3 gold = vec3(1.0, 0.76, 0.36);
       float sparkle = 0.25 + 1.6 * pow(sat(dot(np, h)), 40.0);
@@ -407,7 +407,7 @@ void main() {
     float dark = sat(-ndl * 2.0 + 0.2);
     vec2 lg = uv * 7.0 + 9.0;
     float on = step(0.9, hash11(floor(lg.x) * 13.0 + floor(lg.y) * 7.0 + vSeed * 91.0));
-    float dotm = smoothstep(0.32, 0.12, length(fract(lg) - 0.5)) * aaKeep(fpx * 7.0 * 0.5);
+    float dotm = (1.0 - smoothstep(0.12, 0.32, length(fract(lg) - 0.5))) * aaKeep(fpx * 7.0 * 0.5);
     col += uGlow * on * dotm * dark * uLights * 2.2 * (0.75 + 0.25 * sin(uTime * 0.9 + vSeed * 30.0));
   } else if (part == 2) {
     // Inner face: a sunburst-finished dial lit by the star, with ribs.
@@ -429,7 +429,7 @@ void main() {
     vec3 alb = uFrame * (part == 3 ? 0.7 : 1.0);
     if (uMatF.w > 0.0) {
       // Verdigris settles on the inner bevels and the walls.
-      float rec = part == 3 ? 1.0 : smoothstep(0.62, 0.5, r);
+      float rec = part == 3 ? 1.0 : 1.0 - smoothstep(0.5, 0.62, r);
       alb = mix(alb, vec3(0.16, 0.42, 0.36), rec * 0.75 * uMatF.w);
     }
     col = frameLit(alb, n, v, Tc);
@@ -1014,10 +1014,10 @@ void main() {
     vec2 cc = vec2(vU * 520.0 / 6.2831853, vV * 9.0);
     vec2 ci = floor(cc);
     float rnd = fract(sin(dot(ci, vec2(41.3, 289.1))) * 43758.5453);
-    float spot = smoothstep(0.42, 0.1, length(fract(cc) - 0.5)) * step(0.55, rnd);
+    float spot = (1.0 - smoothstep(0.1, 0.42, length(fract(cc) - 0.5))) * step(0.55, rnd);
     // Finer than a pixel the lights merge into their mean glow instead of crawling.
     spot = mix(spot, 0.1, smoothstep(0.3, 0.8, length(fwidth(cc))));
-    float coast = smoothstep(0.06, 0.0, abs(h - sea)) * 0.8;
+    float coast = (1.0 - smoothstep(0.0, 0.06, abs(h - sea))) * 0.8;
     float city = (spot * land + coast) * (1.0 - cover * 0.7) * uCities * uLights;
     col += vec3(1.0, 0.68, 0.32) * city * night * 2.2;
   }
@@ -1026,7 +1026,7 @@ void main() {
   col += vec3(0.32, 0.55, 1.0) * graze * graze * graze * 0.22 * uWater * uStarPower * (1.0 - 0.8 * night);
   // Segment seams glint as they lock.
   float sd = abs(mod(vU - vSegU + 3.14159265, 6.2831853) - 3.14159265);
-  col += uGlow * vFlash * (0.5 + 3.5 * smoothstep(0.01, 0.0, sd * uRingR - 0.06));
+  col += uGlow * vFlash * (0.5 + 3.5 * (1.0 - smoothstep(0.0, 0.01, sd * uRingR - 0.06)));
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -1063,7 +1063,7 @@ void main() {
     float spine = 1.0 - smoothstep(0.08, 0.14, abs(vV));
     vec3 alb = uFrame * (1.0 - 0.22 * ribs) * (1.0 - 0.25 * spine);
     col = frameLit(alb, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
-    float lamp = aaLines(segU * 3.0 + 0.035, 0.035) * smoothstep(0.3, 0.0, abs(abs(vV) - 0.55));
+    float lamp = aaLines(segU * 3.0 + 0.035, 0.035) * (1.0 - smoothstep(0.0, 0.3, abs(abs(vV) - 0.55)));
     col += uGlow * lamp * uLights * 1.4;
   } else if (part == 1) {
     // Inner wall face: catches the starlight raking across the floor.

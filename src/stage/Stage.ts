@@ -57,8 +57,10 @@ export class Stage {
   private viewH = 1;
   private insets = { right: 0, bottom: 0 };
   private targetInsets = { right: 0, bottom: 0 };
-  private paused = false;
+  private paused = document.hidden;
+  private contextLost = false;
   private disposed = false;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private glassVisible = false;
   private readonly atmospheres: AtmosphereSource[] = [];
   private resizeObserver: ResizeObserver | null = null;
@@ -100,10 +102,8 @@ export class Stage {
     this.keyLight.position.copy(this.sunDir).multiplyScalar(50);
     this.fillLight = new THREE.HemisphereLight(0x8fa6ff, 0x120e18, 0.35);
     this.scene.add(this.keyLight, this.fillLight);
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.35;
-    pmrem.dispose();
+    this.bakeEnvironment();
 
     this.space = new SpaceBackground(this.timeUniform);
     this.scene.add(this.space.group);
@@ -122,18 +122,39 @@ export class Stage {
     }
     document.addEventListener('visibilitychange', this.onVisibility);
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.paused = true;
-    });
-    canvas.addEventListener('webglcontextrestored', () => {
-      this.space.build(this.renderer, this.scene, SKY_SEED, true);
-      this.paused = document.hidden;
-      this.timer.reset();
-    });
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
     this.onResize();
   }
+
+  private bakeEnvironment(): void {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    try {
+      const target = pmrem.fromScene(room, 0.04);
+      this.environmentTarget?.dispose();
+      this.environmentTarget = target;
+      this.scene.environment = target.texture;
+    } finally {
+      room.dispose();
+      pmrem.dispose();
+    }
+  }
+
+  private readonly onContextLost = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.frameTimes.length = 0;
+  };
+
+  private readonly onContextRestored = () => {
+    // Three has rebuilt its GPU state. Render target pixels still need to be baked again.
+    this.bakeEnvironment();
+    this.space.build(this.renderer, this.scene, SKY_SEED, true);
+    this.timer.reset();
+    this.contextLost = false;
+  };
 
   get elapsed(): number {
     return this.time;
@@ -187,6 +208,7 @@ export class Stage {
    * visibility; bodies are kept out of the atmosphere list meanwhile.
    */
   async precompile(objects: readonly THREE.Object3D[], bodies: readonly BodyView[] = [], upload = false): Promise<void> {
+    if (this.contextLost || this.disposed) return;
     const scratch = new THREE.Scene();
     const restore = objects.map((o) => ({ o, parent: o.parent, visible: o.visible }));
     const listed = bodies.filter((b) => this.bodies.delete(b));
@@ -209,7 +231,7 @@ export class Stage {
         r.setRenderTarget(prev);
       }
       await done;
-      if (upload) {
+      if (upload && !this.contextLost && !this.disposed) {
         // Compile alone leaves vertex/index uploads until the first visible draw. Warm those
         // buffers too for the pod tiers that can appear immediately on user input.
         scratch.environment = this.scene.environment;
@@ -261,12 +283,13 @@ export class Stage {
 
   /** Render one frame immediately (tests, thumbnails). */
   renderOnce(dt = 0): void {
+    if (this.disposed || this.contextLost) return;
     this.animateInsets(dt);
     this.step(dt);
   }
 
   private frame(timestamp: number): void {
-    if (this.disposed || this.paused) return;
+    if (this.disposed || this.paused || this.contextLost) return;
     this.timer.update(timestamp);
     const dt = Math.min(this.timer.getDelta(), 0.1);
     if (this.manualFrames) return;
@@ -392,6 +415,12 @@ export class Stage {
     window.removeEventListener('resize', this.onResize);
     this.resizeObserver?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.scene.environment = null;
+    this.environmentTarget?.dispose();
+    this.environmentTarget = null;
     this.settleShaderLinks();
     for (const b of this.bodies) b.dispose();
     this.bodies.clear();

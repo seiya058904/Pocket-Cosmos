@@ -201,6 +201,9 @@ float lightning(vec3 p) {
 void main() {
   vec3 p = normalize(vLocal);
   float fp = length(fwidth(vLocal));
+  vec3 N = normalize(vWorldNormal);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  float mu = clamp(dot(N, V), 0.0, 1.0);
 
   // Vortices wind the bands around them (they spin up during the birth).
   vec3 pt = p;
@@ -237,6 +240,9 @@ void main() {
   float nk = inversesqrt(wa * wa + wb * wb);
   float n = (na * wa + nb * wb) * nk;
   float nLo = (la * wa + lb * wb) * nk;
+  // Keep the broad ice-giant bands at the edge, where fine veils would break into stripes.
+  float iceLimb = uPolarCap > 0.0 ? 1.0 - smoothstep(0.12, 0.55, mu) : 0.0;
+  n = mix(n, nLo, iceLimb);
 
   // Polar hexagon: the polar jet's contours become hexagonal.
   float latL = latT;
@@ -268,7 +274,7 @@ void main() {
 
   float amp = uTurb * (0.3 + 0.7 * shear + 0.8 * pol) * uBandAmt;
   float v = (latL + n * amp) / PI + 0.5;
-  vec4 band = texture(uBandTex, vec2(v, 0.5), (1.0 - uBandAmt) * 6.0);
+  vec4 band = texture(uBandTex, vec2(v, 0.5), (1.0 - uBandAmt) * 6.0 + 0.7 * iceLimb);
   vec3 albedo = band.rgb * (1.0 + uDetail * n * 0.22 * uBandAmt);
 
   if (uFestoon > 0.0) {
@@ -296,13 +302,14 @@ void main() {
     hgt += sil * 0.5 * uSilicate;
   }
   if (uPolarCap > 0.0) {
-    // A bright hood over the pole with a sharp collar at its edge.
-    float ay = abs(pt.y);
-    float cap = smoothstep(0.8, 0.9, ay + n * 0.03);
-    float collarDist = (ay - 0.83 + n * 0.02) / 0.02;
+    // A pearly hood over the pole with latitudinal variation; the underlying bands still show.
+    float ay = abs(pt.y) + nLo * 0.025;
+    float cap = smoothstep(0.8, 0.93, ay);
+    float collarDist = (ay - 0.83) / 0.035;
     float collar = exp(-collarDist * collarDist);
-    albedo = mix(albedo, uPolarCapCol, (cap * 0.75 + collar * 0.5) * uPolarCap * uBandAmt);
-    hgt += (cap * 0.5 + collar * 0.6) * uPolarCap;
+    vec3 hood = uPolarCapCol * (0.76 + 0.18 * nLo);
+    albedo = mix(albedo, hood, (cap * 0.63 + collar * 0.27) * uPolarCap * uBandAmt);
+    hgt += (cap * 0.32 + collar * 0.42) * uPolarCap;
   }
 
   // Storm cores, collars and companion clouds.
@@ -347,8 +354,6 @@ void main() {
   }
 
   // Lighting: soft wrapped terminator, warm twilight band, limb darkening and a thin bright haze.
-  vec3 N = normalize(vWorldNormal);
-  vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = uSunDir;
   float ndl = dot(N, L);
   // Screen-space bump from the cloud-height field: storms and zones read in relief close up.
@@ -366,7 +371,6 @@ void main() {
     Nb = normalize(max(abs(det), 1e-8) * N - grad * relief * 0.012 * uScale);
   }
   float ndlB = dot(Nb, L);
-  float mu = clamp(dot(N, V), 0.0, 1.0);
   float wrap = clamp((ndl + 0.14) / 1.14, 0.0, 1.0);
   float diffuse = mix(max(ndl, 0.0), wrap * wrap * (3.0 - 2.0 * wrap), 0.45);
   float limb = mix(1.0, 0.3 + 0.7 * pow(mu, 0.6), uLimbDark);

@@ -115,7 +115,6 @@ export class AudioEngine {
   private timer: ReturnType<typeof setInterval> | null = null;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private baseScale = 1;
-  private hurryScale = 1;
   private staticNodes = 0;
   /** Reverb impulse and noise loops computed ahead of the first gesture (see prepare()). */
   private prepared: { ir: AudioBuffer; noise: Record<NoiseColor, AudioBuffer> } | null = null;
@@ -430,7 +429,6 @@ export class AudioEngine {
   /** Crossfade to a mood. Before unlocking, the mood is remembered and starts on unlock. */
   setMood(m: Mood, fadeSeconds?: number): void {
     if (!MOODS[m] && m !== 'silence') return;
-    this.hurryScale = 1;
     if (!this.graph || !this.ctx) {
       this.wanted = m;
       return;
@@ -466,9 +464,8 @@ export class AudioEngine {
     this.baseScale = clamp(finite(speed, 1), 0.25, 8);
   }
 
-  /** The player hurried a sequence: fade the running timed sounds; later cues come faster. */
-  hurry(speed = 3.2): void {
-    this.hurryScale = clamp(finite(speed, 3.2), 1, 8);
+  /** Fade timed sounds already running when the player changes the sequence speed. */
+  hurry(): void {
     this.guard(() => {
       const now = this.ctx!.currentTime;
       for (const g of this.groups) if (TIMED.has(g.kind)) this.killGroup(g, now, 0.25);
@@ -648,7 +645,7 @@ export class AudioEngine {
   }
 
   private sec(s: number, def: number, min: number, max: number): number {
-    return clamp(finite(s, def) / (this.baseScale * this.hurryScale), min, max);
+    return clamp(finite(s, def) / this.baseScale, min, max);
   }
 
   private grade(g: number): Grade {

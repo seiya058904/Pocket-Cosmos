@@ -163,13 +163,13 @@ export class GameSystemsKit implements GameKit {
     return this.entry(this.game.collect());
   }
 
-  sellPending(): number {
+  sellPending(): number | null {
     const p = this.game.pending;
-    return p?.appraisal ? this.game.sell() : 0;
+    return p?.appraisal ? this.game.sell() : null;
   }
 
-  sellFromMuseum(id: string): number {
-    return this.game.item(id) ? this.game.sellFromMuseum(id) : 0;
+  sellFromMuseum(id: string): number | null {
+    return this.game.item(id) ? this.game.sellFromMuseum(id) : null;
   }
 
   collection(): CollectionEntry[] {

@@ -108,3 +108,25 @@ test('GameKit adapter maps the model onto the UI views', async () => {
   assert.equal(await kit.open(3), null);
   assert.ok(kit.drainNotices().length >= 1);
 });
+
+test('a failed roll leaves an owned pod or stardust available for the same retry', (t) => {
+  t.mock.method(console, 'error', () => {});
+  for (const pods of [1, 0]) {
+    const broken = stubCatalog();
+    const game = new Game({ catalog: broken, seed: () => 42 });
+    const data = { ...game.state, pods: [pods, 0, 0, 0], balance: PODS[0].price };
+    assert.ok(game.importSave(JSON.stringify(data)).ok);
+    const original = structuredClone(game.state);
+    const recover = broken.archetypes.map((def) => {
+      const build = def.build;
+      def.build = () => { throw new Error('test build failure'); };
+      return () => { def.build = build; };
+    });
+    assert.throws(() => game.openPod(0), /every candidate archetype failed/);
+    assert.deepEqual(game.state, original);
+    recover.forEach((restore) => restore());
+    const next = game.openPod(0);
+    assert.equal(next.index, 0);
+    assert.equal(next.paid, pods ? 'pod' : 'stardust');
+  }
+});

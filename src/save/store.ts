@@ -93,9 +93,8 @@ function defaultStorage(): StorageLike | null {
   try {
     const ls = (globalThis as { localStorage?: StorageLike }).localStorage;
     if (!ls) return null;
-    const probe = `${SAVE_KEY}.probe`;
-    ls.setItem(probe, '1');
-    ls.removeItem(probe);
+    // Quota can prevent writes while existing saves are still readable.
+    ls.getItem(SAVE_KEY);
     return ls;
   } catch {
     return null;
@@ -110,6 +109,10 @@ export function readSaveJson(json: string, now: number): { data: SaveData; migra
   } catch {
     return { error: 'bad-json' };
   }
+  return readSaveDocument(parsed, now);
+}
+
+function readSaveDocument(parsed: unknown, now: number): ReturnType<typeof readSaveJson> {
   const migrated = migrateSave(parsed, now);
   if ('error' in migrated) return { error: migrated.error };
   const repaired = repairSave(migrated.data, now);
@@ -125,30 +128,40 @@ export function exportSaveText(data: SaveData, now = Date.now()): string {
   return JSON.stringify({ app: SAVE_APP, kind: 'backup', version: SAVE_VERSION, exportedAt: now, sum: checksum(json), data }, null, 1);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasSaveIdentity(doc: unknown): boolean {
+  if (!isRecord(doc) || !Number.isInteger(doc.version)) return false;
+  if (doc.app === SAVE_APP) return true;
+  // Prototype saves predate the app marker. Require their identifying layout before replacement.
+  return doc.app === undefined && doc.version === 1
+    && Number.isFinite(doc.seed) && Number.isFinite(doc.stardust) && Number.isFinite(doc.discovered)
+    && isRecord(doc.pods) && Array.isArray(doc.museum);
+}
+
 /** Read a backup (export envelope, a raw save document, or a copied storage slot). */
 export function parseSaveText(text: string, now = Date.now()): ImportResult {
-  const trimmed = text.trim();
-  if (trimmed.startsWith(HEADER)) {
-    const slot = decodeSlot(trimmed);
+  let json = text.trim();
+  if (json.startsWith(HEADER)) {
+    const slot = decodeSlot(json);
     if (!slot.ok) return { ok: false, error: slot.reason === 'checksum' ? 'checksum' : 'not-a-save' };
-    const r = readSaveJson(slot.json, now);
-    return 'error' in r ? { ok: false, error: r.error } : { ok: true, ...r };
+    json = slot.json;
   }
-  let parsed: unknown;
+  let doc: unknown;
   try {
-    parsed = JSON.parse(trimmed);
+    doc = JSON.parse(json);
   } catch {
     return { ok: false, error: 'bad-json' };
   }
-  if (typeof parsed !== 'object' || parsed === null) return { ok: false, error: 'not-a-save' };
-  const env = parsed as Record<string, unknown>;
-  let doc: unknown = parsed;
-  if (env.kind === 'backup' && 'data' in env) {
-    if (env.app !== SAVE_APP) return { ok: false, error: 'not-a-save' };
-    if (typeof env.sum === 'string' && checksum(JSON.stringify(env.data)) !== env.sum) return { ok: false, error: 'checksum' };
-    doc = env.data;
+  if (isRecord(doc) && doc.kind === 'backup') {
+    if (doc.app !== SAVE_APP || !('data' in doc)) return { ok: false, error: 'not-a-save' };
+    if (typeof doc.sum === 'string' && checksum(JSON.stringify(doc.data)) !== doc.sum) return { ok: false, error: 'checksum' };
+    doc = doc.data;
   }
-  const r = readSaveJson(JSON.stringify(doc), now);
+  if (!hasSaveIdentity(doc)) return { ok: false, error: 'not-a-save' };
+  const r = readSaveDocument(doc, now);
   return 'error' in r ? { ok: false, error: r.error } : { ok: true, ...r };
 }
 

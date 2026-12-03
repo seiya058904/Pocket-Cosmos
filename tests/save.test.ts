@@ -293,3 +293,78 @@ test('import and reset only succeed once the replacement survives reload', () =>
   assert.deepEqual(newGame(storage).state, game.state);
   assert.equal(storage.keys().filter((key) => key.startsWith(SAVE_KEY + '.')).length, 1);
 });
+
+test('an unrelated import cannot replace the running or persisted game', () => {
+  const storage = new MemoryStorage();
+  const g = newGame(storage);
+  const first = g.openPod(0);
+  const unrelated = { app: 'unrelated-app', version: 2, entries: [1, 2, 3] };
+  const markerless = { version: 2 };
+  const notLegacy = { version: 1, seed: 1234 };
+  const texts = [
+    JSON.stringify(unrelated),
+    JSON.stringify(markerless),
+    JSON.stringify(notLegacy),
+    JSON.stringify({ app: 'pocketcosmos', kind: 'backup', data: unrelated }),
+    encodeSlot(JSON.stringify(unrelated), 1),
+  ];
+  for (const text of texts) assert.deepEqual(g.importSave(text), { ok: false, error: 'not-a-save' });
+  assert.equal(g.pending?.id, first.id);
+  assert.equal(newGame(storage).pending?.id, first.id);
+  const slot = encodeSlot(JSON.stringify(g.state), 10);
+  const parsed = parseSaveText(slot);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.data, g.state);
+});
+
+test('quota-full storage still loads the existing save', (t) => {
+  const storage = new MemoryStorage();
+  const g = newGame(storage);
+  const p = g.openPod(0);
+  const getter = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const browserStorage = {
+    getItem: (key: string) => storage.getItem(key),
+    setItem: () => { throw new Error('quota'); },
+    removeItem: () => {},
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: browserStorage });
+  t.after(() => {
+    if (getter) Object.defineProperty(globalThis, 'localStorage', getter);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  const restored = new Game({ catalog, store: new SaveStore({ onWarning: quiet }), seed: () => 7 });
+  assert.equal(restored.pending?.id, p.id);
+  assert.equal(restored.discovered, 1);
+  assert.deepEqual(restored.state, g.state);
+});
+
+test('damaged appraisal arrays recover without losing the saved value or the usable readings', () => {
+  const storage = new MemoryStorage();
+  const game = newGame(storage);
+  const first = game.openPod(0);
+  const kept = appraise(first.spec, stubFeatures(first.spec));
+  game.setAppraisal(kept);
+  game.collect();
+  const second = game.openPod(0);
+  const pending = appraise(second.spec, stubFeatures(second.spec));
+  game.setAppraisal(pending);
+  const damaged = {
+    ...game.state,
+    collection: game.state.collection.map((item) => ({
+      ...item,
+      appraisal: { ...kept, value: 7200, minerals: { ...kept.minerals, resources: null } },
+    })),
+    pending: { ...game.pending!, appraisal: { ...pending, value: 8900, traits: [null] } },
+  };
+  const kit = new GameSystemsKit(game);
+  assert.equal(kit.importSave(JSON.stringify(damaged)), 'ok');
+  const reloaded = new GameSystemsKit(newGame(storage));
+  const [entry] = reloaded.collection();
+  assert.equal(entry.id, first.id);
+  assert.equal(entry.value, 7200);
+  assert.equal(entry.appraisal!.minerals, kept.minerals.score);
+  assert.equal(entry.appraisal!.energy, kept.energy.score);
+  assert.equal(reloaded.pending()?.spec.id, second.id);
+  assert.equal(reloaded.pending()?.appraisal?.value, 8900);
+  assert.equal(reloaded.pending()?.appraisal?.ecology, pending.ecology.score);
+});

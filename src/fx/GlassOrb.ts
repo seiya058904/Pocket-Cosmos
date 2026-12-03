@@ -90,7 +90,7 @@ vec3 studio(vec3 R, float softbox) {
     vec2 q = abs(p - vec2(0.0, 0.08)) - vec2(0.28, 0.4);
     float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.12;
     float box = 1.0 - smoothstep(-0.05, 0.1, sd);
-    col += uKeyColor * 0.55 * softbox * box * (0.7 + 0.3 * smoothstep(0.5, -0.5, p.y));
+    col += uKeyColor * 0.55 * softbox * box * (0.7 + 0.3 * (1.0 - smoothstep(-0.5, 0.5, p.y)));
   }
   vec3 s = normalize(vec3(-k.x, 0.3, -k.z));
   vec3 sx = normalize(cross(vec3(0.0, 1.0, 0.0), s));
@@ -120,38 +120,46 @@ void main() {
 
   bool front = uFrontFace > 0.5;
   vec3 n = normalize(vObjDir);
-  float lat = n.y;
-  float alat = abs(lat);
-  float fw = max(fwidth(lat), 1e-5);
+  // A closed exhibit needs neither the traverse of the seal nor the motes of opening glass.
+  float cover = 1.0;
+  float lights = 0.0;
+  if (uForm < 1.0 || uOpen > 0.0) {
+    float lat = n.y;
+    float alat = abs(lat);
+    float fw = max(fwidth(lat), 1e-5);
 
-  // --- seal: a ring traces the equator, glass grows to both poles, a glint sweeps across
-  float ringT = smoothstep(0.0, 0.2, uForm);
-  float grow = smoothstep(0.17, 0.86, uForm);
-  grow = grow * grow * (3.0 - 2.0 * grow);
-  float edgeS = sin(grow * PI * 0.5);
-  float az = fract(0.5 - atan(n.z, n.x) / TAU);
-  float formCover = uForm >= 1.0 ? 1.0 : (grow > 0.0 ? 1.0 - smoothstep(edgeS - fw, edgeS + fw, alat) : 0.0);
-  float head = exp(-pow((ringT - az) * 14.0, 2.0)) * (1.0 - step(1.0, ringT));
-  float ring = pxLine(lat, fw, 0.7) * step(az, ringT) * (1.0 - smoothstep(0.0, 0.25, grow)) * (0.8 + 1.6 * head);
-  float growing = step(1e-4, grow) * (1.0 - smoothstep(0.8, 0.95, edgeS));
-  float edge = pxLine(alat - edgeS, fw, 0.6) * growing;
-  float fresh = (1.0 - smoothstep(0.0, 0.22, edgeS - alat)) * formCover * growing;
+    // A ring traces the equator, then the glass grows towards both poles.
+    float ringT = smoothstep(0.0, 0.2, uForm);
+    float grow = smoothstep(0.17, 0.86, uForm);
+    grow = grow * grow * (3.0 - 2.0 * grow);
+    float edgeS = sin(grow * PI * 0.5);
+    float az = fract(0.5 - atan(n.z, n.x) / TAU);
+    float formCover = uForm >= 1.0 ? 1.0 : (grow > 0.0 ? 1.0 - smoothstep(edgeS - fw, edgeS + fw, alat) : 0.0);
+    float head = exp(-pow((ringT - az) * 14.0, 2.0)) * (1.0 - step(1.0, ringT));
+    float ring = pxLine(lat, fw, 0.7) * step(az, ringT) * (1.0 - smoothstep(0.0, 0.25, grow)) * (0.8 + 1.6 * head);
+    float growing = step(1e-4, grow) * (1.0 - smoothstep(0.8, 0.95, edgeS));
+    float edge = pxLine(alat - edgeS, fw, 0.6) * growing;
+    float fresh = (1.0 - smoothstep(0.0, 0.22, edgeS - alat)) * formCover * growing;
+    float sparkle = fresh * pow(vnoise(n * 64.0 + vec3(uTime * 1.7, 0.0, uSeed)), 10.0) * 9.0;
 
-  // --- take out: the glass parts at the top and retracts down, breaking into light
-  float openE = uOpen * uOpen * (3.0 - 2.0 * uOpen);
-  float top = 1.0 - 2.06 * openE;
-  float nb = (vnoise(n * 14.0 + vec3(0.0, uTime * 0.6, uSeed)) - 0.5) * 0.035;
-  float openCover = uOpen > 0.0 ? 1.0 - smoothstep(top - fw, top + fw, lat + nb) : 1.0;
-  float opening = step(1e-4, uOpen) * (1.0 - step(1.0, uOpen));
-  float openEdge = pxLine(lat + nb - top, fw, 1.1) * opening;
-  float above = lat + nb - top;
-  float motes = opening * (1.0 - smoothstep(0.0, 0.16, above)) * step(0.0, above)
-              * pow(vnoise(n * 70.0 + vec3(0.0, -uTime * 2.5, uSeed)), 9.0) * 6.0;
-
-  float cover = formCover * openCover;
-  float sparkle = fresh * pow(vnoise(n * 64.0 + vec3(uTime * 1.7, 0.0, uSeed)), 10.0) * 9.0;
-  float lights = min(ring + edge + sparkle + openEdge + motes, 2.2);
-  if (cover <= 0.001 && lights <= 0.001) discard;
+    cover = formCover;
+    lights = ring + edge + sparkle;
+    if (uOpen > 0.0) {
+      // The glass breaks into light as it retracts from the top.
+      float openE = uOpen * uOpen * (3.0 - 2.0 * uOpen);
+      float top = 1.0 - 2.06 * openE;
+      float nb = (vnoise(n * 14.0 + vec3(0.0, uTime * 0.6, uSeed)) - 0.5) * 0.035;
+      cover *= 1.0 - smoothstep(top - fw, top + fw, lat + nb);
+      float opening = step(1e-4, uOpen) * (1.0 - step(1.0, uOpen));
+      float openEdge = pxLine(lat + nb - top, fw, 1.1) * opening;
+      float above = lat + nb - top;
+      float motes = opening * (1.0 - smoothstep(0.0, 0.16, above)) * step(0.0, above)
+                  * pow(vnoise(n * 70.0 + vec3(0.0, -uTime * 2.5, uSeed)), 9.0) * 6.0;
+      lights += openEdge + motes;
+    }
+    lights = min(lights, 2.2);
+    if (cover <= 0.001 && lights <= 0.001) discard;
+  }
 
   // --- glass
   vec3 Nw = normalize(vWorldNormal);
@@ -170,15 +178,6 @@ void main() {
   // A small, crisp point: bright enough to sparkle, never enough to bloom over the body.
   vec3 spec = uKeyColor * (pow(NdH, 4000.0) * 1.5 + pow(NdH, 600.0) * 0.05);
 
-  // Screen-space refraction: near zero in the middle, strong at the rim, slight dispersion.
-  vec3 Nv = normalize((viewMatrix * vec4(N, 0.0)).xyz);
-  float bend = uRefract * vProjR * (0.01 + 0.34 * rim * rim * rim);
-  vec2 off = Nv.xy * bend * vec2(uResolution.y / uResolution.x, 1.0);
-  float disp = 0.035 * rim * rim;
-  vec3 refr = vec3(
-    texture2D(tScene, suv - off * (1.0 + disp)).r,
-    texture2D(tScene, suv - off).g,
-    texture2D(tScene, suv - off * (1.0 - disp)).b);
   float T = 1.0 - F;
   vec3 innerGlow = uLightColor * pow(rim, 3.5) * 0.035 * uGlow;
   // Light caught in the glass thickness right at the silhouette: what makes small orbs read as glass.
@@ -187,21 +186,32 @@ void main() {
   // Premultiplied output: dst * (1 - a) + src. The middle keeps the crisp scene underneath.
   vec3 src;
   float keep;
+  float glint = 0.0;
   if (front) {
+    // Screen-space refraction: near zero in the middle, strong at the rim, slight dispersion.
+    vec3 Nv = normalize((viewMatrix * vec4(N, 0.0)).xyz);
+    float bend = uRefract * vProjR * (0.01 + 0.34 * rim * rim * rim);
+    vec2 off = Nv.xy * bend * vec2(uResolution.y / uResolution.x, 1.0);
+    float disp = 0.035 * rim * rim;
+    vec3 refr = vec3(
+      texture2D(tScene, suv - off * (1.0 + disp)).r,
+      texture2D(tScene, suv - off).g,
+      texture2D(tScene, suv - off * (1.0 - disp)).b);
     float replace = smoothstep(0.18, 0.85, rim);
     src = refr * uTint * replace * T + refl + spec + innerGlow + edgeLine;
     keep = (1.0 - replace) * T;
+    if (uForm > 0.86 && uForm < 1.0) {
+      // The glint only sweeps across the front face as the sphere closes.
+      float gT = smoothstep(0.86, 1.0, uForm);
+      float band = dot(Nv.xy, normalize(vec2(1.0, 0.55)));
+      glint = exp(-pow((band - mix(-1.25, 1.25, gT)) / 0.04, 2.0)) * sin(gT * PI) * cover * 0.35;
+    }
   } else {
     src = refl * 0.5 + spec * 0.15 + innerGlow * 0.6;
     keep = 1.0 - F * 0.5;
   }
   src = min(src, vec3(4.0)) * cover;
   float alpha = (1.0 - keep) * cover;
-
-  // Glint sweep once the sphere has closed.
-  float gT = smoothstep(0.86, 1.0, uForm) * (1.0 - step(1.0, uForm));
-  float band = dot(Nv.xy, normalize(vec2(1.0, 0.55)));
-  float glint = exp(-pow((band - mix(-1.25, 1.25, gT)) / 0.04, 2.0)) * sin(gT * PI) * cover * (front ? 0.35 : 0.0);
 
   vec3 light = uLightColor * lights + vec3(1.0, 0.97, 0.92) * glint;
   gl_FragColor = vec4(src + light * (front ? 1.0 : 0.55), alpha);

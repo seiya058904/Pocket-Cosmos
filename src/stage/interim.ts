@@ -257,17 +257,17 @@ export class InterimGame implements GameKit {
     return entry;
   }
 
-  sellPending(): number {
+  sellPending(): number | null {
     const p = this.pend;
-    if (!p || !p.appraisal) return 0;
+    if (!p?.appraisal) return null;
     this.wallet += p.appraisal.value;
     this.pend = null;
     return p.appraisal.value;
   }
 
-  sellFromMuseum(id: string): number {
+  sellFromMuseum(id: string): number | null {
     const i = this.items.findIndex((x) => x.id === id);
-    if (i < 0) return 0;
+    if (i < 0) return null;
     const [it] = this.items.splice(i, 1);
     this.wallet += it.value;
     return it.value;

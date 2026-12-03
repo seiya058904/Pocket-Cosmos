@@ -108,7 +108,7 @@ export interface UIHandlers {
   onSkip(): void;
   onSetting<K extends keyof SettingsView>(key: K, value: SettingsView[K]): void;
   onExportSave(): void;
-  onImportSave(text: string): void;
+  onImportSave(text: string): string | null;
   onResetSave(): void;
   getSettings(): SettingsView;
 }
@@ -171,7 +171,7 @@ export class UI {
 
   // birth / appraisal
   private readonly titleCard: HTMLElement;
-  private readonly skip: HTMLElement;
+  private readonly skip: HTMLButtonElement;
   private readonly label: HTMLElement;
   private readonly pinsLayer: HTMLElement;
   private readonly pins = new Map<string, { el: HTMLElement; width: number; height: number }>();
@@ -184,11 +184,16 @@ export class UI {
   // museum
   private readonly museumBar: HTMLElement;
   private readonly museumStats: HTMLElement;
+  private readonly museumFocus: HTMLElement;
+  private museumFilter = 'all';
   private readonly filterBtns = new Map<string, HTMLButtonElement>();
   private readonly plaquesLayer: HTMLElement;
   private plaques = new Map<string, HTMLElement>();
   private readonly museumActions: HTMLElement;
   private readonly museumEmpty: HTMLElement;
+  private readonly museumEmptyTitle: HTMLElement;
+  private readonly museumEmptyDetails: HTMLElement;
+  private readonly museumEmptyAction: HTMLButtonElement;
 
   private readonly toasts: HTMLElement;
   private toastList: ToastRec[] = [];
@@ -203,7 +208,7 @@ export class UI {
     const wordmark = h('div', { class: 'wordmark' }, icon(ICONS.orbit, 'orbit-mark'), h('span', { class: 'zh', text: '口袋宇宙' }));
     this.balanceEl = stardustAmount(0);
     this.balanceEl.setAttribute('aria-label', '星尘');
-    this.soundBtn = h('button', { class: 'icon-btn interactive', 'aria-label': '声音', onclick: () => handlers.onToggleSound() }, icon(ICONS.soundOn));
+    this.soundBtn = h('button', { class: 'icon-btn interactive', 'aria-label': '静音', onclick: () => handlers.onToggleSound() }, icon(ICONS.soundOn));
     this.settingsBtn = h('button', { class: 'icon-btn settings-btn interactive', 'aria-label': '设置', 'aria-haspopup': 'dialog', onclick: () => this.openSettings() }, icon(ICONS.settings));
     this.top = h('header', { class: 'hud-top region slide-up' }, wordmark, h('div', { class: 'balance' }, this.balanceEl, this.soundBtn, this.settingsBtn));
 
@@ -227,12 +232,13 @@ export class UI {
 
     // --- birth / appraisal ---
     this.titleCard = h('div', { class: 'title-card', 'aria-live': 'polite' });
-    this.skip = h('div', { class: 'skip-hint' }, '轻触加速');
+    this.skip = h('button', { class: 'text-btn skip-hint interactive', text: '加速演出', onclick: () => handlers.onSkip() });
     this.label = h('aside', { class: 'label interactive', 'aria-label': '鉴定' });
     this.pinsLayer = h('div', { class: 'pins', 'aria-hidden': 'true' });
 
     // --- museum ---
     this.museumStats = h('div', { class: 'stats' });
+    this.museumFocus = h('span', { class: 'visually-hidden', role: 'status' });
     const filters = h('div', { class: 'filters', role: 'group', 'aria-label': '筛选' });
     for (const [key, name] of MUSEUM_FILTERS) {
       const b = h('button', { class: 'text-btn interactive', 'aria-pressed': key === 'all' ? 'true' : 'false', text: name, onclick: () => this.setFilter(key, true) });
@@ -246,6 +252,7 @@ export class UI {
       h('span', { class: 'title', text: '收藏馆' }),
       this.museumStats,
       filters,
+      this.museumFocus,
     );
     this.plaquesLayer = h('div', { class: 'plaques', 'aria-hidden': 'true' });
     this.museumActions = h(
@@ -255,13 +262,17 @@ export class UI {
       h('button', { class: 'btn interactive', text: '取出鉴赏', onclick: () => handlers.onMuseumTakeOut() }),
       h('button', { class: 'icon-btn interactive', 'aria-label': '下一件', onclick: () => handlers.onMuseumStep(1) }, icon(ICONS.next)),
     );
-    this.museumEmpty = h(
-      'div',
-      { class: 'museum-empty' },
-      h('p', { text: '这里还空着。' }),
-      h('p', { text: '开启探索舱，把喜欢的天体收藏起来。' }),
-      h('button', { class: 'btn interactive', text: '去探索', onclick: () => handlers.onBack() }),
-    );
+    this.museumEmptyTitle = h('p');
+    this.museumEmptyDetails = h('p', { text: '开启探索舱，把喜欢的天体收藏起来。' });
+    this.museumEmptyAction = h('button', { class: 'btn interactive' });
+    this.museumEmptyAction.onclick = () => {
+      if (this.museumFilter === 'all') handlers.onBack();
+      else {
+        this.setFilter('all', true);
+        this.filterBtns.get('all')?.focus({ preventScroll: true });
+      }
+    };
+    this.museumEmpty = h('div', { class: 'museum-empty' }, this.museumEmptyTitle, this.museumEmptyDetails, this.museumEmptyAction);
 
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     this.hint = h('div', { class: 'hint is-hidden' });
@@ -339,7 +350,13 @@ export class UI {
   private syncMuseumChrome(): void {
     const inMuseum = this.mode === 'museum';
     this.setShown(this.museumActions, inMuseum && this.plaques.size > 0);
-    this.setShown(this.museumEmpty, inMuseum && this.plaques.size === 0);
+    const empty = inMuseum && this.plaques.size === 0;
+    this.setShown(this.museumEmpty, empty);
+    if (!empty) return;
+    const filtered = this.museumFilter !== 'all';
+    this.museumEmptyTitle.textContent = filtered ? '此筛选下没有藏品。' : '这里还空着。';
+    this.museumEmptyDetails.hidden = filtered;
+    this.museumEmptyAction.textContent = filtered ? '查看全部' : '去探索';
   }
 
   // ---------------------------------------------------------------- balance & sound
@@ -637,8 +654,15 @@ export class UI {
   }
 
   setFilter(filter: string, notify = false): void {
+    this.museumFilter = filter;
     for (const [k, b] of this.filterBtns) b.setAttribute('aria-pressed', k === filter ? 'true' : 'false');
     if (notify) this.handlers.onFilter(filter);
+    this.syncMuseumChrome();
+  }
+
+  setMuseumFocus(item: Pick<PlaqueView, 'name' | 'code'> | null): void {
+    const text = item ? `${item.name} · ${item.code}` : '';
+    if (this.museumFocus.textContent !== text) this.museumFocus.textContent = text;
   }
 
   /**
@@ -766,7 +790,7 @@ export class UI {
       window.removeEventListener('keydown', onKey, true);
       if (this.modal?.el === el) this.modal = null;
       el.inert = true;
-      el.removeAttribute('aria-modal');
+      focusEl.removeAttribute('aria-modal');
       this.syncInert();
       el.classList.add('closing');
       window.setTimeout(() => el.remove(), exitMs('base'));
@@ -868,7 +892,7 @@ export class UI {
       qGroup.append(b);
     });
     quality.append(qGroup);
-    const quick = h('button', { class: 'text-btn interactive', 'aria-pressed': s.quickShows ? 'true' : 'false', text: s.quickShows ? '已开启' : '已关闭' });
+    const quick = h('button', { class: 'text-btn interactive', 'aria-label': '简洁演出', 'aria-pressed': s.quickShows ? 'true' : 'false', text: s.quickShows ? '已开启' : '已关闭' });
     quick.onclick = () => {
       const on = quick.getAttribute('aria-pressed') !== 'true';
       quick.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -876,10 +900,34 @@ export class UI {
       this.handlers.onSetting('quickShows', on);
     };
     const file = h('input', { type: 'file', accept: 'application/json,.json', style: 'display:none' }) as HTMLInputElement;
+    const importBtn = h('button', { class: 'text-btn interactive', text: '导入', onclick: () => file.click() });
+    const importStatus = h('p', { class: 'setting-status', role: 'status' });
     file.onchange = async () => {
       const f = file.files?.[0];
-      if (f) this.handlers.onImportSave(await f.text());
-      close();
+      if (!f || this.modal?.el !== sheet) return;
+      file.value = '';
+      importBtn.disabled = true;
+      importStatus.textContent = '正在读取存档…';
+      let source: string;
+      try {
+        source = await f.text();
+      } catch {
+        if (this.modal?.el === sheet) {
+          importStatus.textContent = '无法读取文件，请重试';
+          importBtn.disabled = false;
+          if (document.activeElement === document.body) importBtn.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (this.modal?.el !== sheet) return;
+      const problem = this.handlers.onImportSave(source);
+      if (!problem) {
+        close();
+        return;
+      }
+      importStatus.textContent = problem;
+      importBtn.disabled = false;
+      if (document.activeElement === document.body) importBtn.focus({ preventScroll: true });
     };
     let confirmReset = false;
     const reset = h('button', { class: 'text-btn interactive', text: '重新开始' });
@@ -905,10 +953,11 @@ export class UI {
         'div',
         { class: 'setting-row' },
         h('span', { text: '存档' }),
-        h('span', {}, h('button', { class: 'text-btn interactive', text: '导出', onclick: () => this.handlers.onExportSave() }), h('button', { class: 'text-btn interactive', text: '导入', onclick: () => file.click() })),
+        h('span', {}, h('button', { class: 'text-btn interactive', text: '导出', onclick: () => this.handlers.onExportSave() }), importBtn),
         reset,
       ),
       file,
+      importStatus,
       h('button', { class: 'btn interactive', text: '完成', onclick: () => close() }),
     );
     const sheet = h('div', { class: 'sheet interactive', onclick: (e: Event) => e.target === sheet && close() }, panel);

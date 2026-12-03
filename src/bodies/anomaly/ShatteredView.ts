@@ -127,9 +127,9 @@ void main() {
     float w = (tnoise(vOrig * 2.1 + uNoiseOff) - 0.5) * 0.08 + (tnoise(vOrig * 7.3) - 0.5) * 0.025;
     float rr = r + w;
     vec3 c = uRock;
-    c = mix(c, uStrataA, smoothstep(0.94, 0.925, rr));
-    c = mix(c, uStrataB, smoothstep(0.8, 0.785, rr));
-    c = mix(c, uStrataC, smoothstep(0.64, 0.625, rr));
+    c = mix(c, uStrataA, 1.0 - smoothstep(0.925, 0.94, rr));
+    c = mix(c, uStrataB, 1.0 - smoothstep(0.785, 0.8, rr));
+    c = mix(c, uStrataC, 1.0 - smoothstep(0.625, 0.64, rr));
     // Pale seams between the layers and fine bedding inside them.
     vec3 layerDepth = (vec3(rr) - vec3(0.93, 0.79, 0.63)) / 0.006;
     float seam = dot(exp(-layerDepth * layerDepth), vec3(1.0));
@@ -137,9 +137,9 @@ void main() {
     c *= bed * (0.78 + 0.44 * tnoise(vOrig * 10.0));
     c = mix(c, c * 1.9 + 0.04, seam * 0.6);
     albedo = c;
-    float hot = smoothstep(0.7, 0.4, rr);
+    float hot = 1.0 - smoothstep(0.4, 0.7, rr);
     float vein = 1.0 - smoothstep(0.0, 0.022, abs(tnoise(vOrig * 3.1 + 1.7) - 0.5));
-    emis += uGlow * (hot * hot * 1.6 + vein * smoothstep(0.85, 0.55, rr) * 2.4) * uHeat;
+    emis += uGlow * (hot * hot * 1.6 + vein * (1.0 - smoothstep(0.55, 0.85, rr)) * 2.4) * uHeat;
     if (kind > 1.5) emis += uGlow * (0.9 + 1.4 * tnoise(vOrig * 5.0 + vec3(0.0, uTime * 0.04, 0.0))) * uHeat;
     if (uWallStyle == 1) {
       // Cross-bedded sandstone slopes across the deeper radial strata.

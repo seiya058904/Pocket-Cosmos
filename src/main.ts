@@ -99,8 +99,11 @@ const handlers: UIHandlers = {
   },
   onImportSave: (text) => {
     const result = game.importSave(text);
-    if (result === 'ok') location.reload();
-    else ui.toast(result === 'storage' ? '无法保存导入进度，当前进度已保留' : '无法读取这个存档文件');
+    if (result === 'ok') {
+      location.reload();
+      return null;
+    }
+    return result === 'storage' ? '无法保存导入进度，当前进度已保留' : '无法读取这个存档文件';
   },
   onResetSave: () => {
     if (game.resetSave()) location.reload();

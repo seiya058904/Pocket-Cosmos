@@ -140,6 +140,15 @@ body.ready .stage-canvas {
 
 /* ---------- type ---------- */
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .num {
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
@@ -348,6 +357,12 @@ body.ready .stage-canvas {
 
 .slide-up.is-hidden {
   transform: translateY(calc(var(--shift) * -1)) !important;
+}
+
+/* The two headers occupy the same space. Complete the outgoing switch before the entrance. */
+.hud-top.is-hidden,
+.museum-bar.is-hidden {
+  transition: none !important;
 }
 
 /* ---------- HUD ---------- */
@@ -968,6 +983,7 @@ body.ready .stage-canvas {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
+  width: min(22rem, calc(100% - 2 * var(--edge)));
   text-align: center;
   display: grid;
   gap: 18px;
@@ -1053,14 +1069,13 @@ body.ready .stage-canvas {
 
 .skip-hint {
   position: absolute;
-  bottom: calc(var(--safe-bottom) + 22px);
+  bottom: calc(var(--safe-bottom) + var(--sp-2));
   left: 50%;
-  transform: translateX(-50%);
-  color: var(--mist-dim);
-  font-size: var(--fs-caption);
-  letter-spacing: var(--track-caps);
-  text-indent: var(--track-caps);
-  transition: opacity var(--dur-slow) var(--ease-standard);
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  translate: -50% 0;
+  color: var(--mist);
+  letter-spacing: var(--track-label);
 }
 
 .title-card {
@@ -1193,6 +1208,16 @@ body.ready .stage-canvas {
 .setting-row .note {
   color: var(--mist);
   font-size: var(--fs-small);
+}
+
+.setting-status {
+  margin: 0;
+  color: var(--mist);
+  font-size: var(--fs-small);
+}
+
+.setting-status:empty {
+  position: absolute;
 }
 
 .setting-row input[type='range'] {

@@ -122,7 +122,7 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
       float arm = 0.5 + 0.5 * cos(3.0 * (ang + 3.0 * log(xr)) - uDustSpin);
       float spark = tnoise(vec3(pc.xz * 2.3, 0.37) + uNoiseOff);
       float grain = tnoise(vec3(pc.xz * 7.0, 0.71) + uNoiseOff);
-      float fall = smoothstep(1.15, 0.6, xr) * smoothstep(0.04, 0.2, xr);
+      float fall = (1.0 - smoothstep(0.6, 1.15, xr)) * smoothstep(0.04, 0.2, xr);
       float d = fall * (0.2 + 0.8 * arm * arm) * (0.4 + 1.2 * smoothstep(0.5, 0.75, spark)) * (0.55 + 0.9 * grain);
       vec3 dc = mix(vec3(0.55, 0.66, 1.0), vec3(1.0, 0.84, 0.62), smoothstep(0.4, 0.8, grain));
       float a = clamp(d * 0.45 * uDust, 0.0, 0.8);
@@ -140,7 +140,7 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
 #endif
   // The ignition front sweeps from the inner edge outwards.
   float front = mix(0.9, xo * 1.15, uIgnite);
-  float lit = smoothstep(front, front - 0.3, x);
+  float lit = 1.0 - smoothstep(front - 0.3, front, x);
   if (lit <= 0.001) return outc;
 
   // Radial profile: a crisp hot inner edge, a soft outer fade; faint gas plunging inside the edge.
@@ -363,7 +363,7 @@ void main() {
           float xm = rm / uDiscIn;
           float rad = smoothstep(0.85, 1.2, xm) * pow(max(xm, 0.85), -2.0) * (1.0 - smoothstep(uDiscOut * 0.45, uDiscOut * 1.05, rm));
           float front = mix(0.9, uDiscOut / uDiscIn * 1.15, uIgnite);
-          rad *= smoothstep(front, front - 0.3, xm);
+          rad *= 1.0 - smoothstep(front - 0.3, front, xm);
           float gs = gaussSeg(pPrev.y, p.y, h) * segLen;
           col += T * coronaCol * rad * gs * uBright * (0.25 + 1.4 * uThick) * (1.0 + 0.8 * uQuasar);
         }

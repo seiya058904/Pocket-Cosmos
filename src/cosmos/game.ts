@@ -336,6 +336,9 @@ export class Game {
     const blocker = this.openBlocker(tier);
     if (blocker) throw new GameError(blocker);
     const d = this.data;
+    const roll = rollBody({ catalog: this.catalog, masterSeed: d.masterSeed, index: d.discovered, tier, pity: d.pity, isNameTaken: (n) => this.names.has(n) });
+    const spec = roll.spec;
+    const at = this.now();
     let paid: PendingDiscovery['paid'] = 'pod';
     if (d.pods[tier] > 0) d.pods[tier]--;
     else {
@@ -345,9 +348,6 @@ export class Game {
       d.stats.spent += price;
       d.stats.bought[tier]++;
     }
-    const roll = rollBody({ catalog: this.catalog, masterSeed: d.masterSeed, index: d.discovered, tier, pity: d.pity, isNameTaken: (n) => this.names.has(n) });
-    const spec = roll.spec;
-    const at = this.now();
     const pending: PendingDiscovery = { id: spec.id, index: roll.index, tier, spec, openedAt: at, pityForced: roll.pityForced, paid, appraisal: null, appraisedAt: null };
     d.pending = pending;
     d.discovered++;
