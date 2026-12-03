@@ -382,6 +382,12 @@ export interface MeasureJobResult {
 // The canonical mesh normally finishes far sooner, including on mobile. A dead worker
 // should fall back instead of holding the playing sequence at its appraisal gate forever.
 const MEASURE_WORKER_TIMEOUT = 15_000;
+const FEATURE_KEYS = Object.keys(emptyFeatures()) as Array<keyof BodyFeatures>;
+
+function completeFeatures(value: unknown): boolean {
+  return isObject(value) && FEATURE_KEYS.every((key) => Number.isFinite(value[key]))
+    && (value.extra === undefined || (isObject(value.extra) && Object.values(value.extra).every(Number.isFinite)));
+}
 let worker: Worker | null = null;
 let workerBroken = false;
 let nextJob = 1;
@@ -420,6 +426,10 @@ function measureWorker(): Worker | null {
       }
       const job = inflight.get(data.id);
       if (!job) return;
+      if (data.ok && !completeFeatures(data.features)) {
+        failWorker(w, 'Incomplete measurement worker response');
+        return;
+      }
       inflight.delete(data.id);
       clearTimeout(job.timeout);
       if (data.ok && data.features) job.resolve(data.features);

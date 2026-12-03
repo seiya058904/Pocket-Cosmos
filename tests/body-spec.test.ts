@@ -111,3 +111,59 @@ test('imports recover missing non-terrestrial renders while retaining identity a
   assert.deepEqual(pending.appraisal, jovian.appraisal);
   assert.deepEqual(pending.spec, restored.get(jovian.id)?.spec);
 });
+
+test('partially damaged render geometry recovers while older usable layouts stay intact', async () => {
+  const catalog = await loadCatalog();
+  const legacy = (id: string) => golden.bodies.find(({ spec }) => spec.archetype === id)!;
+  const sample = (id: string, index: number, render: BodySpec['render']) => {
+    const source = legacy(id);
+    const spec = { ...source.spec, id: 'import-' + index, render };
+    return {
+      id: spec.id,
+      index,
+      spec,
+      appraisal: appraise(spec, source.measure, catalog.traitsOf(spec.family)),
+      tier: 0,
+      acquiredAt: 2,
+      discoveredAt: 1,
+    } satisfies CollectionItem;
+  };
+  const giant = legacy('jovian').spec.render.giant as Record<string, unknown>;
+  const star = legacy('yellowdwarf').spec.render.star as Record<string, unknown>;
+  const dyson = legacy('dyson').spec.render.structure as Record<string, unknown>;
+  const ring = legacy('ringworld').spec.render.structure as Record<string, unknown>;
+  const fractured = legacy('shattered').spec.render;
+  const cloud = legacy('nebula').spec.render;
+  const planet = legacy('lava').spec.render.planet as Record<string, unknown>;
+  const invalid = [
+    sample('jovian', 0, { giant: { ...giant, companionClouds: {} } }),
+    sample('jovian', 1, { giant: { ...giant, waveK: 5 } }),
+    sample('shattered', 2, { ...fractured, chunks: 0 }),
+    sample('nebula', 3, { ...cloud, stars: [] }),
+    sample('lava', 4, {}),
+    sample('yellowdwarf', 5, { star: { ...star, arcs: [{ lat: 1, lon: 2, span: 0.2, angle: 0, height: 1, width: 1, strands: 1e9, kind: 0 }] } }),
+    sample('dyson', 6, { structure: { ...dyson, engine: { dir: null } } }),
+    sample('ringworld', 7, { structure: { ...ring, segments: 0 } }),
+    sample('blackhole', 8, { ...legacy('blackhole').spec.render, wormhole: {} }),
+  ];
+  const intact = [
+    sample('jovian', 9, { giant: { ...giant, companionClouds: null, waveK: null } }),
+    sample('lava', 10, { params: planet }),
+    sample('lava', 11, planet),
+  ];
+  const data = { ...newSave(7, 1, [3, 0, 0, 0], 0), collection: [...invalid, ...intact] };
+  const storage = new MemoryStorage();
+  const makeGame = () => new Game({ catalog, store: new SaveStore({ storage, onWarning: () => {} }) });
+  const g = makeGame();
+  const result = g.importSave(exportSaveText(data));
+  assert.ok(result.ok);
+  assert.equal(result.repairs.filter((repair) => repair.startsWith('render restored')).length, invalid.length);
+  const restored = new Map(makeGame().museum.map((item) => [item.id, item]));
+  for (const item of invalid) {
+    const archetype = catalog.archetype(item.spec.archetype)!;
+    const render = archetype.build(item.spec.seed, item.spec.grade).render;
+    assert.deepEqual(restored.get(item.id)?.spec, { ...item.spec, render }, item.id);
+    assert.deepEqual(restored.get(item.id)?.appraisal, item.appraisal, item.id);
+  }
+  for (const item of intact) assert.deepEqual(restored.get(item.id)?.spec, item.spec, item.id);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TerrainService } from '../src/bodies/terrestrial/TerrainService';
-import type { TerrainJob, TerrainJobResult } from '../src/bodies/terrestrial/terrainWorker';
+import { runTerrainJob, type TerrainJob, type TerrainJobResult } from '../src/bodies/terrestrial/terrainWorker';
 import { DEFAULT_PARAMS, shapeParamsOf } from '../src/planet/params';
 
 class FakeWorker {
@@ -173,5 +173,22 @@ test('a silent worker hits its own deadline and completed jobs clear theirs', as
   t.mock.timers.tick(25_000);
   await silent;
   assert.equal(workers[0].terminated, true);
+  assert.equal(service.pendingCount, 0);
+});
+
+test('nominal terrain success with an incomplete mesh uses the existing fallback', async (t) => {
+  const workers = installFakeWorker(t);
+  const service = new TerrainService(1);
+  t.after(() => service.dispose());
+  const first = service.generate(shape, { terrain: true, frequency: 8 });
+  const worker = workers[0];
+  const valid = runTerrainJob(worker.jobs[0], null);
+  worker.onmessage?.({ data: valid });
+  assert.equal((await first).terrain?.mesh, valid.terrain?.mesh);
+
+  const second = service.generate(shape, { terrain: true, frequency: 8 });
+  worker.onmessage?.({ data: { id: worker.jobs[1].id, ok: true, ms: 1, terrain: {} as TerrainJobResult['terrain'] } });
+  assert.ok((await second).terrain?.mesh.positions instanceof Float32Array);
+  assert.equal(worker.terminated, true);
   assert.equal(service.pendingCount, 0);
 });

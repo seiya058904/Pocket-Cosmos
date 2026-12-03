@@ -1,4 +1,4 @@
-import type { MoonResult, TerrainResult } from '../../planet/generator';
+import type { MeshData, MoonResult, TerrainResult } from '../../planet/generator';
 import type { Landmarks } from '../../planet/landmarks';
 import type { ShapeParams } from '../../planet/params';
 import type { PropPlacement } from '../../planet/props';
@@ -40,6 +40,32 @@ interface Running {
 }
 
 const TERRAIN_WORKER_TIMEOUT = 30_000;
+
+function completeMesh(mesh: MeshData | undefined): boolean {
+  if (!(mesh?.positions instanceof Float32Array)) return false;
+  const vertices = mesh.positions.length / 3;
+  return Number.isInteger(vertices) && vertices >= 3
+    && mesh.normals instanceof Float32Array && mesh.normals.length === vertices * 3
+    && mesh.data instanceof Float32Array && mesh.data.length === vertices * 4
+    && mesh.ao instanceof Float32Array && mesh.ao.length === vertices
+    && (mesh.indices === null || (mesh.indices instanceof Uint32Array && mesh.indices.length >= 3 && mesh.indices.length % 3 === 0));
+}
+
+function completeResult(job: TerrainJob, result: TerrainJobResult): boolean {
+  if (job.terrain) {
+    const terrain = result.terrain;
+    if (!terrain || !completeMesh(terrain.mesh) || terrain.vertexCount * 3 !== terrain.mesh.positions.length) return false;
+    const size = job.props?.heightFieldSize;
+    if (size && !job.shape.lowPoly) {
+      const field = terrain.heightField;
+      if (!field || field.size !== size || !Array.isArray(field.faces) || field.faces.length !== 6
+        || !field.faces.every((face) => face instanceof Uint16Array && face.length === size * size * 2)) return false;
+    }
+    if (job.props && (!Array.isArray(result.props?.sets) || !Array.isArray(result.props?.villages))) return false;
+  }
+  return !job.moons || (Array.isArray(result.moons) && result.moons.length === job.shape.moons
+    && result.moons.every((moon) => completeMesh(moon?.mesh)));
+}
 
 /**
  * A small pool of terrain workers with a priority queue and promise-based results. Falls back to
@@ -141,7 +167,7 @@ export class TerrainService {
     }
     const { item, timeout } = running;
     if (item.job.id !== res.id) return; // Late or duplicate result from a previous job.
-    if (res.ok && ((item.job.terrain && !res.terrain) || (item.job.moons && !Array.isArray(res.moons)))) {
+    if (res.ok && !completeResult(item.job, res)) {
       this.onWorkerError(w, 'Incomplete terrain worker response');
       return;
     }
