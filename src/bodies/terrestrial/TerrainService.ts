@@ -1,7 +1,7 @@
 import type { MeshData, MoonResult, TerrainResult } from '../../planet/generator';
 import type { Landmarks } from '../../planet/landmarks';
 import type { ShapeParams } from '../../planet/params';
-import type { PropPlacement } from '../../planet/props';
+import type { PropPlacement, PropSet } from '../../planet/props';
 import type { TerrainJob, TerrainJobResult } from './terrainWorker';
 
 export interface TerrainRequest {
@@ -51,6 +51,16 @@ function completeMesh(mesh: MeshData | undefined): boolean {
     && (mesh.indices === null || (mesh.indices instanceof Uint32Array && mesh.indices.length >= 3 && mesh.indices.length % 3 === 0));
 }
 
+function completePropSet(set: PropSet): boolean {
+  if (typeof set?.kind !== 'string' || !Number.isSafeInteger(set.count) || set.count < 0) return false;
+  const { count } = set;
+  return [set.positions, set.ups, set.forwards, set.colors, set.colors2]
+    .every((buffer) => buffer instanceof Float32Array && buffer.length === count * 3)
+    && set.scales instanceof Float32Array && set.scales.length === count
+    && set.births instanceof Float32Array && set.births.length === count
+    && set.variants instanceof Uint8Array && set.variants.length === count;
+}
+
 function completeResult(job: TerrainJob, result: TerrainJobResult): boolean {
   if (job.terrain) {
     const terrain = result.terrain;
@@ -61,7 +71,8 @@ function completeResult(job: TerrainJob, result: TerrainJobResult): boolean {
       if (!field || field.size !== size || !Array.isArray(field.faces) || field.faces.length !== 6
         || !field.faces.every((face) => face instanceof Uint16Array && face.length === size * size * 2)) return false;
     }
-    if (job.props && (!Array.isArray(result.props?.sets) || !Array.isArray(result.props?.villages))) return false;
+    if (job.props && (!Array.isArray(result.props?.sets) || !result.props.sets.every(completePropSet)
+      || !Array.isArray(result.props.villages))) return false;
   }
   return !job.moons || (Array.isArray(result.moons) && result.moons.length === job.shape.moons
     && result.moons.every((moon) => completeMesh(moon?.mesh)));

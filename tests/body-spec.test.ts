@@ -146,7 +146,26 @@ test('partially damaged render geometry recovers while older usable layouts stay
     sample('ringworld', 7, { structure: { ...ring, segments: 0 } }),
     sample('blackhole', 8, { ...legacy('blackhole').spec.render, wormhole: {} }),
   ];
+  const numericCases = [
+    ['jovian', 'tilt'],
+    ['yellowdwarf', 'brightness'],
+    ['dyson', 'completion'],
+    ['ringworld', 'tilt'],
+    ['blackhole', 'bright'],
+    ['shattered', 'spread'],
+    ['nebula', 'density'],
+  ] as const;
+  for (const [id, key] of numericCases) {
+    const { family, render } = legacy(id).spec;
+    const numeric = { ...(family === 'anomaly' ? render : render[family] as Record<string, unknown>) };
+    delete numeric[key];
+    invalid.push(sample(id, invalid.length + 20, family === 'anomaly' ? numeric : { [family]: numeric }));
+  }
+  const customMaterial = sample('dyson', 12, { structure: {
+    ...dyson, palette: { ...dyson.palette as Record<string, unknown>, name: 'toString' },
+  } });
   const intact = [
+    customMaterial,
     sample('jovian', 9, { giant: { ...giant, companionClouds: null, waveK: null } }),
     sample('lava', 10, { params: planet }),
     sample('lava', 11, planet),
@@ -166,4 +185,12 @@ test('partially damaged render geometry recovers while older usable layouts stay
     assert.deepEqual(restored.get(item.id)?.appraisal, item.appraisal, item.id);
   }
   for (const item of intact) assert.deepEqual(restored.get(item.id)?.spec, item.spec, item.id);
+  const family = catalog.family('structure')!;
+  const view = family.createView(restored.get(customMaterial.id)!.spec, { quality: 'low', role: 'museum' });
+  try {
+    await view.ready;
+    assert.ok(Number.isFinite(view.extent));
+  } finally {
+    view.dispose();
+  }
 });

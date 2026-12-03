@@ -192,3 +192,25 @@ test('nominal terrain success with an incomplete mesh uses the existing fallback
   assert.equal(worker.terminated, true);
   assert.equal(service.pendingCount, 0);
 });
+
+test('nominal terrain success with a mismatched prop buffer uses the existing fallback', async (t) => {
+  const workers = installFakeWorker(t);
+  const service = new TerrainService(1);
+  t.after(() => service.dispose());
+  const request = { frequency: 8, props: { params: { ...DEFAULT_PARAMS, rocks: 1 }, maxInstances: 24 } };
+  const good = service.generate(shape, request);
+  const worker = workers[0];
+  const result = runTerrainJob(worker.jobs[0], null);
+  const placement = result.props;
+  assert.ok(placement?.sets.length);
+  worker.onmessage?.({ data: result });
+  assert.equal((await good).props, placement);
+
+  const damaged = service.generate(shape, request);
+  const [first, ...other] = placement.sets;
+  const props = { ...placement, sets: [{ ...first, positions: new Float32Array(first.positions.length + 1) }, ...other] };
+  worker.onmessage?.({ data: { ...result, id: worker.jobs[1].id, props } });
+  assert.deepEqual((await damaged).props, placement);
+  assert.equal(worker.terminated, true);
+  assert.equal(service.pendingCount, 0);
+});

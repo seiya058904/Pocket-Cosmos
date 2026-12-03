@@ -840,7 +840,9 @@ export class PlanetView {
       this.biomeTex.needsUpdate = true;
     }
     const tu = this.terrainMat.uniforms;
-    tu.uSpecimenSurface.value = SPECIMEN_SURFACES.get(p.preset) ?? 0;
+    const surface = SPECIMEN_SURFACES.get(p.preset) ?? 0;
+    tu.uSpecimenSurface.value = surface;
+    setDefine(this.terrainMat, 'SPECIMEN_SURFACE', surface > 0);
     tu.uMareBasins.value = p.mareBasins ?? 0;
     tu.uGlacialRelief.value = p.glacialRelief ?? 0;
     tu.uAlienFlora.value = p.preset === 'xeno' ? p.alienFlora : 0;

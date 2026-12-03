@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { collectRejections, integer, options, run } from './common.mjs';
-import { collectButton, newGame, openButton, sellButton, snapshot, state, waitAppraisal } from './flow.mjs';
+import { collectButton, museumButton, newGame, openButton, putBackButton, sellButton, snapshot, state, takeOutButton, waitAppraisal } from './flow.mjs';
 
 const opts = options();
 const title = '设置';
@@ -161,6 +161,38 @@ const scenarios = {
     await page.mouse.click(center.x, center.y);
     await state(page, 'inspect');
     result.landscapeMuseum = { plaqueClearsActions: true, orbOpensInspection: true };
+    await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
+    const inspectorSettings = await settings(page);
+    await inspectorSettings.getByRole('button', { name: '流畅', exact: true }).click();
+    await page.waitForFunction(() => window.__pc.stage.quality.level === 'low');
+    await inspectorSettings.getByRole('button', { name: '完成', exact: true }).click();
+    assert.equal((await snapshot(page)).state, 'inspect');
+    result.qualityAppliedInInspection = true;
+
+    await page.evaluate(() => {
+      const engine = window.__pc.flow.audio.engine;
+      const museumExit = engine.museumExit.bind(engine);
+      window.__qaMuseumExits = 0;
+      engine.museumExit = () => {
+        window.__qaMuseumExits++;
+        museumExit();
+      };
+    });
+    const audioMood = () => page.evaluate(() => window.__pc.flow.audio.engine.mood);
+    assert.equal(await audioMood(), 'appraisal');
+    await putBackButton(page).click();
+    await state(page, 'museum');
+    assert.equal(await audioMood(), 'museum');
+    await page.locator('.museum-bar .back-link').click();
+    await state(page, 'observatory');
+    assert.equal(await audioMood(), 'observatory');
+    assert.equal(await page.evaluate(() => window.__qaMuseumExits), 1);
+    result.museumAudioRestoredOnPutBack = true;
+
+    await museumButton(page).click();
+    await state(page, 'museum');
+    await takeOutButton(page).click();
+    await state(page, 'inspect');
     await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
     await page.evaluate(() => { window.__pc.stage.manualFrames = true; });
     try {

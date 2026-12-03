@@ -219,7 +219,7 @@ export class Flow {
   private update(time: number, dt: number): void {
     this.stage.resolutionLocked = this.timeline !== null || this.state === 'boot' || this.state === 'birth'
       || this.state === 'travel' || this.state === 'sealing' || this.state === 'selling';
-    if (this.pendingQuality && !this.timeline && (this.state === 'observatory' || this.state === 'museum')) {
+    if (this.pendingQuality && !this.stage.resolutionLocked) {
       this.stage.setQuality(this.pendingQuality);
       this.pendingQuality = null;
     }
@@ -1018,6 +1018,7 @@ export class Flow {
     orb.dispose();
     this.travelOrb = null;
     this.disposeHero();
+    this.audio.mood('museum');
     this.enterMuseumState();
   }
 

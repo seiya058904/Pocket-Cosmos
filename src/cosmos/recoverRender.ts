@@ -1,9 +1,66 @@
+import type { BlackHoleParams, NebulaParams, ShatteredParams } from '../bodies/anomaly/params';
+import type { GiantRender } from '../bodies/giant/params';
+import type { StarRender } from '../bodies/star/params';
+import type { DysonRender, RingworldRender } from '../bodies/structure/params';
 import { DEFAULT_PARAMS } from '../planet/params';
 import type { SaveData } from '../save/schema';
 import type { Catalog } from './catalog';
 import type { BodySpec } from './spec';
 
 type Shape = Record<string, unknown>;
+
+// An added required numeric parameter must participate in save recovery. Optional
+// parameters keep their renderer defaults and never invalidate a historical specimen.
+type RequiredNumbers<T> = { [Key in keyof T as T[Key] extends number ? Key : never]: true };
+
+const GIANT_NUMBERS = Object.keys({
+  seed: true, bandSeed: true, eqWidth: true, bandWidth: true, polarLat: true,
+  contrast: true, turbulence: true, warp: true, stretch: true, scale: true,
+  detail: true, wind: true, equatorJet: true, spin: true, tilt: true,
+  tiltAz: true, hazeAmt: true, limbDark: true, festoons: true, cirrus: true,
+  hexagon: true, aurora: true, lightning: true, thermal: true, hotspot: true,
+  escape: true, escapeLen: true, radiusKm: true, massEarths: true, tempK: true,
+} satisfies RequiredNumbers<GiantRender>);
+
+const STAR_NUMBERS = Object.keys({
+  seed: true, tempK: true, colorTemp: true, radius: true, brightness: true,
+  saturation: true, granScale: true, granAmt: true, limbDark: true, spin: true,
+  tilt: true, faculae: true, corona: true, coronaSize: true, streamers: true,
+  flares: true, jets: true, magstorm: true, lumSolar: true, radiusKm: true,
+  massEarths: true,
+} satisfies RequiredNumbers<StarRender>);
+
+const DYSON_NUMBERS = Object.keys({
+  seed: true, starScale: true, radius: true, completion: true, freq: true,
+  windows: true, tilt: true, spin: true, drones: true, starlift: true,
+  radiusKm: true, massEarths: true, surfaceK: true,
+} satisfies RequiredNumbers<DysonRender>);
+
+const RINGWORLD_NUMBERS = Object.keys({
+  seed: true, starScale: true, radius: true, width: true, wallH: true,
+  segments: true, built: true, tilt: true, spin: true, seaLevel: true,
+  cloudCover: true, life: true, cities: true, drones: true, radiusKm: true,
+  massEarths: true, surfaceK: true,
+} satisfies RequiredNumbers<RingworldRender>);
+
+const BLACK_HOLE_NUMBERS = Object.keys({
+  massSolar: true, eddington: true, rs: true, discIn: true, discOut: true,
+  tiltX: true, tiltZ: true, temp: true, bright: true, thick: true,
+  turb: true, arms: true, beaming: true, spin: true, jets: true,
+  jetLength: true, quasar: true,
+} satisfies RequiredNumbers<BlackHoleParams>);
+
+const SHATTERED_NUMBERS = Object.keys({
+  genSeed: true, chunks: true, spread: true, coreR: true, coreBright: true,
+  seaLevel: true, iceCaps: true, crystal: true, fossil: true, embers: true,
+  rubble: true, radiusKm: true, massEarths: true,
+} satisfies RequiredNumbers<ShatteredParams>);
+
+const NEBULA_NUMBERS = Object.keys({
+  density: true, dust: true, warp: true, freq: true, swirl: true,
+  cavity: true, pillars: true, reflection: true, brightness: true, massSolar: true,
+  radiusLy: true,
+} satisfies RequiredNumbers<NebulaParams>);
 
 function record(value: unknown): value is Shape {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -58,7 +115,7 @@ function storm(shape: Shape): boolean {
 }
 
 function giant(value: Shape): boolean {
-  return palette(value.light, 1) && palette(value.dark, 1) && typeof value.polar === 'string'
+  return finite(value, GIANT_NUMBERS) && palette(value.light, 1) && palette(value.dark, 1) && typeof value.polar === 'string'
     && positive(value.radiusKm) && objects(value.storms, storm)
     && (value.companionClouds == null || objects(value.companionClouds, storm))
     && (value.waveK == null || vector(value.waveK, 2))
@@ -67,7 +124,7 @@ function giant(value: Shape): boolean {
 }
 
 function star(value: unknown): boolean {
-  return record(value) && typeof value.kind === 'string' && positive(value.radius) && positive(value.tempK)
+  return record(value) && typeof value.kind === 'string' && finite(value, STAR_NUMBERS) && positive(value.radius) && positive(value.tempK)
     && objects(value.spots, (s) => finite(s, ['lat', 'lon', 'size']))
     && objects(value.arcs, (a) => count(a.strands, 1, 16) && finite(a, ['lat', 'lon', 'span', 'angle', 'height', 'width', 'kind']))
     && typeof value.coronaColor === 'string'
@@ -84,21 +141,21 @@ function structure(value: Shape): boolean {
     || !optional(value.engine, (e) => vector(e.dir) && finite(e, ['mirrorAngle', 'plumeLen']))) return false;
   if (value.kind === 'dyson') {
     const variant = value.variant;
-    return (variant === 'swarm' || variant === 'lattice' || variant === 'shell')
+    return finite(value, DYSON_NUMBERS) && (variant === 'swarm' || variant === 'lattice' || variant === 'shell')
       && (variant !== 'swarm' || (Array.isArray(value.rings) && value.rings.length > 0 && value.rings.length <= 32))
       && objects(value.rings, (r) => positive(r.radius) && count(r.slots, 1, 1024) && count(r.fill, 0, r.slots)
         && finite(r, ['incl', 'node', 'speed', 'phase']))
       && objects(value.sails, (s) => count(s.shape, 0, 2) && finite(s, ['lon', 'lat', 'size', 'roll']))
       && vector(value.growFrom) && count(value.freq, 1, 16);
   }
-  return value.kind === 'ringworld' && palette(value.colors, 6) && vector(value.noiseOff)
+  return value.kind === 'ringworld' && finite(value, RINGWORLD_NUMBERS) && palette(value.colors, 6) && vector(value.noiseOff)
     && positive(value.width) && count(value.segments, 3, 128) && count(value.built, 0, value.segments)
     && optional(value.shadow, (s) => count(s.count, 1, 32) && finite(s, ['radius', 'halfAngle', 'height', 'speed', 'phase']));
 }
 
 function anomaly(value: Shape): boolean {
   if (value.kind === 'blackhole') {
-    return orbit({ inner: value.discIn, outer: value.discOut }) && positive(value.rs)
+    return finite(value, BLACK_HOLE_NUMBERS) && orbit({ inner: value.discIn, outer: value.discOut }) && positive(value.rs)
       && vector(value.tint) && vector(value.noise) && vector(value.jetColor)
       && optional(value.companion, (c) => positive(c.orbit) && positive(c.radius) && positive(c.period) && vector(c.color) && finite(c, ['incl', 'phase']))
       && optional(value.lensedGalaxy, (g) => vector(g.color) && finite(g, ['offset', 'angle', 'bright']))
@@ -107,13 +164,13 @@ function anomaly(value: Shape): boolean {
   if (value.kind === 'shattered') {
     const vectors = ['impact', 'coreColor', 'coreHot', 'crustLow', 'crustHigh', 'seabed',
       'rock', 'ice', 'strataA', 'strataB', 'strataC', 'glow'];
-    return count(value.chunks, 4, 24) && count(value.rubble, 0, 256) && positive(value.coreR)
+    return finite(value, SHATTERED_NUMBERS) && count(value.chunks, 4, 24) && count(value.rubble, 0, 256) && positive(value.coreR)
       && vectors.every((key) => vector(value[key]))
       && optional(value.ring, (r) => orbit(r) && count(r.rocks, 0, 2048) && finite(r, ['tiltX', 'tiltZ', 'dust']));
   }
   if (value.kind === 'nebula') {
     const stars = value.stars;
-    return ['cA', 'cB', 'cC', 'cDust', 'cRim', 'aniso', 'offset'].every((key) => vector(value[key]))
+    return finite(value, NEBULA_NUMBERS) && ['cA', 'cB', 'cC', 'cDust', 'cRim', 'aniso', 'offset'].every((key) => vector(value[key]))
       && Array.isArray(stars) && stars.length > 0 && stars.length <= 16
       && objects(stars, (s) => vector(s.p) && vector(s.c) && positive(s.lum))
       && optional(value.jets, (j) => count(j.star, 0, stars.length - 1) && vector(j.dir) && vector(j.color) && positive(j.length));

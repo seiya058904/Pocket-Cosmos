@@ -150,6 +150,7 @@ export abstract class StructureBase implements BodyView {
     this.frame.add(this.star.root);
     blackbody(starSpec.tempK, this.starRGB);
     const c = (hex: string) => new THREE.Color(hex);
+    const material = Object.hasOwn(MATERIALS, palette.name) ? MATERIALS[palette.name] : DEFAULT_MATERIAL;
     this.u = {
       uTime: { value: 0 },
       uReveal: { value: 1 },
@@ -165,8 +166,8 @@ export abstract class StructureBase implements BodyView {
       uSheen: { value: c(palette.sheen) },
       uInner: { value: c(palette.inner) },
       uGlow: { value: c(palette.glow) },
-      uMatF: { value: new THREE.Vector4(...(MATERIALS[palette.name] ?? DEFAULT_MATERIAL).f) },
-      uMatG: { value: new THREE.Vector4(...(MATERIALS[palette.name] ?? DEFAULT_MATERIAL).g) },
+      uMatF: { value: new THREE.Vector4(...material.f) },
+      uMatG: { value: new THREE.Vector4(...material.g) },
     };
     // Viewport height for screen-size-aware materials, read while the scene renders.
     this.pxProbe = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());

@@ -71,7 +71,9 @@ float materialGrain(vec3 dir, float layer) {
 uniform float uLapse;
 uniform float uMareBasins;
 uniform float uGlacialRelief;
+#ifdef SPECIMEN_SURFACE
 uniform int uSpecimenSurface;
+#endif
 uniform float uAlienFlora;
 uniform vec3 uSnowColor;
 uniform vec3 uRockColor;
@@ -350,6 +352,7 @@ void main() {
 
   // --- Pocket Cosmos surface features (each skipped when its amount is 0) ---
   if (!underwater) {
+#ifdef SPECIMEN_SURFACE
     if (uSpecimenSurface == ${VERDANT_SURFACE}) {
       // Humid, gentle slopes keep living forest patches even on the copper autumn worlds.
       float canopy = smoothstep(0.20, 0.52, moist + 0.08 * n1) * smoothstep(0.23, 0.44, temp);
@@ -362,6 +365,7 @@ void main() {
       snow = max(snow, shelf * 0.88);
       albedo = mix(albedo, albedo * vec3(0.55, 0.77, 0.95) + vec3(0.014, 0.029, 0.045), 0.68);
     }
+#endif
     if (uDunes > 0.0) {
       float sandy = smoothstep(0.5, 0.64, temp) * (1.0 - smoothstep(0.16, 0.36, moist)) * (1.0 - rockAmt) * (1.0 - snow) * uDunes;
       if (sandy > 0.01) {
@@ -377,15 +381,27 @@ void main() {
       }
     }
     if (uCrystal > 0.0) {
+#ifdef SPECIMEN_SURFACE
       bool gemstone = uSpecimenSurface == ${CRYSTAL_SURFACE};
       if (gemstone) snow *= 0.24;
+#endif
       crystalAmt = uCrystal * (0.5 + 0.5 * max(rockAmt, smoothstep(0.04, 0.25, landElev))) * (1.0 - snow * 0.6);
+#ifdef SPECIMEN_SURFACE
       if (gemstone) crystalAmt = max(crystalAmt, 0.56 + 0.18 * rockAmt);
       if (uSpecimenSurface == ${DESERT_SURFACE}) crystalAmt *= 0.52; // Crystal outcrops remain distinct against desert sand.
+#endif
       vec3 cid;
+#ifdef SPECIMEN_SURFACE
       vec2 vd = voronoi3(dir * uDetailFreq * (gemstone ? 0.27 : 0.42) + uSeedOffset * 0.05, cid);
+#else
+      vec2 vd = voronoi3(dir * uDetailFreq * 0.42 + uSeedOffset * 0.05, cid);
+#endif
       vec3 hc = hash33(cid + 7.0);
+#ifdef SPECIMEN_SURFACE
       vec3 facet = uCrystalColor * (gemstone ? 0.18 + 0.76 * hc.x : 0.3 + hc.x);
+#else
+      vec3 facet = uCrystalColor * (0.3 + hc.x);
+#endif
       facet = mix(facet, facet.gbr, hc.y * 0.3);
       // Dark seams between facets.
       facet *= 0.55 + 0.45 * smoothstep(0.0, 0.2, vd.y - vd.x);
