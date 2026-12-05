@@ -299,8 +299,8 @@ void main() {
 
 #ifdef MOON
   float mare = vData.z;
-  albedo = uMoonColor * 0.62 * mix(1.0, 0.45, mare) * (0.85 + 0.3 * (n1 * 0.5 + 0.5));
-  albedo *= 1.0 + vData.w * 0.4;
+  albedo = uMoonColor * 0.60 * mix(1.04, 0.36, mare) * (0.80 + 0.38 * (n1 * 0.5 + 0.5));
+  albedo *= 0.92 + vData.w * 0.55;
 #else
   float h = relief.x;
   // Climate follows the final sea level; shores, seabed and caustics follow the water line
@@ -398,19 +398,22 @@ void main() {
 #endif
       vec3 hc = hash33(cid + 7.0);
 #ifdef SPECIMEN_SURFACE
-      vec3 facet = uCrystalColor * (gemstone ? 0.18 + 0.76 * hc.x : 0.3 + hc.x);
+      vec3 facet = uCrystalColor * (gemstone ? 0.22 + 0.80 * hc.x : 0.32 + 0.95 * hc.x);
 #else
-      vec3 facet = uCrystalColor * (0.3 + hc.x);
+      vec3 facet = uCrystalColor * (0.32 + 0.95 * hc.x);
 #endif
-      facet = mix(facet, facet.gbr, hc.y * 0.3);
-      // Dark seams between facets.
-      facet *= 0.55 + 0.45 * smoothstep(0.0, 0.2, vd.y - vd.x);
+      // Subtle prismatic facet dispersion and deep crystalline step shadows (avoid neon spiderweb seams).
+      facet = mix(facet, mix(facet.gbr, uGlowColor, 0.22), hc.y * 0.28);
+      float seamEdge = smoothstep(0.0, 0.18, vd.y - vd.x);
+      facet *= 0.48 + 0.52 * seamEdge;
       albedo = mix(albedo, facet, crystalAmt);
-      facetTilt = (hc - 0.5) * 0.9 * crystalAmt;
-      featEmit += uGlowColor * (1.0 - smoothstep(0.0, 0.06, vd.y - vd.x)) * crystalAmt * (0.5 + 0.3 * sin(uTime * 1.1 + hc.z * 6.0));
+      facetTilt = (hc - 0.5) * 1.05 * crystalAmt;
+      float innerVein = (1.0 - smoothstep(0.0, 0.045, vd.y - vd.x)) * smoothstep(0.32, 0.85, hc.z);
+      float innerCore = pow(max(1.0 - vd.x * 1.25, 0.0), 2.5) * smoothstep(0.45, 0.9, hc.x);
+      featEmit += mix(uGlowColor, uCrystalColor, 0.35) * (innerVein * 0.34 + innerCore * 0.24) * crystalAmt * (0.65 + 0.25 * sin(uTime * 1.0 + hc.z * 6.0));
     }
     if (uCity > 0.0) {
-      cityMask = uCity * (1.0 - snow) * (1.0 - smoothstep(0.32, 0.6, landElev)) * (1.0 - rockAmt * 0.6) * smoothstep(0.004, 0.02, elev);
+      cityMask = uCity * (1.0 - snow) * (1.0 - smoothstep(0.30, 0.58, landElev)) * (1.0 - rockAmt * 0.62) * smoothstep(0.004, 0.022, elev);
       if (cityMask > 0.01) {
         vec3 w = pow(abs(dir), vec3(6.0));
         w /= dot(w, vec3(1.0));
@@ -420,30 +423,42 @@ void main() {
         float hb = cityGrid.x;
         float street = cityGrid.y;
         float arterial = cityGrid.z;
-        float park = 1.0 - smoothstep(0.07, 0.2 + 0.16 * moist, hb);
-        vec3 roof = mix(vec3(0.2, 0.21, 0.23), vec3(0.42, 0.4, 0.37), hb);
-        roof = mix(roof, uSandColor * 0.5, 0.15);
-        vec3 ground = mix(roof, albedo * 0.9, park);
-        ground = mix(ground, vec3(0.10, 0.10, 0.13), street);
+        // Metropolitan hierarchy: dense luminous cores & coastal hubs tapering into quieter suburbs.
+        float metro = smoothstep(-0.34, 0.54, snoise(dir * 5.2 + uSeedOffset * 0.45) * 0.65 + snoise(dir * 13.0 - uSeedOffset * 0.3) * 0.35);
+        float coastHub = (1.0 - smoothstep(0.01, 0.16, landElev)) * uHasOcean;
+        float density = clamp(0.28 + 0.72 * metro + 0.35 * coastHub, 0.0, 1.15);
+        float park = 1.0 - smoothstep(0.07, 0.22 + 0.18 * moist + 0.12 * (1.0 - metro), hb);
+        vec3 roof = mix(vec3(0.16, 0.18, 0.21), vec3(0.38, 0.37, 0.35), hb);
+        roof = mix(roof, uSandColor * 0.46, 0.15);
+        vec3 ground = mix(roof, albedo * 0.88, park);
+        ground = mix(ground, vec3(0.08, 0.085, 0.115), street);
         albedo = mix(albedo, ground, cityMask);
-        featBump += cityMask * (1.0 - street) * (1.0 - park) * (0.0003 + 0.0007 * hb);
-        float lit = (0.3 + 0.65 * hb) * (1.0 - park);
-        cityLight = (uCityColor * lit * (1.0 - street) + vec3(1.0, 0.82, 0.55) * arterial * 1.7) * cityMask;
+        featBump += cityMask * (1.0 - street) * (1.0 - park) * (0.00035 + 0.00085 * hb * density);
+        float lit = (0.22 + 0.72 * hb * hb) * (1.0 - park) * density;
+        vec3 warmHub = mix(uCityColor, vec3(1.0, 0.90, 0.72), 0.35 * metro);
+        cityLight = (warmHub * lit * (1.0 - street * 0.85) + mix(vec3(1.0, 0.84, 0.58), uCityColor, 0.32) * arterial * (0.75 + 0.95 * density)) * cityMask;
       }
     }
     if (uAlienFlora > 0.0) {
-      float root = snoise(dir * 9.0 + uSeedOffset * 0.1);
-      float trace = abs(root + 0.17 * snoise(dir * 28.0 - uSeedOffset * 0.13));
-      float width = max(0.012, fwidth(trace));
-      float filaments = 1.0 - smoothstep(width, width * 2.6, trace);
-      float coverage = smoothstep(0.28, 0.66, moist) * (1.0 - rockAmt * 0.65) * (1.0 - snow);
-      float strata = smoothstep(-0.35, 0.5, sin(h * 20.0 + root * 4.0));
+      // Sculpted alien biosphere: velvet-shaded canopies with clustered bioluminescent fungal veins in humid basins.
+      float root = snoise(dir * 8.2 + uSeedOffset * 0.1);
+      float basin = smoothstep(-0.15, 0.55, snoise(dir * 3.4 - uSeedOffset * 0.21));
+      float trace = abs(root + 0.20 * snoise(dir * 26.0 - uSeedOffset * 0.13));
+      float width = max(0.010, fwidth(trace));
+      float filaments = (1.0 - smoothstep(width * 0.8, width * 2.4, trace)) * (0.30 + 0.70 * basin);
+      float coverage = smoothstep(0.26, 0.64, moist) * (1.0 - rockAmt * 0.65) * (1.0 - snow);
+      float strata = smoothstep(-0.35, 0.5, sin(h * 18.0 + root * 3.8));
       float canopy = coverage * uAlienFlora;
-      vec3 upper = mix(albedo, uSandColor * 0.66, strata * 0.45);
-      albedo = mix(albedo, upper * (0.75 + root * 0.18), canopy * 0.8);
-      float shade = 1.0 - smoothstep(-0.05, 0.30, dot(up, uSunDir));
-      featEmit += uGlowColor * filaments * canopy * (0.10 + shade * 0.43);
-      featBump += filaments * canopy * 0.0011;
+      // Temper neon saturation into deeper organic twilight tones so continents look botanical, not candy-painted.
+      float lumA = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+      vec3 mutedAlb = mix(vec3(lumA), albedo, 0.74) * (0.82 + 0.18 * basin);
+      vec3 upper = mix(mutedAlb, uSandColor * 0.58, strata * 0.42);
+      albedo = mix(mutedAlb, upper * (0.72 + root * 0.20), canopy * 0.82);
+      float shade = 1.0 - smoothstep(-0.08, 0.24, dot(up, uSunDir));
+      float breathe = 0.82 + 0.18 * sin(uTime * 0.9 + basin * 5.0 + root * 3.0);
+      vec3 bioCol = mix(uGlowColor, mix(uGlowColor, vec3(0.45, 0.92, 0.88), 0.35), 0.35);
+      featEmit += bioCol * filaments * canopy * (0.04 + shade * 0.36) * breathe;
+      featBump += filaments * canopy * 0.0012;
     }
     if (uVolcanism > 0.0) {
       float region = smoothstep(-0.15, 0.4, snoise(dir * 2.2 + uSeedOffset.yzx * 0.15));
@@ -478,12 +493,15 @@ void main() {
       albedo = mix(albedo, coral, band * mix(0.35, 1.0, heads) * uReefs);
     }
   }
-  vec3 snowColor = uSnowColor;
+  vec3 snowColor = uSnowColor * 0.90;
   if (uGlacialRelief > 0.001) {
     float pressure = relief.y * (0.7 + 0.3 * n1);
-    float ridge = smoothstep(0.14, 0.45, pressure + n2 * 0.09);
-    vec3 blueIce = snowColor * vec3(0.50, 0.77, 0.94);
-    snowColor = mix(snowColor * (0.91 + 0.09 * n2), blueIce, ridge * 0.75 * uGlacialRelief);
+    float ridge = smoothstep(0.12, 0.44, pressure + n2 * 0.10);
+    float crevasse = 1.0 - smoothstep(0.0, 0.09, abs(snoise(dir * 24.0 + uSeedOffset * 0.25)));
+    vec3 blueIce = snowColor * vec3(0.42, 0.74, 0.96);
+    vec3 deepCrevasse = snowColor * vec3(0.22, 0.56, 0.84);
+    snowColor = mix(snowColor * (0.86 + 0.12 * n2), blueIce, ridge * 0.82 * uGlacialRelief);
+    snowColor = mix(snowColor, deepCrevasse, crevasse * 0.42 * uGlacialRelief);
   }
   albedo = mix(albedo, snowColor, snow);
 
@@ -568,6 +586,9 @@ void main() {
 #endif
 #endif
   vec3 sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
+  // Subtle golden-amber twilight scatter along the planetary terminator when an atmosphere is present.
+  float twilight = smoothstep(-0.07, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
+  sunLight *= mix(vec3(1.0), vec3(1.16, 0.88, 0.66), twilight * 0.45);
   float diff = max(dot(N, L), 0.0);
   vec3 ambient = uAmbient * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunDot));
 #ifdef MOON
@@ -594,8 +615,13 @@ void main() {
   vec3 H = normalize(L + V);
 #if !defined(MOON) && !defined(FLAT_SHADED)
   float rough = mix(0.76, 0.56, max(rockAmt * 0.5, snow * 0.75));
-  rough = mix(rough, 0.31, max(wet, crystalAmt));
-  float spec = boundedSunSpecular(N, V, L, rough, 0.024 + 0.04 * crystalAmt);
+  rough = mix(rough, 0.28, max(wet, crystalAmt));
+  float spec = boundedSunSpecular(N, V, L, rough, 0.024 + 0.055 * crystalAmt);
+  if (crystalAmt > 0.0) {
+    // Faceted gemstone iridescent specular fire.
+    vec3 prism = 0.5 + 0.5 * cos(6.28318 * (dot(N, H) * 2.4 + vec3(0.0, 0.33, 0.67)));
+    col += sunLight * mix(uCrystalColor, prism, 0.45) * spec * crystalAmt * 1.45;
+  }
 #else
   float spec = pow(max(dot(N, H), 0.0), 40.0) * (0.22 * snow + 0.03) + pow(max(dot(N, H), 0.0), 90.0) * (wet * 0.5 + crystalAmt * 0.55);
 #endif
@@ -623,12 +649,17 @@ void main() {
   if (uCityLights > 0.001 && !underwater && night > 0.001 && uLightsOn > 0.0) {
     float habit = smoothstep(0.3, 0.46, temp) * (1.0 - smoothstep(0.92, 1.05, temp))
       * smoothstep(0.14, 0.34, moist) * (1.0 - snow) * (1.0 - rockAmt * 0.85)
-      * (1.0 - smoothstep(0.08, 0.5, elev));
+      * (1.0 - smoothstep(0.08, 0.46, elev));
     if (habit > 0.01) {
-      // Pocket Cosmos: the cluster layout follows the seed (upstream used a fixed offset).
-      float cluster = smoothstep(0.0, 0.6, snoise(dir * 4.5 + uSeedOffset) * 0.6 + snoise(dir * 11.0 + uSeedOffset.zxy * 0.7) * 0.4 + uCityLights * 0.35 - 0.15);
-      float dots = pow(max(snoise(dir * 90.0), 0.0), 2.2) + 0.6 * pow(max(snoise(dir * 230.0 + 5.0), 0.0), 2.5);
-      col += uCityColor * habit * cluster * dots * night * uCityLights * 9.0 * lightsOn(dir);
+      // Coastal & lowland metropolitan clusters linked by faint arterial highways (avoids uniform polka dots).
+      float coast = uHasOcean > 0.5 ? (1.0 - smoothstep(0.0, 0.14, elev)) * 0.52 : 0.0;
+      float macro = snoise(dir * 5.0 + uSeedOffset) * 0.58 + snoise(dir * 12.5 + uSeedOffset.zxy * 0.7) * 0.42;
+      float cluster = smoothstep(0.10, 0.72, macro + coast + uCityLights * 0.25 - 0.18);
+      float cores = pow(max(snoise(dir * 68.0 + uSeedOffset * 0.3), 0.0), 3.0);
+      float suburbs = pow(max(snoise(dir * 175.0 + 5.0), 0.0), 2.8) * 0.48;
+      float hw = (1.0 - smoothstep(0.0, 0.055, abs(snoise(dir * 24.0 - uSeedOffset * 0.2)))) * smoothstep(0.02, 0.45, macro + coast) * 0.16;
+      vec3 cCol = mix(uCityColor * vec3(1.0, 0.76, 0.52), mix(uCityColor, vec3(1.0, 0.95, 0.86), 0.4), clamp(cores * 2.2, 0.0, 1.0));
+      col += cCol * habit * (cluster * (cores * 1.35 + suburbs) + hw) * night * uCityLights * 8.2 * lightsOn(dir);
     }
   }
   if (uCivLights > 0.0 && uVillageCount > 0 && night > 0.001 && !underwater) {
@@ -644,15 +675,21 @@ void main() {
       col += uCityColor * near * near * dots * night * uCivLights * 7.0 * (1.0 - snow * 0.8) * lightsOn(dir);
     }
   }
-  if (cityMask > 0.0 && night > 0.001) col += cityLight * night * 2.2 * lightsOn(dir);
+  if (cityMask > 0.0 && night > 0.001) {
+    float cPeak = max(cityLight.r, max(cityLight.g, cityLight.b));
+    vec3 softCity = cityLight / (1.0 + cPeak * 0.42);
+    col += softCity * night * 2.15 * lightsOn(dir);
+  }
   col += featEmit;
   if (uLava > 0.001) {
-    float nearLava = 1.0 - smoothstep(0.0, 0.22, elev);
-    float crack = 1.0 - abs(snoise(dir * 34.0 + uSeedOffset * 0.37 + vec3(0.0, uTime * 0.01, 0.0)));
-    float glow = smoothstep(0.9, 0.995, crack) * nearLava;
-    col += uLavaColor * glow * uLava * 1.4;
-    float bounce = nearLava * nearLava * max(dot(N, up) * 0.5 + 0.5, 0.0);
-    col += albedo * uLavaColor * bounce * uLava * 0.82;
+    float nearLava = 1.0 - smoothstep(0.0, 0.24, elev);
+    float plateW = snoise(dir * 6.5 + uSeedOffset * 0.19) * 0.35;
+    float crack = 1.0 - abs(snoise(dir * 22.0 + uSeedOffset * 0.37 + plateW + vec3(0.0, uTime * 0.008, 0.0)));
+    float glow = smoothstep(0.88, 0.992, crack) * nearLava;
+    vec3 magma = mix(uLavaColor, vec3(1.0, 0.86, 0.45), smoothstep(0.95, 0.996, crack));
+    col += magma * glow * uLava * 1.65;
+    float bounce = nearLava * nearLava * max(dot(N, up) * 0.45 + 0.55, 0.0);
+    col += albedo * uLavaColor * bounce * uLava * 1.08;
   }
   col += formGlow;
 #endif

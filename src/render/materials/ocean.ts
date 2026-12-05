@@ -77,23 +77,22 @@ void main() {
 
   if (uLava > 0.5) {
     float t = uTime * 0.02;
-    // Pocket Cosmos: the plate layout follows the seed (upstream's was the same on every world).
-    vec3 q = dir * 4.5 + vec3(t, -t * 0.6, t * 0.3) + uSeedOffset * 0.21;
+    // Coherent dark obsidian plates separated by crisp incandescent magma channels.
+    vec3 q = dir * 3.8 + vec3(t, -t * 0.6, t * 0.3) + uSeedOffset * 0.21;
     float plates = fbm(q, 4);
-    float n2 = snoise(dir * 30.0 - vec3(0.0, t * 3.0, 0.0) + uSeedOffset * 0.53);
-    float cracks = pow(1.0 - abs(snoise(dir * 15.0 + vec3(0.0, t * 2.0, 0.0) - uSeedOffset * 0.41)), 12.0);
-    float shore = 1.0 - smoothstep(0.0, 0.05, dz);
-    float f = plates + n2 * 0.04 - shore * 0.3;
-    // Dark crust plates; molten pools glow orange at their edges and yellow in the core.
-    float crust = smoothstep(-0.14, -0.03, f);
-    float core = 1.0 - smoothstep(-0.38, -0.05, f);
-    float heat = clamp((1.0 - crust) * (0.45 + 0.55 * core) + cracks * crust * 0.6, 0.0, 1.0);
-    vec3 molten = mix(uDeep * 0.7, uDeep, smoothstep(0.0, 0.45, heat));
-    molten = mix(molten, uShallow, smoothstep(0.55, 1.0, heat + n2 * 0.08));
-    vec3 crustCol = vec3(0.04, 0.03, 0.028) * (sunLight * NdotL + ambient);
+    float n2 = snoise(dir * 22.0 - vec3(0.0, t * 2.5, 0.0) + uSeedOffset * 0.53);
+    float cracks = pow(1.0 - abs(snoise(dir * 11.5 + vec3(0.0, t * 1.6, 0.0) - uSeedOffset * 0.41)), 10.0);
+    float shore = 1.0 - smoothstep(0.0, 0.055, dz);
+    float f = plates + n2 * 0.032 - shore * 0.32;
+    float crust = smoothstep(-0.12, -0.02, f);
+    float core = 1.0 - smoothstep(-0.36, -0.04, f);
+    float heat = clamp((1.0 - crust) * (0.48 + 0.52 * core) + cracks * crust * 0.72, 0.0, 1.0);
+    vec3 molten = mix(uDeep * 0.65, uDeep, smoothstep(0.0, 0.42, heat));
+    molten = mix(molten, uShallow, smoothstep(0.52, 0.98, heat + n2 * 0.06));
+    vec3 crustCol = vec3(0.028, 0.022, 0.022) * (sunLight * NdotL + ambient);
     vec3 H = normalize(L + V);
-    crustCol += sunLight * pow(max(dot(up, H), 0.0), 60.0) * 0.06;
-    vec3 col = mix(crustCol, molten * (0.5 + 1.3 * heat), max(heat, 1.0 - crust));
+    crustCol += sunLight * pow(max(dot(up, H), 0.0), 72.0) * 0.08;
+    vec3 col = mix(crustCol, molten * (0.55 + 1.45 * heat), max(heat, 1.0 - crust));
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -139,17 +138,19 @@ void main() {
   }
   vec3 col = water * (sunLight * (0.3 + 0.7 * NdotL) + ambient + skyLight(up, up, sunDot) * 0.5);
 
-  // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; the waves break
-  // it up into ripples.
-  float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(mix(up, N, 0.6), V), 0.0, 1.0), 5.0);
+  // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; warm twilight near terminator.
+  float twilight = smoothstep(-0.08, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
+  float fres = 0.025 + 0.975 * pow(1.0 - clamp(dot(mix(up, N, 0.6), V), 0.0, 1.0), 4.8);
   vec3 R = reflect(-V, N);
   float elevR = dot(R, up);
-  vec3 skyRefl = uSkyTint * mix(1.15, 0.55, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.6 + 0.02);
-  col = mix(col, skyRefl, fres * 0.55);
+  vec3 skyCol = mix(uSkyTint, vec3(1.0, 0.72, 0.46), twilight * 0.42);
+  vec3 skyRefl = skyCol * mix(1.18, 0.52, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.64 + 0.02);
+  col = mix(col, skyRefl, fres * 0.58);
 
   // The sun glint keeps a broad, bounded peak so the water remains readable around it.
-  float rough = mix(0.14, 0.27, uWaves);
-  col += sunLight * boundedSunSpecular(N, V, L, rough, 0.02) * 1.65;
+  float rough = mix(0.13, 0.25, uWaves);
+  vec3 glintTint = mix(vec3(1.0), vec3(1.15, 0.85, 0.62), twilight * 0.55);
+  col += sunLight * glintTint * boundedSunSpecular(N, V, L, rough, 0.022) * 1.85;
 
   // Shoreline foam.
 #ifdef FLAT_SHADED
@@ -180,16 +181,16 @@ void main() {
     ice = 1.0 - smoothstep(uSnowLine - 0.06, uSnowLine - 0.01, temp + iceN * 0.035);
   }
   if (ice > 0.0) {
-    float cracks = smoothstep(0.92, 1.0, 1.0 - abs(snoise(dir * 45.0)));
-    vec3 iceAlb = mix(uIceColor, uIceColor * vec3(0.6, 0.78, 0.95), cracks * 0.6);
+    float cracks = smoothstep(0.90, 1.0, 1.0 - abs(snoise(dir * 45.0)));
+    vec3 iceAlb = mix(uIceColor * 0.90, uIceColor * vec3(0.46, 0.74, 0.95), cracks * 0.68);
     if (uSeaIceBias < 0.0) {
-      // Continental ice reads as a solid plate. Blue shear lines separate the white rafts.
+      // Continental ice reads as a solid plate. Turquoise shear seams separate the rafts without blowing out white.
       float shear = abs(snoise(dir * vec3(13.0, 42.0, 22.0) + uSeedOffset));
-      float seams = 1.0 - smoothstep(0.018, 0.08, shear);
-      iceAlb = mix(iceAlb, iceAlb * vec3(0.28, 0.63, 0.91), seams * 0.9);
+      float seams = 1.0 - smoothstep(0.016, 0.085, shear);
+      iceAlb = mix(iceAlb, iceAlb * vec3(0.24, 0.62, 0.92), seams * 0.92);
     }
-    vec3 iceCol = iceAlb * (sunLight * (0.25 + 0.75 * max(dot(up, L), 0.0)) + ambient);
-    iceCol += sunLight * boundedSunSpecular(N, V, L, 0.27, 0.04) * 0.55;
+    vec3 iceCol = iceAlb * (sunLight * (0.24 + 0.76 * max(dot(up, L), 0.0)) + ambient);
+    iceCol += sunLight * boundedSunSpecular(N, V, L, 0.25, 0.045) * 0.62;
     col = mix(col, iceCol, ice);
     alpha = mix(alpha, 1.0, ice);
   }

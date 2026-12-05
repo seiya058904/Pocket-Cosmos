@@ -275,10 +275,12 @@ void main() {
     latL += uWaveAmp * mix(w1, w2, m) * env;
   }
 
-  float amp = uTurb * (0.3 + 0.7 * shear + 0.8 * pol) * uBandAmt;
-  float v = (latL + n * amp) / PI + 0.5;
+  float amp = uTurb * (0.32 + 0.78 * shear + 0.8 * pol) * uBandAmt;
+  // Subtle Kelvin-Helmholtz fluid eddies along high-shear jet boundaries break flat painted stripes.
+  float khEddy = shear * sin(lonP * 11.0 + latL * 18.0 + n * 4.5 + uTime * 0.04) * 0.014 * uBandAmt * (1.0 - pol);
+  float v = (latL + n * amp + khEddy) / PI + 0.5;
   vec4 band = texture(uBandTex, vec2(v, 0.5), (1.0 - uBandAmt) * 6.0 + 0.7 * iceLimb);
-  vec3 albedo = band.rgb * (1.0 + uDetail * n * 0.22 * uBandAmt);
+  vec3 albedo = band.rgb * (1.0 + uDetail * n * 0.26 * uBandAmt);
 
   if (uFestoon > 0.0) {
     float dl = (latT - uFestoonLat) / 0.05;
@@ -287,14 +289,16 @@ void main() {
     albedo = mix(albedo, uFestoonCol, fest * 0.6);
   }
   if (uCirrus > 0.0) {
-    float c = smoothstep(0.2, 0.62, n + 0.25 * snoise(pt * vec3(7.0, 26.0, 7.0) + uSeedOff)) * band.a;
-    albedo = mix(albedo, uCirrusCol, c * uCirrus * uBandAmt * 0.85);
+    // Wind-sheared high-altitude methane cirrus wisps.
+    float streak = snoise(pt * vec3(5.0, 34.0, 5.0) + vec3(n * 1.6, 0.0, 0.0) + uSeedOff);
+    float c = smoothstep(0.28, 0.68, n * 0.65 + 0.42 * streak) * band.a;
+    albedo = mix(albedo, uCirrusCol, c * uCirrus * uBandAmt * 0.78);
   }
   albedo = mix(albedo, uHexCol, hexLine * 0.6);
 
   // Cloud-top height: zones and eddy crests stand high, belts sit deep (used for relief and sheen).
   float belt = texture(uWindTex, vec2(v, 0.5)).b;
-  float hgt = (nLo * 0.9 + (0.5 - belt) * 0.6) * uBandAmt;
+  float hgt = (nLo * 0.95 + (0.5 - belt) * 0.65) * uBandAmt;
 
   if (uSilicate > 0.0) {
     // Silicate clouds: bright, lumpy decks that condense in the cooler zones.
@@ -305,14 +309,16 @@ void main() {
     hgt += sil * 0.5 * uSilicate;
   }
   if (uPolarCap > 0.0) {
-    // A pearly hood over the pole with latitudinal variation; the underlying bands still show.
+    // Controlled translucent polar hood with deep azure methane limb tint (prevents flat white polar blowout).
     float ay = abs(pt.y) + nLo * 0.025;
-    float cap = smoothstep(0.8, 0.93, ay);
-    float collarDist = (ay - 0.83) / 0.035;
+    float cap = smoothstep(0.81, 0.95, ay);
+    float collarDist = (ay - 0.84) / 0.036;
     float collar = exp(-collarDist * collarDist);
-    vec3 hood = uPolarCapCol * (0.76 + 0.18 * nLo);
-    albedo = mix(albedo, hood, (cap * 0.63 + collar * 0.27) * uPolarCap * uBandAmt);
-    hgt += (cap * 0.32 + collar * 0.42) * uPolarCap;
+    vec3 hood = uPolarCapCol * (0.64 + 0.14 * nLo);
+    albedo = mix(albedo, hood, (cap * 0.38 + collar * 0.22) * uPolarCap * uBandAmt);
+    // Subtle deep methane absorption enriches ice-giant blues near the limb.
+    albedo = mix(albedo, albedo * vec3(0.68, 0.90, 1.12), (1.0 - mu) * 0.38 * uPolarCap);
+    hgt += (cap * 0.26 + collar * 0.36) * uPolarCap;
   }
 
   // Storm cores, collars and companion clouds.
@@ -383,37 +389,38 @@ void main() {
   float shadow = ringShadow(vWorldPos) * moonShadow(vWorldPos);
   vec3 sun = uSunColor * shadow;
   // Relief: crests catch the light and troughs fall into shade, strongest towards the terminator.
-  diffuse *= clamp(1.0 + (ndlB - ndl) * 1.6, 0.7, 1.3);
+  diffuse *= clamp(1.0 + (ndlB - ndl) * 1.85, 0.66, 1.34);
   // Towards the terminator high decks stay lit while deep belts sink into shadow first.
-  float graze = 1.0 - smoothstep(0.0, 0.6, ndl);
-  diffuse *= clamp(1.0 + hgt * graze * 0.45 * uRelief, 0.6, 1.35);
+  float graze = 1.0 - smoothstep(0.0, 0.62, ndl);
+  diffuse *= clamp(1.0 + hgt * graze * 0.52 * uRelief, 0.58, 1.38);
   vec3 col = albedo * sun * tint * diffuse * limb;
   col += albedo * vec3(0.010, 0.011, 0.016);
-  // Cloud-top sheen: high, bright tops glint on the sun side; exotic giants add a pearlescent tint.
+  // Cloud-top sheen: high, bright tops glint on the sun side; exotic giants add subtle pearlescent depth.
   vec3 H = normalize(L + V);
-  float top = smoothstep(-0.2, 0.6, hgt);
-  float spec = pow(max(dot(Nb, H), 0.0), 18.0) * smoothstep(0.0, 0.25, ndl);
-  vec3 pearl = mix(vec3(1.0), uSheenCol, smoothstep(0.2, 0.9, 1.0 - mu));
-  col += sun * pearl * spec * top * (uRelief * 0.08 + uSheen) * (0.4 + 0.6 * top);
-  col += uSheenCol * sun * uSheen * 0.22 * pow(1.0 - mu, 2.0) * top * smoothstep(-0.1, 0.4, ndl);
+  float top = smoothstep(-0.18, 0.62, hgt);
+  float spec = pow(max(dot(Nb, H), 0.0), 20.0) * smoothstep(0.0, 0.25, ndl);
+  vec3 pearl = mix(vec3(1.0), uSheenCol, smoothstep(0.25, 0.92, 1.0 - mu));
+  col += sun * pearl * spec * top * (uRelief * 0.08 + uSheen * 0.9) * (0.4 + 0.6 * top);
+  col += uSheenCol * sun * uSheen * 0.18 * pow(1.0 - mu, 2.4) * top * smoothstep(-0.1, 0.4, ndl);
   // A thin bright haze right at the limb (a crisp edge, not a blur).
   float hz = pow(1.0 - mu, 5.0) * smoothstep(-0.25, 0.4, ndl);
   col += uHazeCol * sun * hz * uHazeAmt * 0.6;
 
   if (uThermal > 0.0) {
     // A dark, low-albedo day side: the light that matters here is the planet's own heat.
-    col *= 1.0 - uSilicate * 0.3 * min(uThermal, 1.0);
+    col *= 1.0 - uSilicate * 0.32 * min(uThermal, 1.0);
     float night = 1.0 - smoothstep(-0.3, 0.3, ndl);
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
-    // Deep belts glow hottest; the glow breaks up with the cloud structure instead of a flat red half.
-    float em = (0.3 + 0.7 * (1.0 - smoothstep(0.05, 0.4, lum))) * (0.5 + 0.5 * smoothstep(-0.7, 0.7, n));
+    // Deep belts glow hottest; crisp incandescent seams thread beneath dark silicate decks.
+    float crack = pow(max(1.0 - abs(n * 1.45), 0.0), 3.0);
+    float em = (0.24 + 0.76 * (1.0 - smoothstep(0.05, 0.38, lum))) * (0.42 + 0.58 * smoothstep(-0.65, 0.68, n) + 0.35 * crack);
     vec3 glow = uNightGlow * em * (0.1 + 0.9 * night);
     float hd = max(dot(N, uHotDir), 0.0);
     float hs = pow(hd, 5.0);
-    glow += mix(uNightGlow, vec3(1.0, 0.86, 0.62), 0.55) * hs * 0.9 * (0.8 + 0.2 * n);
+    glow += mix(uNightGlow, vec3(1.0, 0.86, 0.62), 0.55) * hs * 0.95 * (0.76 + 0.24 * n);
     // The substellar furnace: incandescent belts above the bloom threshold, broken by clouds.
-    float furnace = pow(hd, 6.0) * (0.25 + 0.75 * smoothstep(-0.3, 0.45, -hgt)) * (0.7 + 0.3 * n);
-    glow += uSilicate * (vec3(1.0, 0.42, 0.12) * furnace * 2.7 + vec3(1.0, 0.8, 0.55) * pow(hd, 24.0) * 3.0);
+    float furnace = pow(hd, 5.5) * (0.22 + 0.78 * smoothstep(-0.28, 0.45, -hgt)) * (0.65 + 0.35 * n + 0.28 * crack);
+    glow += uSilicate * (vec3(1.0, 0.40, 0.10) * furnace * 2.9 + vec3(1.0, 0.82, 0.56) * pow(hd, 22.0) * 3.1);
     col += glow * uThermal * (0.55 + 0.45 * mu);
   }
   if (uLightning > 0.0) {
@@ -586,9 +593,9 @@ void main() {
   float tca = dot(oc, uSunDir);
   float sh = 1.0;
   if (tca > 0.0) sh = smoothstep(0.96, 1.04, sqrt(max(dot(oc, oc) - tca * tca, 0.0)) / uScale);
-  float diff = smoothstep(-0.05, 0.25, ndl) * 0.35 + max(ndl, 0.0) * 0.65;
-  vec3 col = albedo * uSunColor * diff * 0.85 * sh;
-  col += albedo * (0.035 * max(dot(N, normalize(oc)), 0.0) + 0.006);
+  float diff = smoothstep(-0.04, 0.22, ndl) * 0.26 + max(ndl, 0.0) * 0.74;
+  vec3 col = albedo * uSunColor * diff * 0.90 * sh;
+  col += albedo * (0.042 * max(dot(N, normalize(oc)), 0.0) + 0.005);
   col += vec3(1.0, 0.72, 0.42) * vInfo.z * 2.2 * (0.6 + 0.4 * n);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -619,19 +626,22 @@ uniform vec3 uColB;
 centroid varying vec2 vUV;
 centroid varying vec3 vWorldPos;
 void main() {
-  float x = vUV.x * 120.0;
+  // Seamless periodic polar coordinates + gossamer vertical magnetic rays (no chunky eyebrows).
+  float phi = vUV.x * 6.283185307;
+  vec2 ring = vec2(cos(phi), sin(phi));
   float t = uTime;
-  float aa = clamp(1.5 - fwidth(x) * 1.2, 0.0, 1.0);
-  float rays = 0.72 + 0.28 * snoise(vec3(x * 0.22, t * 0.3, 0.0));
-  rays *= mix(1.0, 0.82 + 0.18 * snoise(vec3(x * 1.1, t * 0.7, 4.0)), aa);
-  float curtain = smoothstep(-0.45, 0.6, snoise(vec3(vUV.x * 9.0, t * 0.1, 9.0)));
+  float aa = clamp(1.5 - fwidth(vUV.x) * 140.0, 0.0, 1.0);
+  float r1 = 0.5 + 0.5 * snoise(vec3(ring * 6.0, t * 0.26));
+  float r2 = 0.5 + 0.5 * snoise(vec3(ring * 18.0 + 4.0, t * 0.62));
+  float rays = pow(0.30 + 0.70 * r1 * mix(0.85, 0.42 + 0.58 * r2, aa), 1.85);
+  float curtain = smoothstep(-0.28, 0.64, snoise(vec3(ring * 2.2 + 9.0, t * 0.09)));
   // MSAA can extrapolate varyings past the triangle: keep pow() bases non-negative.
   float v = clamp(vUV.y, 0.0, 1.0);
-  float fall = pow(1.0 - v, 1.8) * smoothstep(0.0, 0.12, v);
+  float fall = pow(1.0 - v, 2.35) * smoothstep(0.0, 0.20, v);
   vec3 up = normalize(vWorldPos - uCenter);
   float night = 1.0 - smoothstep(-0.35, 0.1, dot(up, uSunDir));
-  vec3 col = mix(uColA, uColB, smoothstep(0.2, 0.85, v));
-  float a = rays * curtain * fall * mix(0.5, 1.1, night) * uAmt * 1.6;
+  vec3 col = mix(uColA, uColB, smoothstep(0.22, 0.86, v));
+  float a = rays * curtain * fall * mix(0.36, 1.05, night) * uAmt * 1.22;
   gl_FragColor = vec4(col * a, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -667,17 +677,21 @@ float tailDensity(vec3 q) {
   float y = q.y;
   vec2 xz = q.xz - vec2(uBend * y * y / uLen, 0.0);
   float s = clamp((y - 1.0) / (uLen - 1.0), 0.0, 1.0);
-  float w = mix(0.62, uWidth, pow(s, 0.8));
+  float w = mix(0.58, uWidth, pow(s, 0.78));
   float rho = length(xz) / w;
-  float core = exp(-rho * rho * 3.2);
-  float along = smoothstep(0.55, 1.15, y) * (1.0 - smoothstep(0.25, 1.0, s));
+  float core = exp(-rho * rho * 3.4);
+  // Swept limb-sheared bow sheath gives the escaping atmosphere crisp hydrodynamic structure.
+  float sheath = exp(-pow((rho - 0.62) / 0.24, 2.0)) * 0.55;
+  float env = core + sheath;
+  float along = smoothstep(0.55, 1.12, y) * (1.0 - smoothstep(0.22, 1.0, s));
   // Most samples miss the plume: skip the noise there.
-  if (core * along < 0.003) return 0.0;
-  float n = snoise(vec3(xz / w * 0.9, y * 0.9 - uTime * 0.3)) * 0.5 + 0.5;
-  float n2 = snoise(vec3(xz / w * 1.8 + 5.0, y * 2.0 - uTime * 0.5)) * 0.5 + 0.5;
+  if (env * along < 0.003) return 0.0;
+  float n = snoise(vec3(xz / w * 1.35, y * 0.85 - uTime * 0.34));
+  float n2 = snoise(vec3(xz / w * 2.8 + 5.0, y * 2.1 - uTime * 0.58));
+  float fil = pow(max(1.0 - abs(n + 0.35 * n2), 0.0), 2.8);
   float cont = 1.0 - smoothstep(uMaxR * 0.8, uMaxR, length(q));
-  float streaks = smoothstep(0.15, 0.9, n * (0.65 + 0.35 * n2));
-  return core * (0.25 + 1.0 * streaks) * along * cont;
+  float streaks = smoothstep(0.10, 0.88, (n * 0.5 + 0.5) * 0.55 + fil * 0.72);
+  return env * (0.14 + 1.18 * streaks) * along * cont;
 }
 
 void main() {
@@ -703,13 +717,14 @@ void main() {
   float dt = (tExit - tEnter) / float(STEPS);
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 sum = vec3(0.0);
+  vec3 ionTail = mix(uColB, vec3(0.56, 0.78, 1.0), 0.42);
   for (int i = 0; i < STEPS; i++) {
     vec3 q = ro + rd * (tEnter + dt * (float(i) + jitter));
     float d = tailDensity(q);
     float s = clamp((q.y - 1.0) / (uLen - 1.0), 0.0, 1.0);
-    sum += mix(uColA, uColB, smoothstep(0.0, 0.6, s)) * d;
+    sum += mix(uColA, ionTail, smoothstep(0.04, 0.68, s)) * d;
   }
-  gl_FragColor = vec4(sum * dt * uAmt, 1.0);
+  gl_FragColor = vec4(sum * dt * uAmt * 1.12, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }

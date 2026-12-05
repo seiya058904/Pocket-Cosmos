@@ -27,17 +27,20 @@ varying vec2 vUV;
 varying vec3 vWorldPos;
 
 void main() {
-  float x = vUV.x * 90.0;
+  // Periodic polar coordinates eliminate the longitude seam at vUV.x = 0 / 1.
+  float phi = vUV.x * 6.283185307;
+  vec2 ring = vec2(cos(phi), sin(phi));
   float t = uTime;
-  float rays = 0.65 + 0.35 * snoise(vec3(x * 0.3, t * 0.25, 0.0));
-  rays *= 0.8 + 0.2 * snoise(vec3(x * 1.4, t * 0.6, 4.0));
-  float curtain = smoothstep(-0.3, 0.7, snoise(vec3(vUV.x * 7.0, t * 0.08, 9.0)));
-  float v = vUV.y;
-  float fall = pow(1.0 - v, 2.0) * smoothstep(0.0, 0.12, v);
+  float r1 = 0.5 + 0.5 * snoise(vec3(ring * 5.2, t * 0.22));
+  float r2 = 0.5 + 0.5 * snoise(vec3(ring * 15.0 + 4.1, t * 0.48));
+  float rays = pow(0.35 + 0.65 * r1 * (0.55 + 0.45 * r2), 1.65);
+  float curtain = smoothstep(-0.22, 0.68, snoise(vec3(ring * 2.1 + 9.0, t * 0.07)));
+  float v = clamp(vUV.y, 0.0, 1.0);
+  float fall = pow(1.0 - v, 2.2) * smoothstep(0.0, 0.16, v);
   vec3 up = normalize(vWorldPos - uPlanetCenter);
   float night = 1.0 - smoothstep(-0.4, -0.05, dot(up, uSunDir));
-  vec3 col = mix(uColorA, uColorB, smoothstep(0.25, 0.9, v));
-  float a = rays * curtain * fall * night * uAurora * 1.3;
+  vec3 col = mix(uColorA, uColorB, smoothstep(0.22, 0.88, v));
+  float a = rays * curtain * fall * night * uAurora * 1.25;
   gl_FragColor = vec4(col * a, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
