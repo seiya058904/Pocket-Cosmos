@@ -6,18 +6,22 @@ import { HEIGHT_FIELD_GLSL } from '../shaders/heightField';
 import type { QualityDefines } from '../quality';
 
 const VERT = /* glsl */ `
+#ifndef OCEAN_SPHERE
 attribute vec4 aData;
+varying vec4 vData;
+#endif
 uniform float uOceanRadius;
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
-varying vec4 vData;
 
 void main() {
   vec3 dir = normalize(position);
   vec4 wp = modelMatrix * vec4(dir * uOceanRadius, 1.0);
   vWorldPos = wp.xyz;
   vLocalDir = dir;
+#ifndef OCEAN_SPHERE
   vData = aData;
+#endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -43,18 +47,23 @@ uniform vec3 uGlowColor;
 
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
+#ifndef OCEAN_SPHERE
 varying vec4 vData;
+#endif
 
 void main() {
   vec3 dir = normalize(vLocalDir);
+#ifdef OCEAN_SPHERE
+  float depth = uWaterLevel - sampleHeightField(dir).x;
+  if (depth < -0.012) discard;
+#elif defined(HEIGHT_FIELD)
   float meshDepth = uWaterLevel - vData.x;
-#ifdef HEIGHT_FIELD
   float depth = uWaterLevel - sampleHeightField(dir).x;
   // Where the two surfaces disagree let the real terrain win the depth
   // test, with a narrow overlap preventing holes along a receding coast.
   if (depth < -0.006 && meshDepth < -0.004) discard;
 #else
-  float depth = meshDepth;
+  float depth = uWaterLevel - vData.x;
   if (depth < -0.004) discard;
 #endif
   float dz = max(depth, 0.0);
@@ -65,13 +74,16 @@ void main() {
   vec3 L = uSunDir;
   float sunDot = dot(up, L);
   float dayMask = smoothstep(-0.07, 0.12, sunDot);
+  vec3 sunLight = vec3(0.0);
+  if (dayMask > 0.001) {
 #ifdef FLAT_SHADED
-  float shadow = ringShadow(P) * moonShadow(P);
+    float shadow = ringShadow(P) * moonShadow(P);
 #else
-  float shadow = cloudShadow(P) * ringShadow(P) * moonShadow(P);
+    float shadow = cloudShadow(P) * ringShadow(P) * moonShadow(P);
 #endif
-  shadow *= sunShadowMap(vWorldPos, up);
-  vec3 sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
+    shadow *= sunShadowMap(vWorldPos, up);
+    sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
+  }
   vec3 ambient = uAmbient * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunDot));
   float NdotL = max(sunDot, 0.0);
 
@@ -99,82 +111,13 @@ void main() {
     return;
   }
 
-#ifdef FLAT_SHADED
-  vec3 N = faceNormal(vWorldPos, up);
-#else
-  vec3 N = up;
-  if (uWaves > 0.001) {
-    float t = uTime * 0.5;
-    vec3 wp = dir * 64.0;
-    vec3 g = vec3(snoise(wp + vec3(t, 0.0, 0.0)), snoise(wp + vec3(0.0, t, 31.0)), snoise(wp + vec3(57.0, 0.0, t)));
-#if CLOUD_OCTAVES > 4
-    vec3 wp2 = dir * 150.0;
-    g += 0.5 * vec3(snoise(wp2 - vec3(t, 0.0, 9.0)), snoise(wp2 + vec3(4.0, -t, 0.0)), snoise(wp2 + vec3(0.0, 17.0, -t)));
-#endif
-    // Fine ripples when zoomed in.
-    if (uDetailBoost > 0.0) {
-      vec3 wp3 = dir * 420.0;
-      float t3 = t * 1.6;
-      g += 0.3 * min(uDetailBoost, 1.0) * vec3(snoise(wp3 + vec3(t3, 3.0, 0.0)), snoise(wp3 + vec3(0.0, t3, -5.0)), snoise(wp3 + vec3(11.0, 0.0, t3)));
-    }
-    N = normalize(up + (g - up * dot(g, up)) * 0.03 * uWaves);
-  }
-#endif
-
-  // Water body colour: absorption with depth.
-#ifdef FLAT_SHADED
-  // Two clean tones (coastal shelf / open sea) suit the faceted look better than gradients.
-  float deepT = smoothstep(0.03, 0.09, dz);
-#else
-  float deepT = 1.0 - exp(-dz * 7.0);
-#endif
-  vec3 water = mix(uShallow, uDeep, deepT);
-  if (uOpenOceanFlow > 0.0) {
-    // Pelagic currents carry narrow blue-green plankton blooms into the deep.
-    float phase = dir.y * 13.0 + snoise(dir * 2.3 + uSeedOffset * 0.07) * 3.7;
-    float flow = snoise(dir * 4.6 + vec3(phase * 0.25, phase, uTime * 0.002));
-    float bands = smoothstep(0.05, 0.43, flow) * smoothstep(0.12, 0.48, dz);
-    water = mix(water, mix(uDeep, uShallow, 0.63), bands * uOpenOceanFlow * 0.78);
-  }
-  vec3 col = water * (sunLight * (0.3 + 0.7 * NdotL) + ambient + skyLight(up, up, sunDot) * 0.5);
-
-  // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; warm twilight near terminator.
-  float twilight = smoothstep(-0.08, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
-  float fres = 0.025 + 0.975 * pow(1.0 - clamp(dot(mix(up, N, 0.6), V), 0.0, 1.0), 4.8);
-  vec3 R = reflect(-V, N);
-  float elevR = dot(R, up);
-  vec3 skyCol = mix(uSkyTint, vec3(1.0, 0.72, 0.46), twilight * 0.42);
-  vec3 skyRefl = skyCol * mix(1.18, 0.52, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.64 + 0.02);
-  col = mix(col, skyRefl, fres * 0.58);
-
-  // The sun glint keeps a broad, bounded peak so the water remains readable around it.
-  float rough = mix(0.13, 0.25, uWaves);
-  vec3 glintTint = mix(vec3(1.0), vec3(1.15, 0.85, 0.62), twilight * 0.55);
-  col += sunLight * glintTint * boundedSunSpecular(N, V, L, rough, 0.022) * 1.85;
-
-  // Shoreline foam.
-#ifdef FLAT_SHADED
-  float alpha = mix(0.82, 1.0, deepT);
-#else
-  float alpha = 1.0 - exp(-dz * mix(42.0, 5.0, uClarity));
-  alpha = max(alpha, fres * 0.9);
-#endif
-  if (uFoam > 0.001) {
-    float zone = 1.0 - smoothstep(0.0, 0.02, dz);
-    if (zone > 0.0) {
-      float fn = snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0));
-      float bands = sin(dz * 260.0 - uTime * 1.8 + fn * 2.2) * 0.5 + 0.5;
-      float lace = smoothstep(0.64, 0.96, bands * zone + fn * 0.2) * zone;
-      float waterline = 1.0 - smoothstep(0.0, 0.008, dz);
-      float foam = max(lace * 0.72, waterline * (0.46 + 0.24 * fn)) * uFoam;
-      vec3 foamColor = vec3(0.85, 0.91, 0.93) * (sunLight * (0.4 + 0.6 * NdotL) + ambient);
-      col = mix(col, foamColor, foam);
-      alpha = max(alpha, foam);
-    }
-  }
-
   // Sea ice where it is cold (for tidally locked worlds, freezes across the anti-stellar hemisphere).
+  // Evaluate before wave/flow/foam work so solid sea-ice sheets skip liquid water shading entirely.
+#ifdef OCEAN_SPHERE
+  float temp = (1.0 - pow(abs(dir.y), 1.6) + snoise(dir * 2.8 + uSeedOffset * 0.17) * 0.12) + uTempOffset + uSeaIceBias;
+#else
   float temp = vData.y + uTempOffset + uSeaIceBias;
+#endif
   if (uTidalLock > 0.001) {
     float eyeTemp = clamp(0.56 + sunDot * 0.64, -0.25, 1.18) + uTempOffset + uSeaIceBias;
     temp = mix(temp, eyeTemp, uTidalLock);
@@ -184,6 +127,93 @@ void main() {
     float iceN = snoise(dir * 26.0) * 0.6 + snoise(dir * 70.0) * 0.4;
     ice = 1.0 - smoothstep(uSnowLine - 0.06, uSnowLine - 0.01, temp + iceN * 0.035);
   }
+
+  vec3 N = up;
+  vec3 col = vec3(0.0);
+  float alpha = 1.0;
+  float deepT = 1.0;
+
+  if (ice < 0.999) {
+#ifdef FLAT_SHADED
+    N = faceNormal(vWorldPos, up);
+#else
+    if (uWaves > 0.001 && dayMask > 0.001) {
+      float waveFade = smoothstep(0.001, 0.05, dayMask);
+      float t = uTime * 0.5;
+      // Perturb N in a 2D tangent frame (2 snoise calls per octave instead of 3, identical isotropic sparkle).
+      vec3 T = normalize(cross(abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), up));
+      vec3 B = cross(up, T);
+      vec3 wp = dir * 64.0;
+      vec2 g = vec2(snoise(wp + vec3(t, 0.0, 0.0)), snoise(wp + vec3(0.0, t, 31.0)));
+#if CLOUD_OCTAVES > 4
+      vec3 wp2 = dir * 150.0;
+      g += 0.5 * vec2(snoise(wp2 - vec3(t, 0.0, 9.0)), snoise(wp2 + vec3(4.0, -t, 0.0)));
+#endif
+      // Fine ripples when zoomed in.
+      if (uDetailBoost > 0.0) {
+        vec3 wp3 = dir * 420.0;
+        float t3 = t * 1.6;
+        g += 0.3 * min(uDetailBoost, 1.0) * vec2(snoise(wp3 + vec3(t3, 3.0, 0.0)), snoise(wp3 + vec3(0.0, t3, -5.0)));
+      }
+      N = normalize(up + (T * g.x + B * g.y) * 0.03 * uWaves * waveFade);
+    }
+#endif
+
+    // Water body colour: absorption with depth.
+#ifdef FLAT_SHADED
+    // Two clean tones (coastal shelf / open sea) suit the faceted look better than gradients.
+    deepT = smoothstep(0.03, 0.09, dz);
+#else
+    deepT = 1.0 - exp(-dz * 7.0);
+#endif
+    vec3 water = mix(uShallow, uDeep, deepT);
+    if (uOpenOceanFlow > 0.0) {
+      // Pelagic currents carry narrow blue-green plankton blooms into the deep.
+      float phase = dir.y * 13.0 + snoise(dir * 2.3 + uSeedOffset * 0.07) * 3.7;
+      float flow = snoise(dir * 4.6 + vec3(phase * 0.25, phase, uTime * 0.002));
+      float bands = smoothstep(0.05, 0.43, flow) * smoothstep(0.12, 0.48, dz);
+      water = mix(water, mix(uDeep, uShallow, 0.63), bands * uOpenOceanFlow * 0.78);
+    }
+    col = water * (sunLight * (0.3 + 0.7 * NdotL) + ambient + skyLight(up, up, sunDot) * 0.5);
+
+    // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; warm twilight near terminator.
+    float twilight = smoothstep(-0.08, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
+    float fres = 0.025 + 0.975 * pow(1.0 - clamp(dot(mix(up, N, 0.6), V), 0.0, 1.0), 4.8);
+    vec3 R = reflect(-V, N);
+    float elevR = dot(R, up);
+    vec3 skyCol = mix(uSkyTint, vec3(1.0, 0.72, 0.46), twilight * 0.42);
+    vec3 skyRefl = skyCol * mix(1.18, 0.52, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.64 + 0.02);
+    col = mix(col, skyRefl, fres * 0.58);
+
+    // The sun glint keeps a broad, bounded peak so the water remains readable around it.
+    if (dayMask > 0.001) {
+      float rough = mix(0.13, 0.25, uWaves);
+      vec3 glintTint = mix(vec3(1.0), vec3(1.15, 0.85, 0.62), twilight * 0.55);
+      col += sunLight * glintTint * boundedSunSpecular(N, V, L, rough, 0.022) * 1.85;
+    }
+
+    // Shoreline foam.
+#ifdef FLAT_SHADED
+    alpha = mix(0.82, 1.0, deepT);
+#else
+    alpha = 1.0 - exp(-dz * mix(42.0, 5.0, uClarity));
+    alpha = max(alpha, fres * 0.9);
+#endif
+    if (uFoam > 0.001) {
+      float zone = 1.0 - smoothstep(0.0, 0.02, dz);
+      if (zone > 0.0) {
+        float fn = snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0));
+        float bands = sin(dz * 260.0 - uTime * 1.8 + fn * 2.2) * 0.5 + 0.5;
+        float lace = smoothstep(0.64, 0.96, bands * zone + fn * 0.2) * zone;
+        float waterline = 1.0 - smoothstep(0.0, 0.008, dz);
+        float foam = max(lace * 0.72, waterline * (0.46 + 0.24 * fn)) * uFoam;
+        vec3 foamColor = vec3(0.85, 0.91, 0.93) * (sunLight * (0.4 + 0.6 * NdotL) + ambient);
+        col = mix(col, foamColor, foam);
+        alpha = max(alpha, foam);
+      }
+    }
+  }
+
   if (ice > 0.0) {
     float cracks = smoothstep(0.90, 1.0, 1.0 - abs(snoise(dir * 45.0)));
     vec3 iceAlb = mix(uIceColor * 0.90, uIceColor * vec3(0.46, 0.74, 0.95), cracks * 0.68);
@@ -194,7 +224,7 @@ void main() {
       iceAlb = mix(iceAlb, iceAlb * vec3(0.24, 0.62, 0.92), seams * 0.92);
     }
     vec3 iceCol = iceAlb * (sunLight * (0.24 + 0.76 * max(dot(up, L), 0.0)) + ambient);
-    iceCol += sunLight * boundedSunSpecular(N, V, L, 0.25, 0.045) * 0.62;
+    if (dayMask > 0.001) iceCol += sunLight * boundedSunSpecular(N, V, L, 0.25, 0.045) * 0.62;
     col = mix(col, iceCol, ice);
     alpha = mix(alpha, 1.0, ice);
   }

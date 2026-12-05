@@ -24,8 +24,9 @@ vec3 hash33(vec3 p) {
 }
 
 // Tileable gradient noise from the shared 3D texture: 8 features per unit, values in [0, 1].
-float tnoise(vec3 p) { return texture(uNoise, p).r; }
-vec4 tnoise4(vec3 p) { return texture(uNoise, p); }
+// Explicit LOD 0 avoids gradient computation inside raymarch loops (silencing D3D11 X3595 warnings).
+float tnoise(vec3 p) { return textureLod(uNoise, p, 0.0).r; }
+vec4 tnoise4(vec3 p) { return textureLod(uNoise, p, 0.0); }
 
 float tfbm(vec3 p, int oct) {
   float s = 0.0;
@@ -33,7 +34,7 @@ float tfbm(vec3 p, int oct) {
   float n = 0.0;
   for (int i = 0; i < 5; i++) {
     if (i >= oct) break;
-    s += a * texture(uNoise, p).r;
+    s += a * textureLod(uNoise, p, 0.0).r;
     n += a;
     p = p * 2.07 + vec3(0.131, 0.217, 0.073);
     a *= 0.5;

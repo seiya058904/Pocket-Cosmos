@@ -489,15 +489,19 @@ export class PlanetView {
     const old = this.terrain.geometry;
     const g = meshToGeometry(result.mesh);
     this.terrain.geometry = g;
-    this.ocean.geometry = g;
-    old.dispose();
     const field = lowPoly ? undefined : result.heightField;
+    const useOceanSphere = !lowPoly && !!field;
+    // Ocean projects onto a sphere of radius uOceanRadius; when the heightfield cubemap is available,
+    // a shared medium icosphere (~26k tris) replaces the 300k-512k terrain mesh with pixel-identical shores.
+    this.ocean.geometry = useOceanSphere ? sharedSphere(36) : g;
+    old.dispose();
     this.uniforms.uHeightField.value?.dispose();
     this.uniforms.uHeightField.value = field ? createHeightCube(field) : null;
     this.uniforms.uHeightFieldInset.value = field ? (field.size - 1) / field.size : 1;
     this.uniforms.uHeightFieldRelief.value = heightScale;
     setDefine(this.terrainMat, 'HEIGHT_FIELD', !!field);
     setDefine(this.oceanMat, 'HEIGHT_FIELD', !!field);
+    setDefine(this.oceanMat, 'OCEAN_SPHERE', useOceanSphere);
     this.terrainInfo = result;
     this.meshHeightScale = heightScale;
     this.setFlat(lowPoly);

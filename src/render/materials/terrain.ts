@@ -320,47 +320,46 @@ void main() {
     moist = clamp(moist + twilightWet * uTidalLock, 0.0, 1.0);
   }
 
-  vec2 lutUV = vec2(clamp(moist + nd * 0.06, 0.01, 0.99), clamp(temp + nd * 0.04, 0.01, 0.99));
-  albedo = texture2D(uBiomeLUT, lutUV).rgb;
-  albedo *= 0.9 + 0.2 * (n2 * 0.5 + 0.5);
-
-  // Bare rock on steep slopes and mountain ridges.
-  rockAmt = max(smoothstep(0.09, 0.2, slope + nd * 0.03), smoothstep(0.35, 0.85, relief.y + nd * 0.12));
-
-  if (uVillageCount > 0 && elev > 0.0 && uCivOn > 0.0) {
-    vec3 ground;
-    float vg = villageGround(dir, albedo, nd, ground);
-    // Fields need farmland: not too dry, cold or steep.
-    vg *= smoothstep(0.08, 0.16, moist) * smoothstep(0.2, 0.3, temp) * (1.0 - smoothstep(0.12, 0.22, slope));
-    albedo = mix(albedo, ground, vg * (1.0 - rockAmt) * uCivOn);
-  }
-  albedo = mix(albedo, uRockColor * (0.85 + 0.3 * (n1 * 0.5 + 0.5)), rockAmt);
-  if (uMareBasins > 0.001) {
-    // The dry regolith follows the relief, from dark level maria to bright ejecta.
-    float lowland = (1.0 - smoothstep(-0.38, -0.18, h)) * (1.0 - smoothstep(0.012, 0.07, slope));
-    float ejecta = smoothstep(0.1, 0.58, relief.y) * (0.58 + 0.28 * n1);
-    vec3 regolith = mix(uSandColor * 0.82, uRockColor * 0.54, lowland);
-    regolith = mix(regolith, uSandColor * 1.13, ejecta);
-    albedo = mix(albedo, regolith * (0.91 + 0.17 * n2), uMareBasins);
-  }
-
-  if (uHasOcean > 0.5) {
-#ifdef FLAT_SHADED
-    float beach = 1.0 - smoothstep(0.0, 0.02, elev);
-#else
-    float beach = 1.0 - smoothstep(0.012, 0.045, elev + nd * 0.012);
-#endif
-    albedo = mix(albedo, uSandColor, beach * (1.0 - rockAmt * 0.7));
-    // Wet, darker sand just above the waterline.
-    wet = (1.0 - smoothstep(0.0, 0.014, elev + nd * 0.004)) * step(0.0, elev) * (1.0 - rockAmt);
-    albedo *= 1.0 - 0.3 * wet;
-  }
-
-  snow = 1.0 - smoothstep(uSnowLine - 0.025, uSnowLine + 0.025, temp + nd * 0.04);
-  snow *= 1.0 - smoothstep(0.22, 0.5, slope) * 0.8;
-
-  // --- Pocket Cosmos surface features (each skipped when its amount is 0) ---
+  // --- Pocket Cosmos surface features (skip land biome/feature work on underwater seabed) ---
   if (!underwater) {
+    vec2 lutUV = vec2(clamp(moist + nd * 0.06, 0.01, 0.99), clamp(temp + nd * 0.04, 0.01, 0.99));
+    albedo = texture2D(uBiomeLUT, lutUV).rgb;
+    albedo *= 0.9 + 0.2 * (n2 * 0.5 + 0.5);
+
+    // Bare rock on steep slopes and mountain ridges.
+    rockAmt = max(smoothstep(0.09, 0.2, slope + nd * 0.03), smoothstep(0.35, 0.85, relief.y + nd * 0.12));
+
+    if (uVillageCount > 0 && elev > 0.0 && uCivOn > 0.0) {
+      vec3 ground;
+      float vg = villageGround(dir, albedo, nd, ground);
+      // Fields need farmland: not too dry, cold or steep.
+      vg *= smoothstep(0.08, 0.16, moist) * smoothstep(0.2, 0.3, temp) * (1.0 - smoothstep(0.12, 0.22, slope));
+      albedo = mix(albedo, ground, vg * (1.0 - rockAmt) * uCivOn);
+    }
+    albedo = mix(albedo, uRockColor * (0.85 + 0.3 * (n1 * 0.5 + 0.5)), rockAmt);
+    if (uMareBasins > 0.001) {
+      // The dry regolith follows the relief, from dark level maria to bright ejecta.
+      float lowland = (1.0 - smoothstep(-0.38, -0.18, h)) * (1.0 - smoothstep(0.012, 0.07, slope));
+      float ejecta = smoothstep(0.1, 0.58, relief.y) * (0.58 + 0.28 * n1);
+      vec3 regolith = mix(uSandColor * 0.82, uRockColor * 0.54, lowland);
+      regolith = mix(regolith, uSandColor * 1.13, ejecta);
+      albedo = mix(albedo, regolith * (0.91 + 0.17 * n2), uMareBasins);
+    }
+
+    if (uHasOcean > 0.5) {
+#ifdef FLAT_SHADED
+      float beach = 1.0 - smoothstep(0.0, 0.02, elev);
+#else
+      float beach = 1.0 - smoothstep(0.012, 0.045, elev + nd * 0.012);
+#endif
+      albedo = mix(albedo, uSandColor, beach * (1.0 - rockAmt * 0.7));
+      // Wet, darker sand just above the waterline.
+      wet = (1.0 - smoothstep(0.0, 0.014, elev + nd * 0.004)) * step(0.0, elev) * (1.0 - rockAmt);
+      albedo *= 1.0 - 0.3 * wet;
+    }
+
+    snow = 1.0 - smoothstep(uSnowLine - 0.025, uSnowLine + 0.025, temp + nd * 0.04);
+    snow *= 1.0 - smoothstep(0.22, 0.5, slope) * 0.8;
 #ifdef SPECIMEN_SURFACE
     if (uSpecimenSurface == ${VERDANT_SURFACE}) {
       // Humid, gentle slopes keep living forest patches even on the copper autumn worlds.
@@ -477,21 +476,21 @@ void main() {
       albedo *= 1.0 - 0.5 * region * uVolcanism;
       featEmit += vec3(1.0, 0.3, 0.05) * vg * (1.9 + 0.6 * sin(uTime * 1.2 + f1 * 9.0));
     }
-  }
-
-  if (underwater) {
+  } else {
     albedo = mix(uSandColor * 0.9, uSeabedColor, smoothstep(0.0, 0.3, -elev));
     snow = 0.0;
 #ifndef FLAT_SHADED
-    // Caustics: sunlight focused by the waves dances over the shallow seabed.
-    vec3 cp = vLocalPos * 70.0;
-    float t = uTime * 0.5;
-    float c1 = 1.0 - abs(snoise(cp + vec3(t * 0.31, -t * 0.22, t * 0.17)));
-    float c2 = 1.0 - abs(snoise(cp * 1.31 + vec3(-t * 0.27, t * 0.33, -t * 0.12) + 7.1));
-    float visible = clamp(2.0 - length(fwidth(cp)) * 2.5, 0.0, 1.0);
-    caustic = pow(c1 * c2, 3.0) * exp(elev * 16.0) * visible;
+    // Caustics: sunlight focused by the waves dances over the sunlit shallow seabed.
+    if (elev > -0.25 && dot(up, uSunDir) > -0.07) {
+      vec3 cp = vLocalPos * 70.0;
+      float t = uTime * 0.5;
+      float c1 = 1.0 - abs(snoise(cp + vec3(t * 0.31, -t * 0.22, t * 0.17)));
+      float c2 = 1.0 - abs(snoise(cp * 1.31 + vec3(-t * 0.27, t * 0.33, -t * 0.12) + 7.1));
+      float visible = clamp(2.0 - length(fwidth(cp)) * 2.5, 0.0, 1.0);
+      caustic = pow(c1 * c2, 3.0) * exp(elev * 16.0) * visible;
+    }
 #endif
-    if (uReefs > 0.0) {
+    if (uReefs > 0.0 && elev > -0.09) {
       // Coral reefs ring the shallows.
       float depthR = -elev;
       float band = smoothstep(0.002, 0.01, depthR) * (1.0 - smoothstep(0.035, 0.085, depthR));
@@ -502,17 +501,19 @@ void main() {
       albedo = mix(albedo, coral, band * mix(0.35, 1.0, heads) * uReefs);
     }
   }
-  vec3 snowColor = uSnowColor * 0.90;
-  if (uGlacialRelief > 0.001) {
-    float pressure = relief.y * (0.7 + 0.3 * n1);
-    float ridge = smoothstep(0.12, 0.44, pressure + n2 * 0.10);
-    float crevasse = 1.0 - smoothstep(0.0, 0.09, abs(snoise(dir * 24.0 + uSeedOffset * 0.25)));
-    vec3 blueIce = snowColor * vec3(0.42, 0.74, 0.96);
-    vec3 deepCrevasse = snowColor * vec3(0.22, 0.56, 0.84);
-    snowColor = mix(snowColor * (0.86 + 0.12 * n2), blueIce, ridge * 0.82 * uGlacialRelief);
-    snowColor = mix(snowColor, deepCrevasse, crevasse * 0.42 * uGlacialRelief);
+  if (snow > 0.001) {
+    vec3 snowColor = uSnowColor * 0.90;
+    if (uGlacialRelief > 0.001) {
+      float pressure = relief.y * (0.7 + 0.3 * n1);
+      float ridge = smoothstep(0.12, 0.44, pressure + n2 * 0.10);
+      float crevasse = 1.0 - smoothstep(0.0, 0.09, abs(snoise(dir * 24.0 + uSeedOffset * 0.25)));
+      vec3 blueIce = snowColor * vec3(0.42, 0.74, 0.96);
+      vec3 deepCrevasse = snowColor * vec3(0.22, 0.56, 0.84);
+      snowColor = mix(snowColor * (0.86 + 0.12 * n2), blueIce, ridge * 0.82 * uGlacialRelief);
+      snowColor = mix(snowColor, deepCrevasse, crevasse * 0.42 * uGlacialRelief);
+    }
+    albedo = mix(albedo, snowColor, snow);
   }
-  albedo = mix(albedo, snowColor, snow);
 
   if (uFormOn > 0.5) {
     // Where the young crust has formed: 0 where the front starts (uFormDir), 1 on the far side.
@@ -583,21 +584,27 @@ void main() {
   // --- lighting ---
   vec3 L = uSunDir;
   float sunDot = dot(up, L);
-  float dayMask = smoothstep(-0.07, 0.12, sunDot);
-  float shadow = ringShadow(P) * moonShadow(P);
 #ifdef MOON
-  shadow *= sphereShadow(P, uPlanetCenter, uPlanetRadius, 0.01);
-  dayMask = smoothstep(-0.02, 0.06, sunDot);
+  float dayMask = smoothstep(-0.02, 0.06, sunDot);
 #else
-  shadow *= sunShadowMap(vWorldPos, normalize(vWorldNormal));
+  float dayMask = smoothstep(-0.07, 0.12, sunDot);
+#endif
+  vec3 sunLight = vec3(0.0);
+  if (dayMask > 0.001) {
+    float shadow = ringShadow(P) * moonShadow(P);
+#ifdef MOON
+    shadow *= sphereShadow(P, uPlanetCenter, uPlanetRadius, 0.01);
+#else
+    shadow *= sunShadowMap(vWorldPos, normalize(vWorldNormal));
 #ifndef FLAT_SHADED
-  shadow *= cloudShadow(P);
+    shadow *= cloudShadow(P);
 #endif
 #endif
-  vec3 sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
-  // Subtle golden-amber twilight scatter along the planetary terminator when an atmosphere is present.
-  float twilight = smoothstep(-0.07, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
-  sunLight *= mix(vec3(1.0), vec3(1.16, 0.88, 0.66), twilight * 0.45);
+    sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
+    // Subtle golden-amber twilight scatter along the planetary terminator when an atmosphere is present.
+    float twilight = dayMask * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
+    sunLight *= mix(vec3(1.0), vec3(1.16, 0.88, 0.66), twilight * 0.45);
+  }
   float diff = max(dot(N, L), 0.0);
   vec3 ambient = uAmbient * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunDot));
 #ifdef MOON
@@ -610,7 +617,7 @@ void main() {
 #else
   vec3 sky = skyLight(N, up, sunDot);
 #endif
-  if (uMareBasins > 0.001) {
+  if (uMareBasins > 0.001 && dayMask > 0.001) {
     // Bounded single-scattering term for the porous regolith. Keep the
     // terminator dim so grazing angles do not become a specular rim.
     float angle = max(dot(N, normalize(camP - P)), 0.0);
@@ -622,20 +629,22 @@ void main() {
 
   vec3 V = normalize(camP - P);
   vec3 H = normalize(L + V);
+  if (dayMask > 0.001) {
 #if !defined(MOON) && !defined(FLAT_SHADED)
-  float rough = mix(0.76, 0.56, max(rockAmt * 0.5, snow * 0.75));
-  rough = mix(rough, 0.28, max(wet, crystalAmt));
-  float spec = boundedSunSpecular(N, V, L, rough, 0.024 + 0.055 * crystalAmt);
-  if (crystalAmt > 0.0) {
-    // Faceted gemstone iridescent specular fire.
-    vec3 prism = 0.5 + 0.5 * cos(6.28318 * (dot(N, H) * 2.4 + vec3(0.0, 0.33, 0.67)));
-    col += sunLight * mix(uCrystalColor, prism, 0.45) * spec * crystalAmt * 1.45;
-  }
+    float rough = mix(0.76, 0.56, max(rockAmt * 0.5, snow * 0.75));
+    rough = mix(rough, 0.28, max(wet, crystalAmt));
+    float spec = boundedSunSpecular(N, V, L, rough, 0.024 + 0.055 * crystalAmt);
+    if (crystalAmt > 0.0) {
+      // Faceted gemstone iridescent specular fire.
+      vec3 prism = 0.5 + 0.5 * cos(6.28318 * (dot(N, H) * 2.4 + vec3(0.0, 0.33, 0.67)));
+      col += sunLight * mix(uCrystalColor, prism, 0.45) * spec * crystalAmt * 1.45;
+    }
 #else
-  float spec = pow(max(dot(N, H), 0.0), 40.0) * (0.22 * snow + 0.03) + pow(max(dot(N, H), 0.0), 90.0) * (wet * 0.5 + crystalAmt * 0.55);
+    float spec = pow(max(dot(N, H), 0.0), 40.0) * (0.22 * snow + 0.03) + pow(max(dot(N, H), 0.0), 90.0) * (wet * 0.5 + crystalAmt * 0.55);
 #endif
-  col += sunLight * spec;
-  col += albedo * sunLight * caustic * 1.6;
+    col += sunLight * spec;
+    col += albedo * sunLight * caustic * 1.6;
+  }
 
 #ifdef MOON
   // Formation: a freshly condensed moon still glows.

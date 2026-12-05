@@ -179,9 +179,13 @@ float hash12(vec2 p) {
 }
 
 vec3 sampleScene(vec2 uv) {
-  if (uAberration <= 0.0) return texture2D(tDiffuse, uv).rgb;
-  vec2 d = (uv - 0.5) * uAberration;
-  return vec3(texture2D(tDiffuse, uv - d).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv + d).b);
+  vec3 c = texture2D(tDiffuse, uv).rgb;
+  if (uAberration > 0.0) {
+    vec2 d = (uv - 0.5) * uAberration;
+    c.r = texture2D(tDiffuse, uv - d).r;
+    c.b = texture2D(tDiffuse, uv + d).b;
+  }
+  return c;
 }
 
 void main() {
@@ -489,6 +493,13 @@ export class PostFX {
     }
 
     // 4. Bloom (in place) and 5. grade/tone map to the screen.
+    // Avoid double-resolving an MSAA sceneRT when bloom runs on non-atmosphere/non-glass frames.
+    if (this.bloom.enabled && hdr === this.sceneRT && this.sceneRT.samples > 0) {
+      this.copyMat.uniforms.tDiffuse.value = this.sceneRT.texture;
+      r.setRenderTarget(this.hdrA);
+      this.copyQuad.render(r);
+      hdr = this.hdrA;
+    }
     if (this.bloom.enabled) this.bloom.render(r, hdr, hdr, dt, false);
 
     const fu = this.finalMat.uniforms;

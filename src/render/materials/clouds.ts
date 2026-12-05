@@ -48,11 +48,13 @@ void main() {
 #endif
 #ifdef CIRRUS
   // Sparse, high streaks stretched along the wind (east-west), only in some regions.
-  vec3 q = dir * uCloudScale * 0.8 + uCloudOffset * 1.3;
-  vec3 w = vec3(snoise(q * 1.1 + vec3(uCloudTime * 0.5, 0.0, 0.0)), snoise(q * 1.1 + 7.0), snoise(q * 1.1 - 3.0));
-  float region = smoothstep(0.1, 0.6, snoise(q * 0.5 + 31.0) * 0.5 + 0.5 + (uCirrus - 0.5) * 0.6);
-  float n = fbm((q + w * 0.35) * vec3(1.4, 6.0, 1.4), 4);
   float lat = abs(dir.y);
+  if (lat >= 0.98) discard;
+  vec3 q = dir * uCloudScale * 0.8 + uCloudOffset * 1.3;
+  float region = smoothstep(0.1, 0.6, snoise(q * 0.5 + 31.0) * 0.5 + 0.5 + (uCirrus - 0.5) * 0.6);
+  if (region < 0.004) discard;
+  vec3 w = vec3(snoise(q * 1.1 + vec3(uCloudTime * 0.5, 0.0, 0.0)), snoise(q * 1.1 + 7.0), snoise(q * 1.1 - 3.0));
+  float n = fbm((q + w * 0.35) * vec3(1.4, 6.0, 1.4), 4);
   float d = smoothstep(0.58, 0.85, n * 0.5 + 0.5 + uCirrus * 0.12) * region * (1.0 - smoothstep(0.6, 0.98, lat));
   d *= 0.4 + 0.6 * uCirrus;
   float dSmooth = d;
@@ -82,7 +84,9 @@ void main() {
   vec3 L = uSunDir;
   float sunDot = dot(up, L);
   float dayMask = smoothstep(-0.2, 0.1, sunDot);
-  vec3 sunLight = uSunColor * sunTransmittance(P) * dayMask * ringShadow(P) * moonShadow(P);
+  vec3 sunLight = dayMask > 0.001
+    ? uSunColor * sunTransmittance(P) * dayMask * ringShadow(P) * moonShadow(P)
+    : vec3(0.0);
   float wrap = smoothstep(-0.2, 0.6, sunDot);
   float diff = mix(0.55, 0.25, thickness) * wrap + max(dot(N, L), 0.0) * mix(0.45, 0.75, thickness);
   float thick = mix(1.0, 0.78, smoothstep(0.6, 1.0, d));
@@ -103,8 +107,10 @@ void main() {
 
   // Bright edges when the clouds are backlit by the sun.
   vec3 V = normalize(camP - P);
-  float fwd = pow(max(dot(-V, L), 0.0), 6.0) * (1.0 - d * 0.7);
-  col += sunLight * fwd * 0.8;
+  if (dayMask > 0.001) {
+    float fwd = pow(max(dot(-V, L), 0.0), 6.0) * (1.0 - d * 0.7);
+    col += sunLight * fwd * 0.8;
+  }
 
   if (uIridescence > 0.0) {
     // Iridescent cloud edges: thin parts shimmer through the spectrum.

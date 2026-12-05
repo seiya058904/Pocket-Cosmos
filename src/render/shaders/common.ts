@@ -208,6 +208,7 @@ vec2 cloudFieldDual(vec3 p, int octaves, float extra) {
   float eye = 0.0;
   for (int i = 0; i < 4; i++) {
     vec4 st = uStorms[i];
+    if (st.w == 0.0) continue;
     float d = 1.0 - dot(p, st.xyz);
     float k = exp(-d * 42.0);
     p = rotateAxis(p, st.xyz, st.w * k * 2.2);
@@ -227,23 +228,6 @@ vec2 cloudFieldDual(vec3 p, int octaves, float extra) {
   q += w * 0.33;
   // Large weather systems modulate where clouds can form.
   float systems = snoise(q * 0.42 + vec3(3.3, uCloudTime * 0.5, -1.7));
-  // Un-normalised fBm: dropping octaves (e.g. for shadows) just removes detail, not coverage.
-  vec3 fp = q * vec3(1.35, 2.0, 1.35);
-  float n = 0.0;
-  float nSmooth = 0.0;
-  float amp = 0.5;
-  int total = octaves + int(ceil(extra));
-  for (int i = 0; i < 8; i++) {
-    if (i >= total) break;
-    float w = i < octaves ? 1.0 : clamp(extra - float(i - octaves), 0.0, 1.0);
-    n += amp * w * snoise(fp);
-    if (i == 1) nSmooth = n;
-    fp = fp * 2.03 + vec3(17.3, -9.1, 4.7);
-    amp *= 0.5;
-  }
-  if (octaves < 2) nSmooth = n;
-  n /= 0.96875;
-  nSmooth /= 0.96875;
   float lat = asin(clamp(p.y, -1.0, 1.0));
   float base = 0.5 + systems * 0.16 + 0.08 * cos(lat * 6.0) + eye + (uCloudCoverage - 0.5) * 0.85 - 0.045;
   if (uTidalLock > 0.001) {
@@ -254,6 +238,31 @@ vec2 cloudFieldDual(vec3 p, int octaves, float extra) {
     float clearNight = -smoothstep(-0.05, -0.55, sub) * 0.26;
     base += (ring + clearNight) * uTidalLock;
   }
+  // Exact pre-octave bound: |n| <= 1, so n * 0.5 + base <= 0.5 + base.
+  if (base < 0.01) return vec2(0.0);
+  // Un-normalised fBm: dropping octaves (e.g. for shadows) just removes detail, not coverage.
+  vec3 fp = q * vec3(1.35, 2.0, 1.35);
+  float n = 0.0;
+  float nSmooth = 0.0;
+  float amp = 0.5;
+  int total = octaves + int(ceil(extra));
+  for (int i = 0; i < 8; i++) {
+    if (i >= total) break;
+    float ow = i < octaves ? 1.0 : clamp(extra - float(i - octaves), 0.0, 1.0);
+    n += amp * ow * snoise(fp);
+    if (i == 1) {
+      nSmooth = n;
+      // Remaining octaves (amp <= 0.125 + 0.0625 + ... < 0.25) shift (n / 0.96875 * 0.5) by at most +-0.129.
+      float coarse = n * (0.5 / 0.96875) + base;
+      if (coarse < 0.40) return vec2(0.0);
+      if (coarse > 0.82) return vec2(1.0);
+    }
+    fp = fp * 2.03 + vec3(17.3, -9.1, 4.7);
+    amp *= 0.5;
+  }
+  if (octaves < 2) nSmooth = n;
+  n /= 0.96875;
+  nSmooth /= 0.96875;
   return vec2(smoothstep(0.55, 0.67, n * 0.5 + base), smoothstep(0.5, 0.72, nSmooth * 0.5 + base));
 }
 
