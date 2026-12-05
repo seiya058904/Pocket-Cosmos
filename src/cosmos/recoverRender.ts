@@ -146,7 +146,10 @@ function star(value: unknown): boolean {
     && optional(value.companion, (c) => positive(c.size) && positive(c.orbit) && finite(c, ['tempK', 'speed', 'phase', 'incl']))
     && optional(value.nebula, (n) => positive(n.radius) && finite(n, ['lobes', 'waist', 'axisTilt', 'axisAz']))
     && optional(value.pulsar, (p) => positive(p.period) && finite(p, ['magTilt', 'beamLen', 'beamWidth', 'fieldLines', 'torus']))
-    && optional(value.binary, (b) => positive(b.sep) && positive(b.r2) && positive(b.temp2) && finite(b, ['speed', 'phase', 'incl', 'stream', 'haloRing']));
+    && optional(value.binary, (b) =>
+      positive(b.sep) && positive(b.r2) && positive(b.temp2) && positive(b.colorTemp2)
+      && finite(b, ['speed', 'phase', 'incl', 'stream', 'haloRing', 'brightness2'])
+      && typeof b.coronaColor2 === 'string' && typeof b.streamColor === 'string' && typeof b.haloColor === 'string');
 }
 
 function structure(value: Shape): boolean {

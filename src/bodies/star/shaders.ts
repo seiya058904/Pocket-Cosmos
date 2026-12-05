@@ -603,6 +603,7 @@ export const TORUS_FRAG = /* glsl */ `
 ${NOISE_GLSL}
 uniform float uR1;
 uniform float uR2;
+uniform float uOuter;
 uniform vec3 uColor;
 uniform float uAmt;
 uniform float uTime;
@@ -610,7 +611,7 @@ uniform float uMaxR;
 centroid varying vec2 vLocal;
 void main() {
   float r = length(vLocal);
-  if (!(r <= 1.3)) discard;
+  if (!(r <= uOuter + 0.05)) discard;
   float d1 = (r - uR1) / (0.055 * uR2);
   float d2 = (r - uR2) / (0.19 * uR2);
   float ring1 = exp(-d1 * d1) * 1.25;

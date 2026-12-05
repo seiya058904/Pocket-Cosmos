@@ -230,8 +230,8 @@ export class Flow {
 
   onSettingsChanged(): void {
     this.audio.setVolumes(this.settings.master, this.settings.music, this.settings.sfx);
-    if (this.settings.quality !== this.stage.quality.level) this.pendingQuality = this.settings.quality;
-    else this.pendingQuality = null;
+    // Always forward to Stage.setQuality so switching high->low->high mid-compile cancels the in-flight target.
+    this.pendingQuality = this.settings.quality;
   }
 
   // ------------------------------------------------------------------ frame
@@ -1251,8 +1251,9 @@ export class Flow {
       if (this.state !== 'museum' || this.ui.modalOpen || this.museum.count <= 1) return;
       e.preventDefault();
       this.audio.unlock();
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      this.museum.wheel(delta);
+      const raw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? window.innerHeight : 1;
+      this.museum.wheel(raw * scale);
       this.syncMuseumFocus(true);
     }, { passive: false });
     window.addEventListener('keydown', (e) => {

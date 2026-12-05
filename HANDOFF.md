@@ -119,6 +119,17 @@ Note: Mobile row uses Chrome desktop viewport emulation (`390×844 DPR 2`, `medi
     - `perf-suite-v2` (17 desktop + emulated mobile scenarios): **0 issues, 0 LongTasks (>50 ms), 0 frames >50 ms** (`desktop-museum24-rapid-browse` **812.5 → 6.4 ms max**, heap **63.6 → 47.5 MB**; `desktop-quality-switch-hero` full 3-tier wait **562.6 → 6.4 ms p99 / 43.7 ms max**; `desktop-museum24-takeout-putback-1→2` **64.4 → 59.8 MB**, geoms **165 → 165**).
     - `hitch`: **0 issues**; `playthrough --stress` (37 openings): **0 issues**; `playthrough --profile phone --reduced`: **0 issues**; `playthrough --pods`: **0 issues**; `playthrough --fault`: **0 issues**; `flagship-regressions`: **0 issues**; `save-tabs`: **0 issues**; `offline-pwa`: **0 issues**; `audio-qa --session` (68 cases + full session on `5193`): **0 issues**.
     - Interactive Stage 4 verification (`phone-layout` gap `+12 px`, `Esc` mid-flight reversal, wheel browse `7→5`, neighbour orb click `4→4`, immediate `takeOut` prelude `lift: 0.250`): **ALL PASS**.
+- [x] **Closeout Pass · High-ROI Polish & Independent Code Review**:
+  - High-ROI polish (`8e8b940`): Added `giant` (`icegiant`) to boot prewarm alongside `verdant`; defensively cleared `travelDest` in `birth`/`sealSequence`/`putBackSequence`/`sellSequence`; removed per-frame array alloc in `ProtoDiscView.anchors()`; validated optional `rogue`/`variant` in `recoverRender.ts`; bound `StarView` `roche_stream` pin to rotating `binOrbit` frame.
+  - Independent read-only subagent review (2 blocking + 5 polish findings — ALL 7 fixed & verified):
+    1. Fixed async quality revert race (`high → low → high` mid-compile) in `Flow.onSettingsChanged()` + `Stage.setQuality()` (`disposed` guard + `allSettled` deferred probe disposal on cancel); verified `rapid-quality-revert: high/high/high`.
+    2. Fixed `TORUS_FRAG` hardcoded `r <= 1.3` clipping `BinaryHaloRing` (`uOuter` 1.41–1.71) → `r <= uOuter + 0.05`.
+    3. Wired `uLife`/`uGreen` terraforming greenery blend in `DISC_MEGA_FRAG` (`AldersonView`).
+    4. Fixed `ProtoDiscView` south-pole Herbig-Haro jet phase reversal (`sin(ay * 18.0 - uTime * 3.4)`).
+    5. Normalized `WheelEvent.deltaMode` (Firefox line/page scroll) in `Flow.ts`; verified `deltaMode=1` `3 → 1`.
+    6. Disposed temporary `InstancedMesh` buffers inside `PlanetView.createQualityProbe()`.
+    7. Completed `binary` subfield validation (`colorTemp2`, `brightness2`, color strings) in `recoverRender.ts`.
+  - Verification: `typecheck`, `tests-tsc`, 59/59 unit tests, `npm run build`, `review-sweep` (45/45 frames), `review-hitch`, and real-browser regressions all PASS (0 issues).
 
 ## 5. Key Decisions & Open Notes
 - Observed ANGLE D3D11 warnings in `perf-suite`: `X4000` uninitialized `f_sampleScene` (PostFX) and `X4122` double precision constant sum — fix cleanly in Stage 3.

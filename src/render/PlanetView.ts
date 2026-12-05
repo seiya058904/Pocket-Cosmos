@@ -696,6 +696,7 @@ export class PlanetView {
     ];
     const objects: THREE.Object3D[] = [];
     const mats: THREE.ShaderMaterial[] = [];
+    const instanced: THREE.InstancedMesh[] = [];
     for (const { mesh, mat } of entries) {
       if (!mesh) continue;
       let changed = false;
@@ -711,7 +712,9 @@ export class PlanetView {
       clone.needsUpdate = true;
       mats.push(clone);
       if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
-        objects.push(new THREE.InstancedMesh(mesh.geometry, clone, 1));
+        const im = new THREE.InstancedMesh(mesh.geometry, clone, 1);
+        instanced.push(im);
+        objects.push(im);
       } else {
         objects.push(new THREE.Mesh(mesh.geometry, clone));
       }
@@ -720,6 +723,7 @@ export class PlanetView {
     return {
       objects,
       dispose: () => {
+        for (const im of instanced) im.dispose();
         for (const m of mats) m.dispose();
       },
     };

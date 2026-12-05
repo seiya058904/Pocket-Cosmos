@@ -1221,7 +1221,8 @@ void main() {
   vec3 bare = mix(uFrame * 0.45, uFrame * 0.25, grid);
 
   vec3 lush = mix(uC2, mix(uC2, vec3(0.16, 0.46, 0.24), 0.55), smoothstep(-0.2, 0.45, wet));
-  vec3 ground = mix(lush, uC3, innerArid);
+  vec3 soil = mix(uC3 * 0.72, lush, sat(uGreen * uLife * 1.25));
+  vec3 ground = mix(soil, uC3, innerArid);
   ground = mix(ground, uC4, outerFrost * 0.92);
   // Ice freezes outer coastal water into turquoise sea ice.
   vec3 frozenSea = mix(uC4 * 0.88, shallow * 0.95, 0.25);

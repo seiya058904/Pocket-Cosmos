@@ -212,7 +212,7 @@ void main() {
       float spine = exp(-dist * dist / (wCore * wCore));
       float sheath = exp(-dist * dist / (w * w)) * 0.45;
       float along = smoothstep(0.06, 0.18, ay) * (1.0 - smoothstep(jLim * 0.45, jLim, ay)) / (1.0 + ay * 0.7);
-      float flow = 0.65 + 0.55 * sin(ay * 18.0 - uTime * 3.4 * sign(tc));
+      float flow = 0.65 + 0.55 * sin(ay * 18.0 - uTime * 3.4);
       float trJ = TStar < 0.0 ? T : TStar;
       vec3 jCol = mix(uJetCol, vec3(0.95, 0.98, 1.0), 0.55) * spine + uJetCol * sheath;
       col += jCol * along * flow * uJetStr * 1.45 * uIgnite * mix(trJ, 1.0, 0.45);

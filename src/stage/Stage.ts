@@ -309,10 +309,11 @@ export class Stage {
   }
 
   setQuality(level: QualityLevel): void {
+    if (this.disposed) return;
     if (level === this.targetQuality && level === this.quality.level) return;
     this.targetQuality = level;
     const reqId = ++this.qualityRequestId;
-    if (this.manualFrames || this.contextLost || this.disposed) {
+    if (this.manualFrames || this.contextLost) {
       this.applyQualityNow(level);
       return;
     }
@@ -340,8 +341,8 @@ export class Stage {
       }
     }
     if (reqId !== this.qualityRequestId || this.disposed || this.contextLost) {
-      this.settleShaderLinks(false);
-      disposeAll();
+      if (this.disposed || this.contextLost || this.settleShaderLinks(false)) disposeAll();
+      else if (probes.length) this.pendingProbeDisposals.push({ framesLeft: 0, dispose: disposeAll });
       return;
     }
     this.applyQualityNow(level);
