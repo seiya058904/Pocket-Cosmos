@@ -1,0 +1,88 @@
+# Pocket Cosmos · Flagship Experience Overhaul Handoff
+
+> Single living source of truth across stages and sessions. Updated at every major milestone and before every stage commit.
+
+## 1. Mission & Non-Negotiable Constraints
+- **Branch**: `feat/flagship-overhaul` (branched from clean `main` at `443f8ce`). Do NOT merge to `main`, push, deploy, or add/upgrade npm dependencies without explicit user authorization.
+- **Role**: Sole execution model (no subagents, workflows, or swarms).
+- **Dynamic Priority Weighting**: Celestial visual quality & new content ~40%, Performance engineering ~35%, Motion & interaction feel ~25%.
+- **Identity & Compatibility Guards**:
+  - Preserve observatory / glass collection orb / sci-fi museum / procedural collection identity and Simplified Chinese UI.
+  - Keep deterministic PRNG (`Rng`/`mixSeed`; zero `Math.random()` in generation).
+  - Keep legacy save compatibility and bit-for-bit `tests/fixtures/legacy-bodies.json` parity (all 23 legacy specs' `measure()` and `generateTerrain()` mesh SHA-256).
+  - Respect mechanical tests: `tests/body-spec.test.ts`, `tests/variant-structure.test.ts`, `tests/motion-tokens.test.ts` (all CSS durations/easings inside `/* @tokens */ ... /* @end-tokens */`).
+  - Keep upstream `NOTICE.md` intact, preserve offline/PWA, mobile, accessibility, `reduced-motion`, and `quickShows`.
+
+## 2. Environment & Test Bench
+- **Hardware**: AMD Radeon RX 7900 XT (ANGLE D3D11 WebGL2 + `EXT_disjoint_timer_query_webgl2`), 160 Hz display (`6.25 ms` frame interval), Windows (`win32`), Node `v24.15.0`, Chrome `158.0.8127.108`.
+- **Playwright Core**: `PLAYWRIGHT_CORE='C:\Users\admin\.seagull-suite\rea\6.7.0\node_modules\playwright-core'`
+- **QA Servers**: Dev/lab `http://127.0.0.1:5193/` (`scripts/qa/serve.mjs --port 5193`), Prod preview `http://127.0.0.1:5194/` (`scripts/qa/serve.mjs --mode preview --port 5194`).
+- **Evidence Directory**: `evidence.local/` (gitignored). Baseline artifacts live under `evidence.local/overhaul-baseline/`.
+
+## 3. Stage 0 Baseline (`443f8ce`)
+
+### 3.1 Build & Unit Tests
+- `npm run typecheck`: PASS
+- `npx tsc --noEmit -p tests/tsconfig.json`: PASS
+- `node --import ./scripts/register-ts.mjs --test "tests/*.test.ts"`: PASS (59/59)
+- `npm run build`: PASS
+
+### 3.2 Hardware GPU Perf Baseline (`perf-lab`, 1920×1080 High, `EXT_disjoint_timer_query_webgl2`)
+| Scenario | Hero GPU ms (Δ) | Hero Wall ms | Closeup GPU ms (Δ) | Closeup Wall ms |
+| :--- | ---: | ---: | ---: | ---: |
+| `empty` (high) / `empty-museum` (low) | 0.428 / 0.239 | 0.785 / 0.560 | — | — |
+| `museum-grid` (12 bodies, low) | 0.849 (+0.609) | 2.003 | — | — |
+| `ocean` (#1 bottleneck) | 1.742 (+1.313) | 2.610 | **3.095 (+2.667)** | 4.040 |
+| `verdant` | 1.656 (+1.227) | 2.553 | **3.010 (+2.581)** | 3.922 |
+| `glacier` | 1.606 (+1.177) | 2.428 | **2.753 (+2.325)** | 3.567 |
+| `blackhole` | 1.258 (+0.829) | 1.790 | **2.190 (+1.762)** | 2.853 |
+| `xeno` | 1.057 (+0.629) | — | 1.672 (+1.243) | — |
+| `nebula` | 0.769 (+0.341) | — | 1.611 (+1.182) | — |
+| `desert` / `crystal` / `lava` | 1.09–1.15 | — | 1.37–1.55 | — |
+| `icegiant` / `whitedwarf` | 0.66–0.68 | — | 1.14–1.26 | — |
+| All other 12 archetypes | 0.46–0.92 | — | 0.50–0.95 | — |
+
+### 3.3 Production Real-Game Perf Suite (`perf-suite.mjs`, `dist/` preview, seed=7, 160 Hz)
+Note: Mobile row uses Chrome desktop viewport emulation (`390×844 DPR 2`, `medium` quality) on RX 7900 XT; this isolates layout/CPU/pipeline overhead and is **not** a substitute for real mobile GPU hardware.
+
+| Scenario | p50 ms | p99 ms | max ms | >16.7ms | LongTasks (max) | Calls p50/max | Tris p50/max | Geoms / Progs / Heap MB |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `desktop-observatory-idle` | 6.3 | 6.3 | 6.4 | 0 | 0 | 36 / 36 | 40.8k / 40.8k | 46 / 32 / 27.6 |
+| `desktop-rapid-pod-switch` | 6.3 | 6.4 | **25.1** | 1 | 0 (input max 25.7ms) | 44 / 45 | 40.8k / 57.6k | 46 / 32 / 27.3 |
+| `desktop-cold-birth-appraisal` | 6.3 | 6.4 | **43.8** | 3 | 0 | 22 / 37 | 31.4k / 40.8k | 51 / 36 / 25.9 |
+| `desktop-appraisal-orbit-zoom` | 6.2 | 6.4 | **18.7** | 1 | 0 | 21 / 21 | 31.4k / 31.4k | 51 / 36 / 24.2 |
+| `desktop-quality-switch-hero` | 6.3 | 562.6 | **562.6** | 2 | **2 (565ms)** | 21 / 21 | 31.4k / 31.4k | 51 / 40 / 24.3 |
+| `desktop-seal-to-museum` | 6.2 | 6.4 | 12.5 | 0 | 0 | 25 / 36 | 80.0k / 80.0k | 64 / 43 / 23.9 |
+| `desktop-museum-back` | 6.2 | 6.4 | 6.4 | 0 | 0 | 36 / 48 | 14.7k / 52.7k | 62 / 40 / 24.4 |
+| `desktop-warm-birth-appraisal` | 6.2 | 6.4 | 6.4 | 0 | 0 | 69 / 70 | **1.50M / 1.50M** | 94 / 50 / 41.9 |
+| `desktop-warm-sale` | 6.3 | 6.4 | 6.4 | 0 | 0 | 19 / 70 | 303k / 1.50M | 63 / 40 / 41.1 |
+| `desktop-museum24-enter` | 6.2 | 6.4 | **31.3** | 2 | 0 | 99 / 104 | 84.1k / 137k | 148 / 69 / 35.7 |
+| `desktop-museum24-rapid-browse` | 6.3 | 6.4 | **812.5** | 2 | **1 (814ms)** | 117 / 139 | 371k / 655k | **310** / 62 / 63.6 |
+| `desktop-museum24-filter-churn` | 6.2 | 12.5 | **18.8** | 2 | 0 | 74 / 122 | 40.2k / 436k | 164 / 71 / 60.5 |
+| `desktop-museum24-takeout-putback-1` | 6.2 | 6.4 | **18.7** | 1 | 0 | 104 / 132 | **1.09M / 1.12M** | 162 / 69 / 52.6 |
+| `desktop-museum24-takeout-putback-2` | 6.2 | 6.4 | 6.4 | 0 | 0 | 103 / 131 | **1.09M / 1.12M** | 162 / 69 / 75.7 |
+| `mobile-observatory-idle` (emulated) | 6.2 | 6.4 | 6.4 | 0 | 0 | 36 / 36 | 40.8k / 40.8k | 46 / 32 / 25.7 |
+| `mobile-birth-appraisal` (emulated) | 6.3 | 6.4 | **25.0** | 3 | 0 | 22 / 37 | 31.4k / 40.8k | 51 / 36 / 23.1 |
+| `mobile-seal-museum` (emulated) | 6.2 | 6.4 | 12.4 | 0 | 0 | 25 / 36 | 80.0k / 80.0k | 64 / 41 / 25.7 |
+
+### 3.4 Visual & UX Defects Audited from Real Renders
+- **Baseline Contact Sheets**: `evidence.local/overhaul-baseline/contact-{hero,close,museum}-23.png` + `panels/{desktop,phone}-*.png`.
+- **Stars**: `bluegiant` concentric radar/Wi-Fi wind rings (`uWindShells`); `whitedwarf` hard-edged muddy brown-grey onion-bubble planetary nebula & flat companion dot; `reddwarf` overly orange / weak starspot umbrae; `yellowdwarf` uniform granulation & paperclip prominences; `pulsar` soft Gaussian beams.
+- **Anomalies**: `nebula` reads as a blurry cotton ball (lacks dark dust pillar silhouettes, star-facing ionization rims, crisp embedded star glints); `blackhole` clinical 1px uniform white Einstein ring; `shattered` crust vs glowing mantle contrast.
+- **Terrestrials**: `xeno` garish candy magenta/lime palette; `ecumenopolis` clipped pink continent borders; uniform polka-dot night city lights on `verdant`/`ocean`/`desert`; `aurora.ts` UV seam (`vUV.x` linear noise); terrestrial `rings.ts` lacks azimuthal spokes/clumps; `glacier` top-hemisphere white clipping; `crystal` spiderweb night veins; `lava` noisy crust speckling; flat moon shading.
+- **Giants**: `icegiant` overexposed flat white polar hood; `exoticgiant` mint-toothpaste stripes & chunky flat pink aurora eyebrows (+ UV seam); `hotjupiter` blurry beige escape tail; `jovian` terminator relief & belt-edge eddies.
+- **Megastructures**: `ringworld` dark/muted inner biosphere & flat dark-purple shadow squares & plain outer hull; `dyson` warm star-bounce polish.
+- **UI & Motion**: Phone observatory bottom-left nav overlaps gold `开启` button (`phone-observatory.png`); appraisal `.pin .text` solid opaque `#05060c` box; `takeOutSequence` dead pause before camera/orb moves; museum lacks mouse-wheel browsing, click-neighbour-to-focus, smooth filter transition, and reversible travel/`Esc`; `Pod.setTier` abrupt swap; unify button/control micro-interactions via motion tokens.
+
+## 4. Stage Plan & Progress
+- [x] **Stage 0 · Discovery & Baselines**: Codebase audit, 23-archetype visual baselines, `perf-lab` GPU baseline, `perf-suite.mjs` prod baseline, `HANDOFF.md`.
+- [ ] **Stage 1 · Visual Foundation**: Upgrade Stars & Anomalies (1A), then Terrestrials, Giants & Megastructures (1B); verify with before/after contact sheets & zero legacy regressions.
+- [ ] **Stage 2 · Celestial Expansion**: Add 4–5 genuinely distinct archetypes (`eyeball` 潮汐锁星, `binary` 双星系统, `alderson` 恒星巨盘, `protodisc` 原行星盘, + evaluate `roguegiant` 流浪巨星), wire all registries/names/emblems/pods/recoverRender/tests/economy calibration, visual & GPU audit.
+- [ ] **Stage 3 · Performance Engineering**: Eliminate 812ms museum compile hitch & 562ms quality-switch freeze; fix night-side wasted shading, cloud coarse early-out, 1.5M-tri ocean mesh duplication, duplicate `TerrestrialView.warmUp`, museum orb/stand geometry/material sharing, per-frame allocations, warm museum residency, PostFX MSAA double-resolve & shader warnings. Interleaved A/B re-measurement on prod build.
+- [ ] **Stage 4 · Motion & Interaction Polish**: Phone observatory layout fix, translucent appraisal pins, immediate `takeOutSequence` choreography, museum wheel + click-neighbour + smooth filter + reversible travel, directional `Pod.setTier`, token-compliant button/control micro-interactions, reduced-motion/quickShows verification, multi-frame sequence audit.
+- [ ] **Stage 5 · Integrated Polish**: Cross-system visual + perf + motion review and edge-case cleanup.
+- [ ] **Stage 6 · Final Acceptance**: Full test/QA suite on fresh prod build, before/after comparison tables, README factual sync if needed, final report.
+
+## 5. Key Decisions & Open Notes
+- Observed ANGLE D3D11 warnings in `perf-suite`: `X4000` uninitialized `f_sampleScene` (PostFX) and `X4122` double precision constant sum — fix cleanly in Stage 3.
+- Keep commits small, focused, and independently verified so any regression is immediately isolatable.
