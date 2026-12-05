@@ -52,9 +52,18 @@ export class Flow {
   private museumFilter = 'all';
   private museumDrag: { id: number; x: number; startX: number; startY: number; time: number; moved: boolean } | null = null;
   private readonly museumRay = new THREE.Raycaster();
-  private readonly museumHit = new THREE.Sphere(new THREE.Vector3(), ORB_RADIUS);
   private readonly museumPointer = new THREE.Vector2();
   private pendingQuality: QualityLevel | null = null;
+  /** Destination during reversible observatory <-> museum camera travel (null for atomic sequences). */
+  private travelDest: 'museum' | 'observatory' | null = null;
+  private lastMuseumFocusId: string | null = null;
+  private takeOutPrelude: {
+    id: string;
+    elapsed: number;
+    lift: number;
+    from: Shot;
+    lean: Shot;
+  } | null = null;
   /** Real seconds the current timeline has spent held at a gate (keeps ambient motion alive). */
   private heldSeconds = 0;
   /** The pod's current depart amount (0 = in place, 1 = gone), so re-forming resumes smoothly. */
@@ -104,9 +113,9 @@ export class Flow {
     this.enterObservatory(true);
   }
 
-  selectTier(tier: number): void {
+  selectTier(tier: number, dir = 1): void {
     if (this.state !== 'observatory' || this.game.pending()) return;
-    this.fx.pod.setTier(tier);
+    this.fx.pod.setTier(tier, dir);
     this.audio.ui('tap');
   }
 
@@ -153,12 +162,12 @@ export class Flow {
   }
 
   back(): void {
-    if (this.state === 'museum') this.leaveMuseum();
+    if (this.state === 'museum' || (this.state === 'travel' && this.travelDest === 'museum')) this.leaveMuseum();
     else if (this.state === 'inspect') this.putBack();
   }
 
   openMuseum(): void {
-    if (this.state !== 'observatory') return;
+    if (this.state !== 'observatory' && !(this.state === 'travel' && this.travelDest === 'observatory')) return;
     this.audio.unlock();
     this.enterMuseum(null);
   }
@@ -166,9 +175,19 @@ export class Flow {
   museumStep(dir: -1 | 1): void {
     if (this.state !== 'museum') return;
     this.museum.step(dir);
-    this.ui.setMuseumFocus(this.museum.focusedItem);
-    if (this.audio.orbFocus) this.audio.orbFocus();
-    else this.audio.ui('tap');
+    this.syncMuseumFocus(true);
+  }
+
+  private syncMuseumFocus(sound: boolean): void {
+    const focused = this.museum.focusedItem;
+    const id = focused?.id ?? null;
+    if (id === this.lastMuseumFocusId) return;
+    this.lastMuseumFocusId = id;
+    this.ui.setMuseumFocus(focused);
+    if (sound) {
+      if (this.audio.orbFocus) this.audio.orbFocus();
+      else this.audio.ui('tap');
+    }
   }
 
   museumFilterChange(filter: string): void {
@@ -177,9 +196,10 @@ export class Flow {
     if (this.state !== 'museum') return;
     const focusedId = this.museum.focusedItem?.id;
     const items = this.filteredCollection();
-    this.museum.setItems(items, items.some((item) => item.id === focusedId) ? focusedId : items.at(-1)?.id);
+    this.museum.setItems(items, items.some((item) => item.id === focusedId) ? focusedId : items.at(-1)?.id, true);
     this.ui.setPlaques(items.map((item) => ({ id: item.id, name: item.name, code: item.code, grade: item.grade })));
     this.syncPlaques();
+    this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
     this.ui.setMuseumFocus(this.museum.focusedItem);
   }
 
@@ -232,7 +252,20 @@ export class Flow {
       this.timeline.update(dt);
       if (this.timeline.done) this.timeline = null;
     }
-    if (this.state === 'museum') this.director.set(this.museum.currentShot(this.director.current));
+    if (this.takeOutPrelude) {
+      const pr = this.takeOutPrelude;
+      pr.elapsed += dt;
+      const p = Math.min(1, pr.elapsed / 0.28);
+      const liftBase = reducedMotion() ? 0 : ease.outCubic(p) * 0.34;
+      const breath = reducedMotion() || p < 1 ? 0 : Math.sin((pr.elapsed - 0.28) * 3.4) * 0.035;
+      pr.lift = liftBase + breath;
+      this.museum.setSlotLift(pr.id, pr.lift);
+      if (!reducedMotion()) this.director.blend(pr.from, pr.lean, ease.outCubic(p), 'linear');
+    }
+    if (this.state === 'museum') {
+      this.director.set(this.museum.currentShot(this.director.current));
+      this.syncMuseumFocus(false);
+    }
     this.museum.update(time, dt);
     this.director.update(dt);
     this.stage.setGlassVisible(this.museum.active || !!this.travelOrb);
@@ -397,6 +430,11 @@ export class Flow {
 
   private resetFailedSequence(err: unknown): void {
     console.warn('Sequence could not complete', err);
+    this.travelDest = null;
+    if (this.takeOutPrelude) {
+      this.museum.setSlotLift(this.takeOutPrelude.id, 0);
+      this.takeOutPrelude = null;
+    }
     this.timeline?.cancel();
     this.timeline = null;
     this.travelOrb?.dispose();
@@ -849,10 +887,12 @@ export class Flow {
   }
 
   private enterMuseumState(): void {
+    this.travelDest = null;
     this.state = 'museum';
     this.museumInsets();
     this.ui.setPlaques(this.museum.items().map((x) => ({ id: x.id, name: x.name, code: x.code, grade: x.grade })));
     this.ui.setMode('museum');
+    this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
     this.ui.setMuseumFocus(this.museum.focusedItem);
     this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
     this.stage.controls.enabled = false;
@@ -866,11 +906,15 @@ export class Flow {
   }
 
   private enterMuseum(focusId: string | null): void {
+    const reversing = this.state === 'travel' && this.travelDest === 'observatory';
     this.state = 'travel';
+    this.travelDest = 'museum';
     this.ui.setMode('sealing');
-    const items = this.filteredCollection();
-    this.museum.setItems(items, focusId ?? items[items.length - 1]?.id);
-    this.museum.focus(focusId ? this.museum.focusIndex : items.length - 1, true);
+    if (!reversing) {
+      const items = this.filteredCollection();
+      this.museum.setItems(items, focusId ?? items[items.length - 1]?.id);
+      this.museum.focus(focusId ? this.museum.focusIndex : items.length - 1, true);
+    }
     this.museum.setActive(true);
     this.audio.mood('museum');
     this.director.settle();
@@ -879,12 +923,14 @@ export class Flow {
     const to = this.museum.currentShot();
     const pod = this.fx.pod;
     const depart = this.podDepart;
+    const dur = Math.max(0.75, Math.min(2.2, (from.position.distanceTo(to.position) / 14) * 2.2));
     const tl = new Timeline();
-    tl.at(0, () => this.audio.whoosh(0.5, 2));
-    tl.tween(0, 2.2, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
-    tl.tween(0.2, 1.0, (p) => this.setPodDepart(depart + (1 - depart) * p), ease.inCubic);
+    tl.at(0, () => this.audio.whoosh(0.5, dur));
+    tl.tween(0, dur, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
+    tl.tween(0.15, Math.min(1.0, dur * 0.55), (p) => this.setPodDepart(depart + (1 - depart) * p), ease.inCubic);
     void this.run(tl).then((completed) => {
       if (!completed) return;
+      this.travelDest = null;
       pod.object.visible = false;
       this.enterMuseumState();
     });
@@ -892,19 +938,22 @@ export class Flow {
 
   private leaveMuseum(): void {
     this.state = 'travel';
+    this.travelDest = 'observatory';
     this.ui.setMode('sealing');
     this.audio.ui('back');
     const from = cloneShot(this.director.current);
     const to = this.observatoryShot();
     this.fx.pod.object.visible = true;
+    const dur = Math.max(0.75, Math.min(2.2, (from.position.distanceTo(to.position) / 14) * 2.2));
     const tl = new Timeline();
-    tl.at(0, () => this.audio.whoosh(0.5, 2));
-    tl.tween(0, 2.2, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
+    tl.at(0, () => this.audio.whoosh(0.5, dur));
+    tl.tween(0, dur, (p) => this.director.blend(from, to, p, 'fly', 1.5), ease.inOutCubic);
     // The pod re-forms while the camera rises, so it is there when the view arrives.
     const d0 = this.podDepart;
-    if (d0 > 0) tl.tween(1.0, 1.3, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
+    if (d0 > 0) tl.tween(dur * 0.45, dur * 0.55, (p) => this.setPodDepart(d0 * (1 - p)), ease.outCubic);
     void this.run(tl).then((completed) => {
       if (!completed) return;
+      this.travelDest = null;
       this.museum.setActive(false);
       this.stage.controls.enabled = true;
       this.enterObservatory(false);
@@ -916,15 +965,37 @@ export class Flow {
     if (!item) return;
     const entry = this.game.collection().find((x) => x.id === item.id);
     if (!entry) return;
+    this.travelDest = null;
     this.state = 'travel';
     this.ui.setMode('sealing');
     this.audio.ui('confirm');
     const index = this.museum.focusIndex;
     const slot = this.museum.slotWorldPosition(index, new THREE.Vector3());
-    const hero = await this.createHero(entry.spec, entry);
-    this.hero = hero;
-    await hero.view.ready;
-    await this.prewarm(hero.view);
+
+    // Begin tactile levitation & subtle camera lean immediately so there is zero dead pause
+    // while the full-resolution hero mesh generates and precompiles in the background.
+    const preludeFrom = cloneShot(this.director.current);
+    const preludeLean = cloneShot(preludeFrom);
+    preludeLean.position.lerp(slot, 0.08);
+    preludeLean.target.y += 0.22;
+    this.takeOutPrelude = { id: entry.id, elapsed: 0, lift: 0, from: preludeFrom, lean: preludeLean };
+
+    let hero: Hero;
+    try {
+      hero = await this.createHero(entry.spec, entry);
+      this.hero = hero;
+      await hero.view.ready;
+      await this.prewarm(hero.view);
+    } catch (err) {
+      this.takeOutPrelude = null;
+      this.museum.setSlotLift(entry.id, 0);
+      throw err;
+    }
+    const liftNow = this.takeOutPrelude?.lift ?? 0;
+    this.takeOutPrelude = null;
+    this.museum.setSlotLift(entry.id, 0);
+    slot.y += liftNow;
+
     const extent = hero.view.extent;
     const museumScale = (ORB_RADIUS * 0.8) / Math.max(1, extent);
     hero.view.setReveal(1);
@@ -944,18 +1015,18 @@ export class Flow {
     const to = orbitShot(ORIGIN, this.stage.fitDistance(orbR, 0.66), 0.4, 0.2, 35);
     const tl = new Timeline();
     tl.at(0, () => this.audio.whoosh(0.6, 2.2));
-    tl.tween(0, 2.4, (p) => {
+    tl.tween(0, 2.3, (p) => {
       const pos = this.tmp.lerpVectors(slot, ORIGIN, p);
-      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.4;
-      this.followShot(from, to, pos, p, 1.4);
+      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.35;
+      this.followShot(from, to, pos, p, 1.35);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
       hero.view.setScale(museumScale + (1 - museumScale) * ease.inOutCubic(Math.max(0, (p - 0.35) / 0.65)));
       orb.setRadius(ORB_RADIUS + (orbR - ORB_RADIUS) * p);
     }, ease.inOutCubic);
-    tl.at(2.3, () => this.audio.glassTrace(1));
-    tl.tween(2.4, 1.2, (p) => orb.setOpen(p), ease.inOutSine);
-    tl.tween(2.8, 1.4, (p) => hero.view.setContainment?.(p >= 1 ? null : orbR + (FREE_RADIUS - orbR) * p), ease.inOutSine);
+    tl.at(2.2, () => this.audio.glassTrace(1));
+    tl.tween(2.3, 1.2, (p) => orb.setOpen(p), ease.inOutSine);
+    tl.tween(2.7, 1.4, (p) => hero.view.setContainment?.(p >= 1 ? null : orbR + (FREE_RADIUS - orbR) * p), ease.inOutSine);
     if (!(await this.run(tl))) return;
     this.stage.scene.remove(orb.object);
     orb.dispose();
@@ -1149,24 +1220,39 @@ export class Flow {
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
       if (drag.moved) this.museum.release();
       if (this.state !== 'museum') return;
-      this.ui.setMuseumFocus(this.museum.focusedItem);
+      this.syncMuseumFocus(drag.moved);
       if (!drag.moved && e.type === 'pointerup' && !this.ui.modalOpen && this.museum.focusIndex >= 0) {
         const box = canvas.getBoundingClientRect();
         this.museumPointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
         this.museumRay.setFromCamera(this.museumPointer, this.stage.camera);
-        this.museum.slotWorldPosition(this.museum.focusIndex, this.museumHit.center);
-        if (this.museumRay.ray.intersectsSphere(this.museumHit)) this.takeOut();
+        const hit = this.museum.pickVisibleSlot(this.museumRay.ray);
+        if (hit === this.museum.focusIndex) {
+          this.takeOut();
+        } else if (hit >= 0) {
+          this.museum.focus(hit);
+          this.syncMuseumFocus(true);
+        }
       }
     };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
     canvas.addEventListener('lostpointercapture', end);
+    canvas.addEventListener('wheel', (e) => {
+      if (this.state !== 'museum' || this.ui.modalOpen || this.museum.count <= 1) return;
+      e.preventDefault();
+      this.audio.unlock();
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      this.museum.wheel(delta);
+      this.syncMuseumFocus(true);
+    }, { passive: false });
     window.addEventListener('keydown', (e) => {
       if (this.ui.modalOpen || e.defaultPrevented || e.target instanceof HTMLInputElement) return;
       if (this.state === 'museum') {
         if (e.key === 'ArrowLeft') this.museumStep(-1);
         if (e.key === 'ArrowRight') this.museumStep(1);
         if (e.key === 'Escape') this.leaveMuseum();
+      } else if (this.state === 'travel' && this.travelDest === 'museum' && e.key === 'Escape') {
+        this.leaveMuseum();
       }
       if (this.state === 'inspect' && e.key === 'Escape') this.putBack();
       const control = e.target instanceof Element && e.target.closest('button, input, [role="button"], [role="dialog"]');

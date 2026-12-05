@@ -1026,6 +1026,7 @@ export class Pod {
   private grade = 0;
   private strength = 0;
   private swap = 1;
+  private swapDir = 1;
   private entryScale = 1;
 
   constructor(tier: PodTier = 0, opts: PodOptions = {}) {
@@ -1039,14 +1040,20 @@ export class Pod {
   get tier(): PodTier { return this.active.tier; }
   get extent(): number { return this.active.extent; }
 
-  setTier(tier: PodTier, animate = false): void {
+  setTier(tier: PodTier, animate = false, dir = 1): void {
     if (tier === this.tier) return;
     const scale = this.active.group.scale.x;
     this.active.group.visible = false;
+    this.active.group.position.x = 0;
+    this.active.group.rotation.y = 0;
+    this.active.group.scale.setScalar(1);
     this.active = this.tiers[tier];
     this.swap = animate ? 0 : 1;
-    this.entryScale = animate ? Math.min(scale, 0.94) : 1;
+    this.swapDir = dir >= 0 ? 1 : -1;
+    this.entryScale = animate ? Math.min(scale, 0.90) : 1;
     this.active.group.scale.setScalar(this.entryScale);
+    this.active.group.position.x = animate ? this.swapDir * 0.28 : 0;
+    this.active.group.rotation.y = animate ? this.swapDir * 0.34 : 0;
     this.active.setCharge(this.charge);
     this.active.setOpen(this.open);
     this.active.setDepart(this.depart);
@@ -1057,8 +1064,11 @@ export class Pod {
   update(time: number, dt = 0): void {
     this.time = time;
     if (this.swap < 1) {
-      this.swap = Math.min(1, this.swap + dt / 0.2);
-      this.active.group.scale.setScalar(this.entryScale + (1 - this.entryScale) * easeOutCubic(this.swap));
+      this.swap = Math.min(1, this.swap + dt / 0.26);
+      const k = easeOutCubic(this.swap);
+      this.active.group.scale.setScalar(this.entryScale + (1 - this.entryScale) * k);
+      this.active.group.position.x = this.swapDir * 0.28 * (1 - k);
+      this.active.group.rotation.y = this.swapDir * 0.34 * (1 - k);
     }
     this.active.update(time, dt);
   }

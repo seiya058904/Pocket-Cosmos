@@ -97,7 +97,7 @@ export interface SettingsView {
 }
 
 export interface UIHandlers {
-  onSelectTier(tier: number): void;
+  onSelectTier(tier: number, dir?: number): void;
   onOpenPod(): void;
   onCollect(): void;
   onSell(): void;
@@ -439,7 +439,7 @@ export class UI {
     const from = { opacity: 0, transform: `translateX(${dir * 10}px)` };
     animateIn(this.tierName, from, 'base');
     animateIn(this.tierDesc, { opacity: 0 }, 'base');
-    this.handlers.onSelectTier(this.selectedTier);
+    this.handlers.onSelectTier(this.selectedTier, dir);
   }
 
   private renderPod(): void {
@@ -617,7 +617,11 @@ export class UI {
       this.stopCount = null;
       this.labelParts.amount.textContent = formatNumber(this.labelParts.view.value);
     }
-    this.label.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = busy));
+    this.label.querySelectorAll('button').forEach((b) => {
+      (b as HTMLButtonElement).disabled = busy;
+      if (busy) b.setAttribute('aria-busy', 'true');
+      else b.removeAttribute('aria-busy');
+    });
   }
 
   // ---------------------------------------------------------------- pins

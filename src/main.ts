@@ -65,7 +65,7 @@ const audio: AudioKit = createAudioKit();
 
 let flow: Flow;
 const handlers: UIHandlers = {
-  onSelectTier: (t) => flow.selectTier(t),
+  onSelectTier: (t, dir) => flow.selectTier(t, dir),
   onOpenPod: () => void flow.openPod(),
   onCollect: () => flow.collect(),
   onSell: () => flow.sell(),

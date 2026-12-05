@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { BodyView } from '../bodies/BodyView';
 import { loadFamily } from '../cosmos/archetypes';
 import type { BodySpec } from '../cosmos/spec';
+import { reducedMotion } from '../ui/motion';
 import { makeShot, type Shot } from './CameraDirector';
 import type { Stage } from './Stage';
 
@@ -50,6 +51,8 @@ interface Slot {
   angle: number;
   orb: OrbVisual;
   holder: THREE.Group;
+  targetPos: THREE.Vector3;
+  liftY: number;
   body: BodyView | null;
   loading: { cancelled: boolean } | null;
   failed: boolean;
@@ -65,11 +68,13 @@ export class Museum {
   readonly group = new THREE.Group();
   private slots: Slot[] = [];
   private radius = 8;
+  private visualRadius = 8;
   /** Continuous focus position (slot index, fractional while browsing). */
   private focusPos = 0;
   private focusVel = 0;
   private focusTarget = 0;
   private dragging = false;
+  private wheelTimer = 0;
   private loadingCount = 0;
   active = false;
   private readonly tmp = new THREE.Vector3();
@@ -79,6 +84,8 @@ export class Museum {
   private readonly shotPos = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
   private readonly plaquePos = new THREE.Vector3();
+  private readonly pickSphere = new THREE.Sphere(new THREE.Vector3(), ORB_RADIUS * 1.08);
+  private readonly pickPoint = new THREE.Vector3();
   /** A faint engraved orbit line linking the orbs' stands. */
   private readonly track: THREE.Mesh;
 
@@ -124,19 +131,27 @@ export class Museum {
   }
 
   /** Replace the displayed items (filtering or a fresh load). Keeps live bodies when possible. */
-  setItems(items: MuseumItem[], focusId?: string): void {
+  setItems(items: MuseumItem[], focusId?: string, smooth = false): void {
+    const hadItems = this.slots.length > 0;
+    const glide = smooth && hadItems && this.active && !reducedMotion();
     const old = new Map(this.slots.map((s) => [s.item.id, s]));
     this.radius = Math.max(8, (items.length * SPACING) / (Math.PI * 2));
-    this.track.scale.setScalar(this.radius * 1.002);
+    if (!glide) {
+      this.visualRadius = this.radius;
+      this.track.scale.setScalar(this.visualRadius * 1.002);
+    }
     const step = SPACING / this.radius;
     this.slots = items.map((item, i) => {
       const prev = old.get(item.id);
       old.delete(item.id);
+      const targetPos = this.localSlotPosition(i);
       const slot: Slot = prev ?? {
         item,
         angle: 0,
         orb: this.orbFactory(item.grade),
         holder: new THREE.Group(),
+        targetPos: targetPos.clone(),
+        liftY: 0,
         body: null,
         loading: null,
         failed: false,
@@ -144,19 +159,29 @@ export class Museum {
       };
       slot.item = item;
       slot.angle = i * step;
+      slot.targetPos.copy(targetPos);
       if (!prev) {
         slot.orb.setRadius(ORB_RADIUS);
         slot.orb.setForm(1);
         slot.holder.add(slot.orb.object);
         this.group.add(slot.holder);
+        slot.holder.position.copy(targetPos);
+      } else if (!glide) {
+        slot.holder.position.copy(targetPos);
+        slot.holder.position.y += slot.liftY;
       }
-      slot.holder.position.copy(this.localSlotPosition(i));
       return slot;
     });
     for (const s of old.values()) this.disposeSlot(s);
     const idx = focusId ? this.slots.findIndex((s) => s.item.id === focusId) : -1;
-    if (idx >= 0) this.focusPos = this.focusTarget = idx;
-    else this.focusPos = this.focusTarget = Math.min(this.focusTarget, Math.max(0, this.slots.length - 1));
+    const target = idx >= 0 ? idx : Math.min(this.focusTarget, Math.max(0, this.slots.length - 1));
+    this.focusTarget = target;
+    if (!glide) {
+      this.focusPos = target;
+      this.focusVel = 0;
+    } else {
+      this.focusPos = THREE.MathUtils.clamp(this.focusPos, -0.5, Math.max(0, this.slots.length - 0.5));
+    }
   }
 
   private localSlotPosition(i: number, out = new THREE.Vector3()): THREE.Vector3 {
@@ -179,12 +204,13 @@ export class Museum {
 
   /** Camera framing for a (possibly fractional) focus position. */
   shotFor(pos: number, out?: Shot): Shot {
-    const step = SPACING / this.radius;
+    const r = this.visualRadius;
+    const step = SPACING / r;
     const a = pos * step;
     const dir = this.tmp.set(Math.sin(a), 0, -Math.cos(a));
-    const target = this.shotTarget.copy(dir).multiplyScalar(this.radius).add(this.group.position);
+    const target = this.shotTarget.copy(dir).multiplyScalar(r).add(this.group.position);
     // Stand inside the ring looking out, a little above the orbs.
-    const position = this.shotPos.copy(dir).multiplyScalar(this.radius - VIEW_DISTANCE).add(this.group.position);
+    const position = this.shotPos.copy(dir).multiplyScalar(r - VIEW_DISTANCE).add(this.group.position);
     position.y += 0.9;
     target.y += 0.05;
     if (out) {
@@ -204,8 +230,9 @@ export class Museum {
 
   focus(index: number, immediate = false): void {
     if (!this.slots.length) return;
+    this.wheelTimer = 0;
     this.focusTarget = THREE.MathUtils.clamp(index, 0, this.slots.length - 1);
-    if (immediate) {
+    if (immediate || reducedMotion()) {
       this.focusPos = this.focusTarget;
       this.focusVel = 0;
     }
@@ -215,9 +242,24 @@ export class Museum {
     this.focus(Math.round(this.focusTarget) + dir);
   }
 
+  /** Mouse-wheel / trackpad browse impulse with automatic snap-to-orb settle. */
+  wheel(delta: number): void {
+    if (this.slots.length <= 1 || delta === 0) return;
+    if (reducedMotion()) {
+      this.step(delta > 0 ? 1 : -1);
+      return;
+    }
+    const impulse = THREE.MathUtils.clamp(delta / 240, -1.1, 1.1);
+    this.focusPos = THREE.MathUtils.clamp(this.focusPos + impulse, -0.35, this.slots.length - 0.65);
+    this.focusVel = impulse * 4.5;
+    this.focusTarget = THREE.MathUtils.clamp(Math.round(this.focusPos + impulse * 0.35), 0, this.slots.length - 1);
+    this.wheelTimer = 0.14;
+  }
+
   /** Horizontal drag in pixels while browsing (positive = move right through the ring). */
   drag(dxPixels: number, viewWidth: number, dt: number): void {
     this.dragging = true;
+    this.wheelTimer = 0;
     const perPixel = (VIEW_DISTANCE * 1.1) / (SPACING * viewWidth);
     this.focusPos = THREE.MathUtils.clamp(this.focusPos - dxPixels * perPixel, -0.35, this.slots.length - 0.65);
     this.focusVel = -dxPixels * perPixel / dt;
@@ -230,6 +272,34 @@ export class Museum {
     this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.slots.length - 1));
   }
 
+  /** Raycast all visible orbs on the shelf; returns the closest hit slot index or -1. */
+  pickVisibleSlot(ray: THREE.Ray): number {
+    let bestIdx = -1;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (!s.holder.visible || s.detached) continue;
+      if (Math.abs(i - this.focusPos) > LIVE_WINDOW + 0.5) continue;
+      s.holder.getWorldPosition(this.pickSphere.center);
+      const hit = ray.intersectSphere(this.pickSphere, this.pickPoint);
+      if (!hit) continue;
+      const dSq = hit.distanceToSquared(ray.origin);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  /** Gently levitate a slot's orb in place (used during takeOut prelude while hero prepares). */
+  setSlotLift(id: string, liftY: number): void {
+    const s = this.slots.find((x) => x.item.id === id);
+    if (!s) return;
+    s.liftY = liftY;
+    s.holder.position.y = s.targetPos.y + liftY;
+  }
+
   hasBody(id: string): boolean {
     return !!this.slots.find((x) => x.item.id === id)?.body;
   }
@@ -239,6 +309,10 @@ export class Museum {
     const s = this.slots.find((x) => x.item.id === id);
     if (s) {
       s.detached = detached;
+      if (!detached) {
+        s.liftY = 0;
+        s.holder.position.y = s.targetPos.y;
+      }
       s.holder.visible = !detached;
     }
   }
@@ -263,12 +337,28 @@ export class Museum {
 
   update(time: number, dt: number): void {
     if (!this.active) return;
-    if (!this.dragging) {
+    if (Math.abs(this.visualRadius - this.radius) > 1e-3) {
+      const rk = 1 - Math.exp(-dt * 9);
+      this.visualRadius += (this.radius - this.visualRadius) * rk;
+      this.track.scale.setScalar(this.visualRadius * 1.002);
+    } else if (this.visualRadius !== this.radius) {
+      this.visualRadius = this.radius;
+      this.track.scale.setScalar(this.visualRadius * 1.002);
+    }
+    if (this.wheelTimer > 0) {
+      this.wheelTimer = Math.max(0, this.wheelTimer - dt);
+      if (this.wheelTimer === 0 && !this.dragging) {
+        const projected = this.focusPos + this.focusVel * 0.12;
+        this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.slots.length - 1));
+      }
+    }
+    if (!this.dragging && this.wheelTimer <= 0) {
       // Critically damped approach to the target slot.
-      const k = 1 - Math.exp(-dt * 7);
+      const k = 1 - Math.exp(-dt * 7.5);
       this.focusPos += (this.focusTarget - this.focusPos) * k;
       this.focusVel *= Math.exp(-dt * 8);
     }
+    const posK = 1 - Math.exp(-dt * 9.5);
     const cam = this.stage.camera;
     this.camRight.setFromMatrixColumn(cam.matrixWorld, 0);
     this.camUp.setFromMatrixColumn(cam.matrixWorld, 1);
@@ -280,6 +370,15 @@ export class Museum {
       const distance = Math.abs(i - this.focusPos);
       const near = distance <= LIVE_WINDOW + 0.5;
       s.holder.visible = near && !s.detached;
+      if (s.holder.position.x !== s.targetPos.x || s.holder.position.z !== s.targetPos.z) {
+        s.holder.position.x += (s.targetPos.x - s.holder.position.x) * posK;
+        s.holder.position.z += (s.targetPos.z - s.holder.position.z) * posK;
+        if (Math.abs(s.holder.position.x - s.targetPos.x) < 1e-3 && Math.abs(s.holder.position.z - s.targetPos.z) < 1e-3) {
+          s.holder.position.x = s.targetPos.x;
+          s.holder.position.z = s.targetPos.z;
+        }
+      }
+      s.holder.position.y = s.targetPos.y + s.liftY;
       if (s.body) residentCount++;
       if (near && !s.body && !s.loading && !s.failed && distance < nextDistance) {
         nextLoad = s;
@@ -378,9 +477,12 @@ export class Museum {
     this.active = active;
     this.group.visible = active;
     if (!active) {
+      this.wheelTimer = 0;
       for (const s of this.slots) {
         if (s.loading) s.loading.cancelled = true;
         s.failed = false;
+        s.liftY = 0;
+        s.holder.position.y = s.targetPos.y;
       }
       // Keep the focused window warm across brief observatory/inspect roundtrips, bounded by cap.
       this.evictFarthest(MAX_RESIDENT_INACTIVE);

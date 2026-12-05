@@ -12,7 +12,7 @@ import type { MuseumItem, OrbVisual } from './Museum';
 export interface PodFx {
   readonly object: THREE.Object3D;
   readonly compileObjects?: readonly THREE.Object3D[];
-  setTier(tier: number): void;
+  setTier(tier: number, dir?: number): void;
   /** 0..1 anticipation before opening. */
   setCharge(t: number): void;
   /** 0..1 bloom open. */

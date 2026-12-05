@@ -63,9 +63,9 @@ class PodAdapter implements PodFx {
     return this.pod.group;
   }
   get compileObjects(): readonly THREE.Object3D[] { return this.pod.compileObjects; }
-  setTier(tier: number): void {
+  setTier(tier: number, dir = 1): void {
     const t = Math.max(0, Math.min(3, Math.round(tier))) as PodTier;
-    this.pod.setTier(t, !reducedMotion());
+    this.pod.setTier(t, !reducedMotion(), dir);
   }
   setCharge(t: number): void {
     this.pod.setCharge(t);

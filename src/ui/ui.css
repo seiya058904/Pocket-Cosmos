@@ -191,6 +191,7 @@ body.ready .stage-canvas {
     color var(--dur-quick) var(--ease-standard),
     background-color var(--dur-quick) var(--ease-standard),
     opacity var(--dur-quick) var(--ease-standard),
+    filter var(--dur-quick) var(--ease-standard),
     transform var(--dur-base) var(--ease-spring);
 }
 
@@ -208,6 +209,7 @@ body.ready .stage-canvas {
     calc(100% - var(--inner-cut)) calc(100% - 1px), var(--inner-cut) calc(100% - 1px),
     1px calc(100% - var(--inner-cut)), 1px var(--inner-cut), var(--inner-cut) 1px
   );
+  transition: background-color var(--dur-quick) var(--ease-standard);
   pointer-events: none;
 }
 
@@ -237,11 +239,18 @@ body.ready .stage-canvas {
 
 .btn.primary:active {
   background-color: var(--brass-bright);
+  filter: none;
 }
 
 .btn[disabled] {
   opacity: 0.38;
   cursor: default;
+  pointer-events: none;
+}
+
+.btn[aria-busy='true'] {
+  opacity: 0.66;
+  cursor: wait;
   pointer-events: none;
 }
 
@@ -267,17 +276,20 @@ body.ready .stage-canvas {
   transition:
     color var(--dur-quick) var(--ease-standard),
     opacity var(--dur-quick) var(--ease-standard),
-    box-shadow var(--dur-quick) var(--ease-standard);
+    box-shadow var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-spring);
 }
 
 .text-btn[aria-pressed='true'] {
   color: var(--ivory);
-  box-shadow: inset 0 -1px 0 var(--brass);
+  box-shadow: inset 0 -1.5px 0 var(--brass);
 }
 
 .text-btn:active {
-  opacity: 0.6;
+  opacity: 0.65;
+  transform: scale(0.96);
   transition-duration: var(--dur-instant);
+  transition-timing-function: var(--ease-standard);
 }
 
 .icon-btn {
@@ -313,10 +325,24 @@ body.ready .stage-canvas {
 @media (hover: hover) {
   .btn:hover {
     background-color: var(--brass-wash);
+    transform: translateY(calc(-1px * var(--motion-dist)));
+  }
+
+  .btn:hover::before {
+    background-color: var(--brass);
+  }
+
+  .btn:active {
+    transform: scale(0.97);
   }
 
   .btn.primary:hover {
     background-color: var(--brass-bright);
+    filter: drop-shadow(0 4px 12px rgba(217, 188, 130, 0.24));
+  }
+
+  .btn.primary:active {
+    filter: none;
   }
 
   .text-btn:hover {
@@ -326,6 +352,12 @@ body.ready .stage-canvas {
   .icon-btn:hover {
     color: var(--ivory);
     background-color: var(--press);
+  }
+
+  .plate:hover {
+    background: rgba(18, 28, 64, 0.72);
+    box-shadow: inset 0 0 0 1px var(--brass-soft);
+    transform: translateY(calc(-1.5px * var(--motion-dist)));
   }
 }
 
@@ -500,11 +532,16 @@ body.ready .stage-canvas {
   height: 6px;
   border: 1px solid var(--brass-soft);
   transform: rotate(45deg);
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-spring);
 }
 
 .pod-picker .tier-dots span.on {
   background: var(--brass);
+  border-color: var(--brass-bright);
+  transform: rotate(45deg) scale(1.25);
 }
 
 .pod-picker .tier-dots span.locked {
@@ -865,14 +902,42 @@ body.ready .stage-canvas {
 .pin .stem {
   width: 26px;
   height: 1px;
-  background: var(--accent);
-  opacity: 0.6;
+  background: linear-gradient(90deg, var(--accent), rgba(217, 188, 130, 0.35));
+  opacity: 0.72;
+  transform-origin: 0 50%;
+  transform: scaleX(calc(1 - 0.65 * var(--motion-dist)));
+  transition: transform var(--dur-base) var(--ease-standard);
   flex: none;
 }
 
+.pin.shown .stem {
+  transform: scaleX(1);
+}
+
+.pin.flip .stem {
+  background: linear-gradient(270deg, var(--accent), rgba(217, 188, 130, 0.35));
+  transform-origin: 100% 50%;
+}
+
 .pin .text {
-  padding: 1px 4px;
-  background-color: var(--abyss);
+  padding: 3px 9px;
+  border-radius: 2px;
+  background: rgba(9, 14, 34, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    inset 0 0 0 1px rgba(217, 188, 130, 0.24),
+    0 4px 14px rgba(0, 0, 0, 0.36);
+  transform: translateX(calc(6px * var(--motion-dist)));
+  transition: transform var(--dur-base) var(--ease-standard);
+}
+
+.pin.flip .text {
+  transform: translateX(calc(-6px * var(--motion-dist)));
+}
+
+.pin.shown .text {
+  transform: none;
 }
 
 .pin .text .num {
@@ -1054,7 +1119,9 @@ body.ready .stage-canvas {
   background: var(--chart);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  box-shadow:
+    inset 0 0 0 1px rgba(217, 188, 130, 0.26),
+    0 8px 24px rgba(0, 0, 0, 0.42);
   letter-spacing: var(--track-label);
   font-size: var(--fs-small);
   white-space: nowrap;
@@ -1400,6 +1467,20 @@ body.ready .stage-canvas {
     justify-content: center;
   }
 
+  /* Dedicated bottom corner bar on narrow screens so 收藏馆 / 图鉴 never collide with 开启 or 余 N 个. */
+  .pod-picker {
+    bottom: calc(var(--safe-bottom) + var(--edge) * 0.7 + 54px);
+    gap: 6px;
+  }
+
+  .pod-picker .open-btn {
+    min-width: min(13em, 76vw);
+  }
+
+  .corner {
+    bottom: calc(var(--safe-bottom) + var(--edge) * 0.55);
+  }
+
   /* Below the two-row museum header. */
   #ui[data-mode='museum'] .toasts {
     top: calc(var(--safe-top) + 112px);
@@ -1440,7 +1521,10 @@ body.ready .stage-canvas {
   }
 
   .btn:active,
-  .icon-btn:active {
+  .btn:hover,
+  .text-btn:active,
+  .icon-btn:active,
+  .plate:hover {
     transform: none;
   }
 
@@ -1544,6 +1628,10 @@ body.ready .stage-canvas {
   padding: var(--sp-3) 14px;
   box-shadow: inset 0 0 0 1px var(--hairline);
   background: rgba(13, 20, 48, 0.55);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    box-shadow var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-standard);
 }
 
 .plate .emblem {
