@@ -23,7 +23,7 @@ A real-time 3D browser game about discovering worlds, appraising them, and build
 <div align="center">
 
 <p>
-  <img src="https://img.shields.io/badge/catalogue-23%20archetypes-d9bc82?style=flat-square&amp;labelColor=151926" alt="23 archetypes" />
+  <img src="https://img.shields.io/badge/catalogue-28%20archetypes-d9bc82?style=flat-square&amp;labelColor=151926" alt="28 archetypes" />
   <img src="https://img.shields.io/badge/exploration-4%20pod%20tiers-9dbde0?style=flat-square&amp;labelColor=151926" alt="Four exploration pod tiers" />
   <img src="https://img.shields.io/badge/play-local%20saves%20%2B%20offline-9cb8a1?style=flat-square&amp;labelColor=151926" alt="Local saves and offline play" />
   <a href="https://github.com/seiya058904/Pocket-Cosmos/actions/workflows/pages.yml"><img src="https://github.com/seiya058904/Pocket-Cosmos/actions/workflows/pages.yml/badge.svg" alt="GitHub Pages build and deployment" /></a>
@@ -75,7 +75,7 @@ The grade stamp runs from **凡品** through **良品**, **珍品**, **绝品**,
 
 ## The specimen atlas
 
-**23 archetypes across five families.** A specimen's seed, grade and variant shape what you see. Two examples of the same archetype can have different terrain, rings, moons, material palettes or other traits.
+**28 archetypes across five families.** A specimen's seed, grade and variant shape what you see. Two examples of the same archetype can have different terrain, rings, moons, material palettes or other traits.
 
 <p align="center">
   <img src="docs/media/family-atlas.webp" width="100%" alt="Five specimens from the game: a ringed glacier world, a banded Jovian giant, a blue giant star, a golden Dyson structure, and a purple nebula." />
@@ -83,11 +83,11 @@ The grade stamp runs from **凡品** through **良品**, **珍品**, **绝品**,
 
 | Family | Catalogue | What to look for |
 | --- | --- | --- |
-| **Terrestrial planets** | 9 archetypes | Ice shelves, dunes, volcanic flows, faceted minerals and city networks. Rings and moons can appear around a rocky world. |
-| **Gas giants** | 4 archetypes | Banded clouds, polar vortices and ring systems. Hot Jupiters and ice giants have their own atmospheric structure. |
-| **Stars** | 5 archetypes | Granulated surfaces, coronal loops, winds, pulses and glowing shells. The smallest dwarfs and the largest stars read differently at museum scale. |
-| **Megastructures** | 2 archetypes | Dyson swarms, lattices and shells, or ringworlds built around a star. Look for panel reflections, ribs and seams. |
-| **Anomalies** | 3 archetypes | Lensed accretion discs, drifting nebular clouds and planetary fragments with exposed interiors. |
+| **Terrestrial planets** | 10 archetypes | Ice shelves, dunes, volcanic flows, faceted minerals, city networks and tidally locked eyeball worlds. Rings and moons can appear around a rocky world. |
+| **Gas giants** | 5 archetypes | Banded clouds, polar vortices, ring systems, hot Jupiters, ice giants and starless rogue giants cracked by deep thermal rifts. |
+| **Stars** | 6 archetypes | Granulated surfaces, coronal loops, winds, pulses, glowing shells and interacting binary pairs with curved Roche plasma streams. |
+| **Megastructures** | 3 archetypes | Dyson swarms, lattices and shells, ringworlds, and concentric Alderson discs built around a bobbing central star. |
+| **Anomalies** | 4 archetypes | Lensed accretion discs, drifting nebular clouds, planetary fragments with exposed interiors and flared protoplanetary discs with carved planetary lanes. |
 
 <details>
 <summary><strong>Open a 12-specimen contact sheet</strong></summary>
@@ -121,7 +121,7 @@ The museum is a ring of brass stands and glass orbs. Every specimen in it was on
   <br /><sub>The ice giant from the tour after it has been sealed and displayed.</sub>
 </p>
 
-- **Browse** by swiping around the ring or using the arrow controls. Filters group planets, giants, stars and wonders.
+- **Browse** by dragging, scrolling the wheel, clicking a visible neighbour orb or using the arrow controls. Filters group planets, giants, stars and wonders.
 - **Take a specimen out** with **取出鉴赏** to rotate it, zoom in and return to its appraisal. Choose **放回** when you are finished, or sell it from inspection.
 - **Keep your records.** The catalogue tracks discovered types, while the museum only holds specimens you collected. Your collection and wallet are saved automatically.
 
@@ -134,7 +134,7 @@ The interface is in **Simplified Chinese**. The same game runs in portrait and l
 | Rotate | Drag | Drag with one finger |
 | Zoom | Scroll or pinch on a trackpad | Pinch with two fingers |
 | Hurry an effect | Click the scene, `Space` or `Enter` | Tap the scene |
-| Browse the museum | Drag or press `←` / `→` | Swipe |
+| Browse the museum | Drag, scroll, click a neighbour orb or press `←` / `→` | Swipe or tap a neighbour orb |
 | Return to the observatory | Select **观星台** or press `Esc` | Tap **观星台** |
 
 In **设置**, you can adjust graphics quality and the separate music and effects levels, mute sound, or enable **简洁演出** for shorter sequences. The game follows your system's reduced-motion preference. Audio begins on interaction.

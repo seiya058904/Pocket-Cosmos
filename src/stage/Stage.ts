@@ -196,29 +196,42 @@ export class Stage {
     if (this.hero === body) this.hero = null;
     body.root.removeFromParent();
     if (dispose) {
-      if (this.compilingBodies.has(body)) {
-        // Defer disposal until offscreen compileAsync finishes so ANGLE never deletes a mid-link program.
+      if (this.manualFrames) {
+        this.compilingBodies.delete(body);
+        this.settleShaderLinks(true);
+        body.dispose();
+        return;
+      }
+      const allSettled = this.settleShaderLinks(false);
+      if (this.compilingBodies.has(body) || !allSettled) {
+        // Defer disposal while any async compile is in flight so ANGLE never deletes a mid-link program
+        // and the main thread never stalls on LINK_STATUS.
         if (!this.pendingDisposals.includes(body)) this.pendingDisposals.push(body);
         return;
       }
-      this.settleShaderLinks(false);
       body.dispose();
     }
   }
 
-  private settleShaderLinks(force = false): void {
+  private settleShaderLinks(force = false): boolean {
     const gl = this.renderer.getContext();
-    if (gl.isContextLost()) return;
+    if (gl.isContextLost()) return true;
     const ext = this.parallelCompile;
+    let allSettled = true;
     // ANGLE may still query a recently linked program when its last material is freed.
     // Resolve completed native links once while handles are valid, without blocking on in-flight async compiles.
     for (const entry of this.renderer.info.programs ?? []) {
       const program = entry.program;
       if (!(program instanceof WebGLProgram) || this.linkedPrograms.has(program)) continue;
-      if (!force && ext && !gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) continue;
+      if (!gl.isProgram(program)) continue;
+      if (!force && ext && !gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) {
+        allSettled = false;
+        continue;
+      }
       gl.getProgramParameter(program, gl.LINK_STATUS);
       this.linkedPrograms.add(program);
     }
+    return allSettled;
   }
 
   /**
@@ -386,14 +399,15 @@ export class Stage {
   }
 
   private flushDeferredDisposals(): void {
-    if (this.pendingDisposals.length) {
+    if (!this.pendingDisposals.length && !this.pendingProbeDisposals.length) return;
+    const allSettled = this.settleShaderLinks(false);
+    if (this.pendingDisposals.length && allSettled) {
       let write = 0;
       for (let i = 0; i < this.pendingDisposals.length; i++) {
         const b = this.pendingDisposals[i];
         if (this.compilingBodies.has(b)) {
           this.pendingDisposals[write++] = b;
         } else {
-          this.settleShaderLinks(false);
           b.dispose();
         }
       }
@@ -403,8 +417,8 @@ export class Stage {
       let write = 0;
       for (let i = 0; i < this.pendingProbeDisposals.length; i++) {
         const p = this.pendingProbeDisposals[i];
-        if (--p.framesLeft <= 0) {
-          this.settleShaderLinks(false);
+        if (p.framesLeft > 0) p.framesLeft--;
+        if (p.framesLeft <= 0 && allSettled) {
           p.dispose();
         } else {
           this.pendingProbeDisposals[write++] = p;
