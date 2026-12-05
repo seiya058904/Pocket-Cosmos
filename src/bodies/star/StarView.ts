@@ -147,7 +147,7 @@ interface Shell {
 
 interface AnchorDef {
   anchor: BodyAnchor;
-  frame: 'spin' | 'body' | 'tilt' | 'companion' | 'nebula' | 'flare';
+  frame: 'spin' | 'body' | 'tilt' | 'companion' | 'nebula' | 'flare' | 'binary';
   local: THREE.Vector3;
 }
 
@@ -1003,7 +1003,7 @@ export class StarView implements BodyView {
     }
     if (has('jets')) add('trait', r.nebula ? 'nebula' : 'tilt', new THREE.Vector3(0, r.pulsar ? 1.0 : 1.2, 0), 'jets');
     if (has('windtorus')) add('trait', 'tilt', new THREE.Vector3(0.6, 0, 0.6), 'windtorus');
-    if (has('roche_stream') && r.binary) add('trait', 'body', new THREE.Vector3(0, 0.12, 0.28), 'roche_stream');
+    if (has('roche_stream') && r.binary) add('trait', 'binary', new THREE.Vector3(0, 0.10, 0.22), 'roche_stream');
     for (const d of this.anchorDefs) this.anchorList.push(d.anchor);
   }
 
@@ -1019,7 +1019,7 @@ export class StarView implements BodyView {
           v.copy(this.flareDir).multiplyScalar(this.R * 1.02).applyMatrix4(this.spin.matrixWorld);
           break;
         default: {
-          const node = d.frame === 'spin' ? this.spin : d.frame === 'tilt' ? this.tilt : d.frame === 'nebula' ? this.nebula : this.body;
+          const node = d.frame === 'spin' ? this.spin : d.frame === 'tilt' ? this.tilt : d.frame === 'nebula' ? this.nebula : d.frame === 'binary' ? this.binOrbit : this.body;
           v.copy(d.local).applyMatrix4(node.matrixWorld);
         }
       }

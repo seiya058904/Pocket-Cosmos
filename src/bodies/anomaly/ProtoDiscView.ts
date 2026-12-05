@@ -429,7 +429,10 @@ export class ProtoDiscView implements BodyView {
       }
       v.applyMatrix4(this.body.matrixWorld);
       this.root.worldToLocal(v);
-      this.anchorList[i].position = [v.x, v.y, v.z];
+      const pos = this.anchorList[i].position;
+      pos[0] = v.x;
+      pos[1] = v.y;
+      pos[2] = v.z;
     }
     return this.anchorList;
   }

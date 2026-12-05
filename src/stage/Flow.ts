@@ -384,20 +384,26 @@ export class Flow {
         // A family that fails to load is reported by the catalog.
       }
     }
-    let view: BodyView | undefined;
-    try {
-      const fam = await loadFamily('terrestrial');
-      const def = fam.archetypes.find((a) => a.id === 'verdant') ?? fam.archetypes[0];
-      if (def) {
-        view = fam.createView(buildSpec(def, 7, 2), { quality: this.stage.quality.level, role: 'hero' });
-        view.root.visible = false;
-        await view.ready;
-        await this.prewarm(view);
+    const warmCandidates: Array<[typeof FAMILIES[number], string]> = [
+      ['terrestrial', 'verdant'],
+      ['giant', 'icegiant'],
+    ];
+    for (const [family, archId] of warmCandidates) {
+      let view: BodyView | undefined;
+      try {
+        const fam = await loadFamily(family);
+        const def = fam.archetypes.find((a) => a.id === archId) ?? fam.archetypes[0];
+        if (def) {
+          view = fam.createView(buildSpec(def, 7, 2), { quality: this.stage.quality.level, role: 'hero' });
+          view.root.visible = false;
+          await view.ready;
+          await this.prewarm(view);
+        }
+      } catch (err) {
+        console.warn('Warm-up skipped', family, err);
+      } finally {
+        if (view) this.stage.removeBody(view);
       }
-    } catch (err) {
-      console.warn('Warm-up skipped', err);
-    } finally {
-      if (view) this.stage.removeBody(view);
     }
     // Effects that first appear mid-sequence (dust burst, glass, scanner) and families' shared data.
     const orbs = [this.fx.createOrb(4, 'hero'), this.fx.createOrb(4, 'museum')];
@@ -488,6 +494,7 @@ export class Flow {
   }
 
   private async birth(spec: BodySpec): Promise<void> {
+    this.travelDest = null;
     this.state = 'birth';
     this.ui.setMode('birth');
     this.stage.setViewInsets(0, 0);
@@ -794,6 +801,7 @@ export class Flow {
     if (!hero) return;
     const entry = this.game.collect();
     if (!entry) return;
+    this.travelDest = null;
     this.state = 'sealing';
     this.ui.hideAppraisal();
     this.ui.setMode('sealing');
@@ -1040,6 +1048,7 @@ export class Flow {
     const hero = this.hero;
     const entry = hero?.entry;
     if (!hero || !entry) return;
+    this.travelDest = null;
     this.state = 'travel';
     this.ui.hideAppraisal();
     this.ui.setMode('sealing');
@@ -1101,6 +1110,7 @@ export class Flow {
     const before = this.game.balance();
     const earned = fromMuseum && hero.entry ? this.game.sellFromMuseum(hero.entry.id) : this.game.sellPending();
     if (earned === null) return;
+    this.travelDest = null;
     this.state = 'selling';
     this.ui.hideAppraisal();
     this.ui.setMode('selling');

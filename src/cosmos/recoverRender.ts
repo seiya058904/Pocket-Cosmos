@@ -132,6 +132,8 @@ function giant(value: Shape): boolean {
     && positive(value.radiusKm) && objects(value.storms, storm)
     && (value.companionClouds == null || objects(value.companionClouds, storm))
     && (value.waveK == null || vector(value.waveK, 2))
+    && (value.rogue == null || (typeof value.rogue === 'number' && Number.isFinite(value.rogue)))
+    && (value.variant == null || typeof value.variant === 'string')
     && objects(value.moons, (m) => positive(m.size) && positive(m.orbit) && finite(m, ['speed', 'phase', 'incl', 'node', 'icy']))
     && optional(value.rings, (r) => orbit(r) && finite(r, ['opacity', 'seed', 'narrow']));
 }
