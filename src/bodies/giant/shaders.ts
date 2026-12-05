@@ -89,6 +89,7 @@ uniform float uSilicate;
 uniform vec3 uSilicateCol;
 uniform float uPolarCap;
 uniform vec3 uPolarCapCol;
+uniform float uRogue;
 
 varying vec3 vLocal;
 varying vec3 vWorldPos;
@@ -393,8 +394,8 @@ void main() {
   // Towards the terminator high decks stay lit while deep belts sink into shadow first.
   float graze = 1.0 - smoothstep(0.0, 0.62, ndl);
   diffuse *= clamp(1.0 + hgt * graze * 0.52 * uRelief, 0.58, 1.38);
-  vec3 col = albedo * sun * tint * diffuse * limb;
-  col += albedo * vec3(0.010, 0.011, 0.016);
+  vec3 col = albedo * sun * tint * diffuse * limb * mix(1.0, 0.42, uRogue);
+  col += albedo * mix(vec3(0.010, 0.011, 0.016), vec3(0.032, 0.038, 0.072), uRogue);
   // Cloud-top sheen: high, bright tops glint on the sun side; exotic giants add subtle pearlescent depth.
   vec3 H = normalize(L + V);
   float top = smoothstep(-0.18, 0.62, hgt);
@@ -405,26 +406,39 @@ void main() {
   // A thin bright haze right at the limb (a crisp edge, not a blur).
   float hz = pow(1.0 - mu, 5.0) * smoothstep(-0.25, 0.4, ndl);
   col += uHazeCol * sun * hz * uHazeAmt * 0.6;
+  if (uRogue > 0.001) {
+    // Cool interstellar starlight rim scattering frames the dark rogue cloud deck cleanly against deep space.
+    col += uHazeCol * (pow(1.0 - mu, 2.6) * 0.58 + pow(1.0 - mu, 7.0) * 0.65) * uHazeAmt * uRogue;
+  }
 
   if (uThermal > 0.0) {
     // A dark, low-albedo day side: the light that matters here is the planet's own heat.
     col *= 1.0 - uSilicate * 0.32 * min(uThermal, 1.0);
     float night = 1.0 - smoothstep(-0.3, 0.3, ndl);
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
-    // Deep belts glow hottest; crisp incandescent seams thread beneath dark silicate decks.
-    float crack = pow(max(1.0 - abs(n * 1.45), 0.0), 3.0);
-    float em = (0.24 + 0.76 * (1.0 - smoothstep(0.05, 0.38, lum))) * (0.42 + 0.58 * smoothstep(-0.65, 0.68, n) + 0.35 * crack);
-    vec3 glow = uNightGlow * em * (0.1 + 0.9 * night);
-    float hd = max(dot(N, uHotDir), 0.0);
-    float hs = pow(hd, 5.0);
-    glow += mix(uNightGlow, vec3(1.0, 0.86, 0.62), 0.55) * hs * 0.95 * (0.76 + 0.24 * n);
-    // The substellar furnace: incandescent belts above the bloom threshold, broken by clouds.
-    float furnace = pow(hd, 5.5) * (0.22 + 0.78 * smoothstep(-0.28, 0.45, -hgt)) * (0.65 + 0.35 * n + 0.28 * crack);
-    glow += uSilicate * (vec3(1.0, 0.40, 0.10) * furnace * 2.9 + vec3(1.0, 0.82, 0.56) * pow(hd, 22.0) * 3.1);
-    col += glow * uThermal * (0.55 + 0.45 * mu);
+    float crack = pow(max(1.0 - abs(n * 1.45), 0.0), 3.2);
+    if (uRogue > 0.001) {
+      // Rogue giant: dark velvet indigo/obsidian cloud tops parted ONLY by narrow glowing deep-atmosphere rifts.
+      float deepBelt = smoothstep(0.06, 0.54, -hgt);
+      float rift = deepBelt * smoothstep(-0.08, 0.65, n * 0.7 + crack * 0.65);
+      float coreVein = deepBelt * pow(crack, 2.2) * smoothstep(-0.1, 0.5, n);
+      vec3 deepCol = uNightGlow * (0.42 * rift + 0.55 * coreVein);
+      vec3 hotCore = mix(uNightGlow, vec3(1.0, 0.82, 0.52), 0.55) * coreVein * 0.85;
+      col += (deepCol + hotCore) * uThermal * (0.48 + 0.52 * mu);
+    } else {
+      // Hot Jupiter: substellar furnace + night-side thermal glow.
+      float em = (0.24 + 0.76 * (1.0 - smoothstep(0.05, 0.38, lum))) * (0.42 + 0.58 * smoothstep(-0.65, 0.68, n) + 0.35 * crack);
+      vec3 glow = uNightGlow * em * (0.1 + 0.9 * night);
+      float hd = max(dot(N, uHotDir), 0.0);
+      float hs = pow(hd, 5.0);
+      glow += mix(uNightGlow, vec3(1.0, 0.86, 0.62), 0.55) * hs * 0.95 * (0.76 + 0.24 * n);
+      float furnace = pow(hd, 5.5) * (0.22 + 0.78 * smoothstep(-0.28, 0.45, -hgt)) * (0.65 + 0.35 * n + 0.28 * crack);
+      glow += uSilicate * (vec3(1.0, 0.40, 0.10) * furnace * 2.9 + vec3(1.0, 0.82, 0.56) * pow(hd, 22.0) * 3.1);
+      col += glow * uThermal * (0.55 + 0.45 * mu);
+    }
   }
   if (uLightning > 0.0) {
-    float night = 1.0 - smoothstep(-0.25, 0.02, ndl);
+    float night = max(1.0 - smoothstep(-0.25, 0.02, ndl), uRogue * 0.85);
     if (night > 0.0) col += uLightningCol * lightning(p) * night * uLightning;
   }
 

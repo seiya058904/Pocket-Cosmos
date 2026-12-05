@@ -1,6 +1,6 @@
 import { emptyFeatures, type BodyFeatures } from '../../cosmos/features';
 import type { BodySpec } from '../../cosmos/spec';
-import type { BlackHoleParams, NebulaParams, ShatteredParams } from './params';
+import type { BlackHoleParams, NebulaParams, ProtoDiscParams, ShatteredParams } from './params';
 
 /*
  * Appraisal features of anomalies, derived deterministically from the render parameters only
@@ -9,6 +9,7 @@ import type { BlackHoleParams, NebulaParams, ShatteredParams } from './params';
  */
 
 const LY_KM = 9.4607e12;
+const AU_KM = 1.496e8;
 const SUN_EARTHS = 332946;
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -18,6 +19,7 @@ export function measureAnomaly(spec: BodySpec): BodyFeatures {
   if (r.kind === 'blackhole') measureBlackHole(r as BlackHoleParams, spec.traits, f);
   else if (r.kind === 'shattered') measureShattered(r as ShatteredParams, spec.traits, f);
   else if (r.kind === 'nebula') measureNebula(r as NebulaParams, spec.traits, f);
+  else if (r.kind === 'protodisc') measureProtoDisc(r as ProtoDiscParams, spec.traits, f);
   return f;
 }
 
@@ -73,5 +75,22 @@ function measureNebula(p: NebulaParams, traits: readonly string[], f: BodyFeatur
   f.extra = {
     stars: p.stars.length,
     dust: Math.round(p.dust * 100) / 100,
+  };
+}
+
+function measureProtoDisc(p: ProtoDiscParams, traits: readonly string[], f: BodyFeatures): void {
+  f.radiusKm = Math.round(p.radiusAu * AU_KM);
+  f.massEarths = Math.round(p.massSolar * SUN_EARTHS);
+  f.temperatureK = p.starTemp;
+  f.luminosity = Math.round(Math.pow(p.massSolar, 2.1) * p.brightness * 6.5 * 100) / 100;
+  f.gasReserve = clamp01(0.68 + p.flare * 1.4);
+  f.rings = 1;
+  f.moons = p.gaps.length;
+  f.exotic = clamp01(0.58 + p.gaps.length * 0.06 + (p.spiralArms > 0 ? 0.08 : 0) + (p.jetStrength > 0 ? 0.1 : 0) + (traits.includes('protoplanets') ? 0.06 : 0));
+  f.volcanism = clamp01(0.3 + p.gaps.length * 0.14);
+  f.extra = {
+    gaps: p.gaps.length,
+    radiusAu: p.radiusAu,
+    jets: p.jetStrength > 0 ? 1 : 0,
   };
 }

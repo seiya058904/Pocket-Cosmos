@@ -310,6 +310,15 @@ void main() {
   underwater = uHasOcean > 0.5 && elev < 0.0;
   temp = vData.y + uTempOffset - max(landElev, 0.0) * uLapse;
   moist = clamp(vData.z + uHumidOffset, 0.0, 1.0);
+  if (uTidalLock > 0.001) {
+    // Tidally locked eyeball climate: scorching substellar eye -> lush emerald twilight ring -> frozen night hemisphere.
+    float sub = dot(up, uSunDir);
+    float eyeTemp = clamp(0.56 + sub * 0.64, -0.25, 1.18) + uTempOffset - max(landElev, 0.0) * uLapse;
+    temp = mix(temp, eyeTemp, uTidalLock);
+    // Moisture concentrates along the temperate twilight ring; substellar centre dries into an arid/scorched eye.
+    float twilightWet = exp(-pow((sub - 0.16) / 0.32, 2.0)) * 0.48 - smoothstep(0.60, 0.94, sub) * 0.44;
+    moist = clamp(moist + twilightWet * uTidalLock, 0.0, 1.0);
+  }
 
   vec2 lutUV = vec2(clamp(moist + nd * 0.06, 0.01, 0.99), clamp(temp + nd * 0.04, 0.01, 0.99));
   albedo = texture2D(uBiomeLUT, lutUV).rgb;

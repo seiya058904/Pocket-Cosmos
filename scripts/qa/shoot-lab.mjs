@@ -33,7 +33,7 @@ await run('shoot-lab', opts, async ({ browser, url, out, report }) => {
     }
     await writeFile(join(out, 'answer-key.json'), `${JSON.stringify(answerKey, null, 2)}\n`);
     report.result = { images: answerKey.length, seed, ...(await identity(page)) };
-    if (ordered.length !== 23) throw new Error(`Expected 23 archetypes, found ${ordered.length}`);
+    if (ordered.length !== 28) throw new Error(`Expected 28 archetypes, found ${ordered.length}`);
     await collectRejections(page, report.issues);
     return;
   }

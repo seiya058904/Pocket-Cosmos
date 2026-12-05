@@ -210,12 +210,20 @@ export function measurePlanet(params: PlanetParams, raw: Raw = {}): BodyFeatures
   let maxLand = -Infinity;
   const biome: Record<Biome, number> = { tundra: 0, taiga: 0, grass: 0, forest: 0, desert: 0, savanna: 0, jungle: 0 };
 
+  const tidalLock = p.tidalLock ?? 0;
   for (let v = 0; v < V; v++) {
     const a = weights[v];
     const h = data[v * 4];
-    const t0 = data[v * 4 + 1];
-    const m0 = data[v * 4 + 2];
+    let t0 = data[v * 4 + 1];
+    let m0 = data[v * 4 + 2];
     const rk = data[v * 4 + 3];
+    if (tidalLock > 0.001) {
+      const sub = dirs[v * 3];
+      const eyeT = clamp(0.56 + sub * 0.64, -0.25, 1.18);
+      t0 = t0 + (eyeT - t0) * tidalLock;
+      const twilightWet = Math.exp(-Math.pow((sub - 0.16) / 0.32, 2)) * 0.48 - smoothstep(0.60, 0.94, sub) * 0.44;
+      m0 = clamp(m0 + twilightWet * tidalLock, 0, 1);
+    }
     tempAll += a * (t0 + p.temperature);
     const rawElev = h - p.seaLevel;
     if (hasLiquid && rawElev < 0) {

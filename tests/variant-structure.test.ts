@@ -31,6 +31,7 @@ const terrain: Record<string, Record<string, Evidence>> = {
   barren: { lunar: eq('mareBasins', 0.95), icemoon: eq('temperature', -0.2), rust: eq('mountainHeight', 0.9), sulfur: above('volcanoes', 0.44) },
   xeno: { pastel: eq('terraces', 0.3), violet: above('terraces', 0.41), coral: eq('oceanShelves', 0.84), glowcap: above('shoreGlow', 0.59) },
   ecumenopolis: { metropolis: eq('cityGridScale', 1), garden: eq('cityGridScale', 0.68), neon: eq('cityGridScale', 1.55) },
+  eyeball: { sea_eye: eq('tidalLock', 1), hot_eye: eq('tidalLock', 0.92), frost_eye: eq('tidalLock', 0.85) },
 };
 
 const structure: Record<string, Record<string, Evidence>> = {
@@ -40,8 +41,12 @@ const structure: Record<string, Record<string, Evidence>> = {
     shell: above('windows', 0),
   },
   ringworld: { garden: eq('surfacePattern', 'canals'), arid: eq('surfacePattern', 'ridges'), archipelago: eq('surfacePattern', 'islands'), alien: eq('surfacePattern', 'rifts') },
+  alderson: { astrolabe: above('ribs', 11), tiered: above('tiers', 1), prism_disc: above('innerR', 0.72) },
   nebula: { emission: eq('morphology', 'bubble'), hubble: eq('morphology', 'pillars'), violet: eq('morphology', 'filaments'), emerald: eq('morphology', 'bipolar'), rose: eq('morphology', 'arcs') },
+  protodisc: { alma_rings: eq('gapCount', 3), spiral_arms: eq('spiralArms', 2), bipolar_birth: above('jetStrength', 0.85) },
   whitedwarf: { ring: eq('waist', 0), catseye: below('lobes', 0.53), bipolar: above('lobes', 0.91) },
+  binary: { roche_stream: above('stream', 0.8), contact_twins: below('sep', 0.98), eclipse_pair: above('haloRing', 0.7) },
+  roguegiant: { ember_drift: eq('rogue', 0.92), aurora_crown: eq('rogue', 0.85), brown_dwarf: eq('rogue', 1) },
 };
 
 const blackHoleStyles: Record<string, Evidence> = {
@@ -61,8 +66,10 @@ test('observable variants have structure or material evidence beyond their palet
       if (archetype.gradeWeights[grade] === 0) continue;
       for (let seed = 1; seed <= 160; seed++) {
         const spec = buildSpec(archetype, seed, grade);
-        const star = spec.render.star as { nebula?: Record<string, unknown> } | undefined;
-        const data = (spec.render.planet ?? spec.render.structure ?? (archetype.id === 'whitedwarf' ? star?.nebula : undefined) ?? spec.render) as Record<string, unknown>;
+        const star = spec.render.star as { nebula?: Record<string, unknown>; binary?: Record<string, unknown> } | undefined;
+        const data = (spec.render.planet ?? spec.render.giant ?? spec.render.structure
+          ?? (archetype.id === 'whitedwarf' ? star?.nebula : archetype.id === 'binary' ? star?.binary : undefined)
+          ?? spec.render) as Record<string, unknown>;
         const id = spec.render.variant ?? data.variant ?? data.biome ?? data.morphology;
         if (typeof id === 'string' && !samples.has(id)) samples.set(id, { spec, data });
       }

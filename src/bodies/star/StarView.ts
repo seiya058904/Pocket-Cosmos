@@ -22,6 +22,8 @@ import {
   PHOTO_VERT,
   SHELL_FRAG,
   SHELL_VERT,
+  STREAM_FRAG,
+  STREAM_VERT,
   TORUS_FRAG,
 } from './shaders';
 
@@ -39,7 +41,7 @@ const softCap = (x: number, m: number, knee = 0.15) => {
   return x <= a ? x : m - k * Math.exp(-(x - a) / k);
 };
 const DUST_COLOR = new THREE.Color('#ffb27a');
-const EMISSION: Record<StarRender['kind'], number> = { reddwarf: 6, yellowdwarf: 8, bluegiant: 10, whitedwarf: 7, pulsar: 9 };
+const EMISSION: Record<StarRender['kind'], number> = { reddwarf: 6, yellowdwarf: 8, bluegiant: 10, whitedwarf: 7, pulsar: 9, binary: 9.5 };
 const easeOutBack = (t: number) => {
   const c1 = 1.4;
   return 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
@@ -88,12 +90,12 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
   const hot = new THREE.Color();
   const mid = new THREE.Color();
   const cool = new THREE.Color();
-  if (kind === 'bluegiant') {
+  if (kind === 'bluegiant' || (kind === 'binary' && colorTemp >= 10000)) {
     const k = clamp01((colorTemp - 15000) / 17000);
     cool.setRGB(0.04, 0.14, 0.95);
     mid.setRGB(0.15 + 0.08 * k, 0.44 + 0.09 * k, 1.0);
     hot.setRGB(0.68, 0.86, 1.0);
-  } else if (kind === 'reddwarf') {
+  } else if (kind === 'reddwarf' || (kind === 'binary' && colorTemp <= 3600)) {
     // Deep brooding crimson-ember palette calibrated for ACES so red dwarfs stay ruby-red, not orange.
     const k = clamp01((colorTemp - 2000) / 1200);
     cool.setRGB(0.32, 0.015, 0.008);
@@ -108,11 +110,11 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
 }
 
 /** Photosphere exposure per kind (blue giants & red dwarfs sit lower so hue survives ACES tone mapping). */
-const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 0.74, yellowdwarf: 0.88, bluegiant: 0.66, whitedwarf: 1, pulsar: 1 };
+const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 0.74, yellowdwarf: 0.88, bluegiant: 0.66, whitedwarf: 1, pulsar: 1, binary: 0.76 };
 /** Convection contrast per kind (on top of the stored granulation amount). */
-const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1.24, yellowdwarf: 1.24, bluegiant: 1.5, whitedwarf: 1, pulsar: 1 };
+const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1.24, yellowdwarf: 1.24, bluegiant: 1.5, whitedwarf: 1, pulsar: 1, binary: 1.35 };
 /** Granule size per kind (red dwarfs' stored scales read as cobblestones at hero size). */
-const GRAN_SCALE: Record<StarRender['kind'], number> = { reddwarf: 1.55, yellowdwarf: 1.1, bluegiant: 1, whitedwarf: 1, pulsar: 1 };
+const GRAN_SCALE: Record<StarRender['kind'], number> = { reddwarf: 1.55, yellowdwarf: 1.1, bluegiant: 1, whitedwarf: 1, pulsar: 1, binary: 1.05 };
 
 /** Lift desaturated ochre/rust nebula shell colours into luminous ionized OIII / H-alpha luminescence. */
 function vividNebulaColor(hex: string, scale: number): THREE.Color {
@@ -199,6 +201,22 @@ export class StarView implements BodyView {
   private readonly jetGeo: THREE.BufferGeometry | null = null;
   private readonly jetMat: THREE.ShaderMaterial | null = null;
   private readonly jets: THREE.Mesh[] = [];
+  // Binary pair system nodes (only constructed when render.binary is present).
+  private readonly binOrbit = new THREE.Group();
+  private readonly binPrimary = new THREE.Group();
+  private readonly binSecondary = new THREE.Group();
+  private readonly binPhoto: THREE.Mesh | null = null;
+  private readonly binPhotoMat: THREE.ShaderMaterial | null = null;
+  private readonly binCorona: THREE.Mesh | null = null;
+  private readonly binCoronaMat: THREE.ShaderMaterial | null = null;
+  private readonly binStream: THREE.Mesh | null = null;
+  private readonly binStreamMat: THREE.ShaderMaterial | null = null;
+  private readonly binHotspot: THREE.Mesh | null = null;
+  private readonly binHotspotMat: THREE.ShaderMaterial | null = null;
+  private readonly binHalo: THREE.Mesh | null = null;
+  private readonly binHaloMat: THREE.ShaderMaterial | null = null;
+  private binScale = 1;
+  private binReach = 1;
 
   private reveal = 1;
   private containment: number | null = null;
@@ -576,6 +594,161 @@ export class StarView implements BodyView {
       }
     }
 
+    // Binary star pair: barycentric dual photospheres + curved Roche-lobe plasma stream + circumbinary halo.
+    const bin = render.binary;
+    if (bin) {
+      this.tilt.add(this.binOrbit);
+      this.binOrbit.rotation.z = bin.incl * DEG;
+      const m1 = Math.pow(this.R, 2.5);
+      const m2 = Math.pow(bin.r2, 2.5);
+      const d1 = bin.sep * (m2 / (m1 + m2));
+      const d2 = bin.sep - d1;
+      this.binPrimary.position.set(d1, 0, 0);
+      this.binSecondary.position.set(-d2, 0, 0);
+      this.binOrbit.add(this.binPrimary, this.binSecondary);
+      // Reparent primary photosphere, arcs and corona onto the primary barycentric node.
+      this.binPrimary.add(this.spin);
+      this.binPrimary.add(this.corona);
+      this.binReach = Math.max(d1 + this.R * 1.25, d2 + bin.r2 * 1.25, bin.haloRing > 0 ? bin.sep * 1.18 : 0);
+
+      // Secondary star photosphere & corona.
+      const secExp = bin.kind2 === 'reddwarf' ? 0.74 : 0.88;
+      this.binPhotoMat = new THREE.ShaderMaterial({
+        name: 'BinarySecondaryPhoto',
+        defines: { GRAN: this.hero ? 1 : 0 },
+        uniforms: {
+          uTime: this.uTime,
+          uRadius: { value: bin.r2 },
+          ...photoRamp(bin.kind2, bin.colorTemp2, 1.65),
+          uBright: { value: bin.brightness2 * secExp },
+          uGranScale: { value: bin.kind2 === 'reddwarf' ? 28 : 34 },
+          uGranAmt: { value: 0.28 },
+          uLimbDark: { value: bin.kind2 === 'reddwarf' ? 0.74 : 0.65 },
+          uFaculae: { value: 0.35 },
+          uActivityBelt: { value: bin.kind2 === 'reddwarf' ? 0.65 : 0 },
+          uSpots: { value: Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(0, 1, 0, 0.1)) },
+          uSpotCount: { value: 0 },
+          uFlare: { value: new THREE.Vector4(1, 0, 0, 0) },
+          uSeedOff: { value: seedOff.clone().multiplyScalar(1.37).addScalar(9.4) },
+          uHot: { value: 0 },
+        },
+        vertexShader: PHOTO_VERT,
+        fragmentShader: PHOTO_FRAG,
+      });
+      const seg2 = this.hero ? [96, 60] : [40, 26];
+      this.binPhoto = new THREE.Mesh(new THREE.SphereGeometry(1, seg2[0], seg2[1]), this.binPhotoMat);
+      this.binPhoto.name = 'BinarySecondaryPhoto';
+      this.binSecondary.add(this.binPhoto);
+
+      this.binCoronaMat = new THREE.ShaderMaterial({
+        name: 'BinarySecondaryCorona',
+        uniforms: {
+          uTime: this.uTime,
+          uSize: { value: bin.r2 * 2.15 },
+          uStarR: { value: bin.r2 },
+          uColor: { value: new THREE.Color(bin.coronaColor2) },
+          uIntensity: { value: 0.48 },
+          uStreamers: { value: 0.35 },
+          uSeed: { value: ((render.seed + 71) % 1000) * 0.137 },
+          uMaxR: { value: 2.1 },
+          uSpread: { value: 1 },
+          uStreamerBend: { value: 0.45 },
+          uWindShells: { value: 0 },
+        },
+        vertexShader: BILLBOARD_VERT,
+        fragmentShader: CORONA_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.binCorona = new THREE.Mesh(this.quad, this.binCoronaMat);
+      this.binCorona.name = 'BinarySecondaryCorona';
+      this.binCorona.frustumCulled = false;
+      this.binCorona.renderOrder = 3;
+      this.binSecondary.add(this.binCorona);
+
+      // Curved Roche-lobe mass-transfer plasma stream + impact hotspot.
+      if (bin.stream > 0) {
+        const p0 = new THREE.Vector3(-d2 + bin.r2 * 0.84, 0, 0);
+        const p2 = new THREE.Vector3(d1 - this.R * 0.72, 0, this.R * 0.56);
+        const p1 = new THREE.Vector3((p0.x + p2.x) * 0.5, 0.04, bin.sep * (bin.variant === 'contact_twins' ? 0.16 : 0.34));
+        this.binStreamMat = new THREE.ShaderMaterial({
+          name: 'BinaryRocheStream',
+          uniforms: {
+            uTime: this.uTime,
+            uP0: { value: p0 },
+            uP1: { value: p1 },
+            uP2: { value: p2 },
+            uWidth: { value: bin.variant === 'contact_twins' ? 0.15 : 0.095 },
+            uGrow: { value: 1 },
+            uColA: { value: new THREE.Color(bin.streamColor).multiplyScalar(1.35) },
+            uColB: { value: new THREE.Color(render.coronaColor).lerp(WHITE, 0.45).multiplyScalar(1.85) },
+            uAmt: { value: bin.stream * 1.15 },
+          },
+          vertexShader: STREAM_VERT,
+          fragmentShader: STREAM_FRAG,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        this.binStream = new THREE.Mesh(streamGeometry(this.hero ? 5 : 3, this.hero ? 44 : 24), this.binStreamMat);
+        this.binStream.name = 'BinaryRocheStream';
+        this.binStream.frustumCulled = false;
+        this.binStream.renderOrder = 4;
+        this.binOrbit.add(this.binStream);
+
+        this.binHotspotMat = new THREE.ShaderMaterial({
+          name: 'BinaryHotspot',
+          uniforms: {
+            uSize: { value: this.R * 0.85 },
+            uStarR: { value: this.R * 0.35 },
+            uColor: { value: new THREE.Color('#fff0d8') },
+            uIntensity: { value: bin.stream * 1.4 },
+            uProfile: { value: new THREE.Vector4(2.4, 0.9, 4.5, 0.5) },
+            uMaxR: { value: 2.5 },
+          },
+          vertexShader: BILLBOARD_VERT,
+          fragmentShader: GLOW_FRAG,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        this.binHotspot = new THREE.Mesh(this.quad, this.binHotspotMat);
+        this.binHotspot.position.copy(p2);
+        this.binHotspot.frustumCulled = false;
+        this.binHotspot.renderOrder = 5;
+        this.binOrbit.add(this.binHotspot);
+      }
+
+      if (bin.haloRing > 0) {
+        this.binHaloMat = new THREE.ShaderMaterial({
+          name: 'BinaryHaloRing',
+          uniforms: {
+            uTime: this.uTime,
+            uInner: { value: bin.sep * 0.62 },
+            uOuter: { value: bin.sep * 1.24 },
+            uR1: { value: bin.sep * 0.82 },
+            uR2: { value: bin.sep * 1.05 },
+            uColor: { value: new THREE.Color(bin.haloColor).multiplyScalar(0.82) },
+            uAmt: { value: bin.haloRing * 0.85 },
+            uMaxR: { value: 1e3 },
+          },
+          vertexShader: DISC_VERT,
+          fragmentShader: TORUS_FRAG,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        this.binHalo = new THREE.Mesh(discGeometry(this.hero ? 112 : 56), this.binHaloMat);
+        this.binHalo.name = 'BinaryHaloRing';
+        this.binHalo.frustumCulled = false;
+        this.binHalo.renderOrder = 2;
+        this.binOrbit.add(this.binHalo);
+      }
+    }
+
     blackbody(render.tempK, this.emissionOut.color);
     this.setContainment(null);
     this.buildAnchors();
@@ -634,6 +807,28 @@ export class StarView implements BodyView {
     if (this.torusMat) this.torusMat.uniforms.uAmt.value = this.render.pulsar!.torus * smooth(0.7, 1.0, r);
     if (this.jetMat) this.jetMat.uniforms.uAmt.value = 1.0 * smooth(0.75, 1.0, r);
     this.mag.visible = r > 0.45;
+    const bin = this.render.binary;
+    if (bin && this.binPhotoMat && this.binCoronaMat) {
+      const g2 = easeOutBack(smooth(0.32, 0.66, r));
+      this.binPhotoMat.uniforms.uRadius.value = bin.r2 * Math.max(0.03, 0.12 + 0.88 * g2);
+      this.binPhotoMat.uniforms.uHot.value = 1 - smooth(0.38, 0.74, r);
+      this.binPhoto!.visible = r > 0.32;
+      this.binCoronaMat.uniforms.uIntensity.value = 0.48 * corona;
+      this.binCorona!.visible = r > 0.32;
+      if (this.binStreamMat) {
+        const sg = smooth(0.56, 0.90, r);
+        this.binStreamMat.uniforms.uGrow.value = sg;
+        this.binStreamMat.uniforms.uAmt.value = bin.stream * 1.15 * smooth(0.56, 0.78, r);
+        this.binStream!.visible = sg > 0.001;
+      }
+      if (this.binHotspotMat) {
+        this.binHotspotMat.uniforms.uIntensity.value = bin.stream * 1.4 * smooth(0.76, 0.96, r);
+        this.binHotspot!.visible = r > 0.74;
+      }
+      if (this.binHaloMat) {
+        this.binHaloMat.uniforms.uAmt.value = bin.haloRing * 0.85 * smooth(0.62, 0.96, r);
+      }
+    }
   }
 
   private coronaK = 1;
@@ -658,6 +853,12 @@ export class StarView implements BodyView {
     if (this.beamMat) this.beamMat.uniforms.uMaxR.value = lim * 0.96;
     if (this.jetMat) this.jetMat.uniforms.uMaxR.value = (lim * 0.96) / (r.nebula ? this.nebScale : 1);
     if (this.torusMat) this.torusMat.uniforms.uMaxR.value = lim * 0.96;
+    if (r.binary) {
+      this.binScale = softCap(this.binReach, lim * 0.93, 0.12) / Math.max(this.binReach, 1e-4);
+      this.binOrbit.scale.setScalar(this.binScale);
+      if (this.binCoronaMat) this.binCoronaMat.uniforms.uMaxR.value = softCap(2.1, (lim / Math.max(this.binScale, 0.1)) / r.binary.r2, 0.2);
+      if (this.binHaloMat) this.binHaloMat.uniforms.uMaxR.value = (lim * 0.95) / Math.max(this.binScale, 0.1);
+    }
     // Companion: the gap between it and the star closes first, then it shrinks (to 30 %).
     const cm = r.companion;
     if (cm) {
@@ -687,6 +888,10 @@ export class StarView implements BodyView {
     const r = this.render;
     this.uTime.value = time;
     this.spin.rotation.y = (r.seed % 628) / 100 + time * r.spin;
+    if (r.binary) {
+      this.binOrbit.rotation.y = r.binary.phase + time * r.binary.speed;
+      if (this.binPhoto) this.binPhoto.rotation.y = -time * r.binary.speed * 1.4;
+    }
     this.root.updateMatrixWorld(true);
     this.center.setFromMatrixPosition(this.body.matrixWorld);
 
@@ -798,6 +1003,7 @@ export class StarView implements BodyView {
     }
     if (has('jets')) add('trait', r.nebula ? 'nebula' : 'tilt', new THREE.Vector3(0, r.pulsar ? 1.0 : 1.2, 0), 'jets');
     if (has('windtorus')) add('trait', 'tilt', new THREE.Vector3(0.6, 0, 0.6), 'windtorus');
+    if (has('roche_stream') && r.binary) add('trait', 'body', new THREE.Vector3(0, 0.12, 0.28), 'roche_stream');
     for (const d of this.anchorDefs) this.anchorList.push(d.anchor);
   }
 
@@ -848,7 +1054,46 @@ export class StarView implements BodyView {
     this.torusMat?.dispose();
     this.jetGeo?.dispose();
     this.jetMat?.dispose();
+    this.binPhoto?.geometry.dispose();
+    this.binPhotoMat?.dispose();
+    this.binCoronaMat?.dispose();
+    this.binStream?.geometry.dispose();
+    this.binStreamMat?.dispose();
+    this.binHotspotMat?.dispose();
+    this.binHalo?.geometry.dispose();
+    this.binHaloMat?.dispose();
   }
+}
+
+/** Multi-strand ribbon geometry for the binary Roche-lobe mass-transfer plasma stream. */
+function streamGeometry(strands: number, segments: number): THREE.BufferGeometry {
+  const s: number[] = [];
+  const side: number[] = [];
+  const strand: number[] = [];
+  const index: number[] = [];
+  let base = 0;
+  for (let k = 0; k < strands; k++) {
+    const st = strands > 1 ? -1 + (2 * k) / (strands - 1) : 0;
+    for (let j = 0; j <= segments; j++) {
+      for (const sg of [-1, 1]) {
+        s.push(j / segments);
+        side.push(sg);
+        strand.push(st);
+      }
+    }
+    for (let j = 0; j < segments; j++) {
+      const a = base + j * 2;
+      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    base += (segments + 1) * 2;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(s.length * 3), 3));
+  g.setAttribute('aS', new THREE.Float32BufferAttribute(s, 1));
+  g.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 1));
+  g.setAttribute('aStrand', new THREE.Float32BufferAttribute(strand, 1));
+  g.setIndex(index);
+  return g;
 }
 
 function beamMaterial(time: { value: number }, len: number, spread: number, w0: number, color: THREE.Color, flow: number, packetPeriod = 0): THREE.ShaderMaterial {

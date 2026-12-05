@@ -52,16 +52,21 @@ const ARCHETYPE_BIAS: Partial<Record<ArchetypeId, readonly [number, number, numb
   xeno: [0.5, 1, 1.25, 1.25],
   crystal: [0.5, 1, 1.25, 1.25],
   ecumenopolis: [0, 0.35, 1, 1.5],
+  eyeball: [0.65, 1.15, 1.1, 0.9],
   hotjupiter: [0.3, 1, 1.1, 1],
   exoticgiant: [0, 0.8, 1.2, 1.2],
+  roguegiant: [0, 0.75, 1.15, 1.2],
   whitedwarf: [0, 0, 0.8, 1],
   bluegiant: [0, 0, 0.7, 1.2],
   pulsar: [0, 0, 0.4, 1.3],
+  binary: [0, 0, 0.95, 1.15],
   dyson: [0, 0, 0.25, 1],
   ringworld: [0, 0, 0.25, 1],
+  alderson: [0, 0, 0.22, 1.05],
   blackhole: [0, 0, 0.15, 1.3],
   shattered: [0, 0.5, 1, 1],
   nebula: [0, 0, 0.6, 1],
+  protodisc: [0, 0.25, 0.85, 1.15],
 };
 
 function archetypeBias(tier: PodTier): Partial<Record<ArchetypeId, number>> {

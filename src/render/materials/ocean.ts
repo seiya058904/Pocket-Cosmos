@@ -173,8 +173,12 @@ void main() {
     }
   }
 
-  // Sea ice where it is cold.
+  // Sea ice where it is cold (for tidally locked worlds, freezes across the anti-stellar hemisphere).
   float temp = vData.y + uTempOffset + uSeaIceBias;
+  if (uTidalLock > 0.001) {
+    float eyeTemp = clamp(0.56 + sunDot * 0.64, -0.25, 1.18) + uTempOffset + uSeaIceBias;
+    temp = mix(temp, eyeTemp, uTidalLock);
+  }
   float ice = 0.0;
   if (temp < uSnowLine + 0.03) {
     float iceN = snoise(dir * 26.0) * 0.6 + snoise(dir * 70.0) * 0.4;

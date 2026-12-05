@@ -24,6 +24,7 @@ const archetypes: ArchetypeDef[] = [
   starArchetype('bluegiant', '蓝巨星', 'Blue Giant', '炽烈的蓝白巨星，冕流如光刃般向外伸展。', [1, 2, 3, 3, 2]),
   starArchetype('whitedwarf', '白矮星', 'White Dwarf', '恒星燃尽后的炽白余烬，裹在自己抛出的星云里。', [0, 1, 2, 3, 3]),
   starArchetype('pulsar', '脉冲星', 'Pulsar', '高速自转的中子星，两道光束如灯塔般扫过星空。', [0, 0, 1, 2, 3]),
+  starArchetype('binary', '双星系统', 'Binary Stars', '两颗异色恒星绕质心共舞，炽热的等离子流在彼此间奔涌。', [0, 1, 2, 3, 3]),
 ];
 
 const traits: TraitDef[] = [
@@ -38,6 +39,7 @@ const traits: TraitDef[] = [
   { id: 'knots', name: '彗形结', desc: '星云中密布发亮的致密气结', valueMul: 1.1, topic: 'trait' },
   { id: 'jets', name: '双极喷流', desc: '沿两极射出的细长高速喷流', valueMul: 1.18, topic: 'energy' },
   { id: 'windtorus', name: '星风环', desc: '高能星风吹出的发光环带与涟漪', valueMul: 1.15, topic: 'energy' },
+  { id: 'roche_stream', name: '洛希吸积流', desc: '伴星物质穿过拉格朗日点，拉出炽热的等离子流桥', valueMul: 1.24, topic: 'energy' },
 ];
 
 function renderOf(spec: BodySpec): StarRender {

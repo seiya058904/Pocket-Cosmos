@@ -7,7 +7,7 @@ import type { BodyFeatures } from '../../cosmos/features';
 import { emptyFeatures } from '../../cosmos/features';
 import type { Grade } from '../../cosmos/spec';
 
-export type StarKind = 'reddwarf' | 'yellowdwarf' | 'bluegiant' | 'whitedwarf' | 'pulsar';
+export type StarKind = 'reddwarf' | 'yellowdwarf' | 'bluegiant' | 'whitedwarf' | 'pulsar' | 'binary';
 
 export interface StarSpot {
   /** Degrees. */
@@ -75,6 +75,28 @@ export interface StarPulsar {
   packetPeriod?: number;
 }
 
+export interface StarBinary {
+  variant: 'roche_stream' | 'contact_twins' | 'eclipse_pair';
+  /** Centre-to-centre separation in body units. */
+  sep: number;
+  /** Secondary star radius in body units. */
+  r2: number;
+  kind2: 'reddwarf' | 'yellowdwarf' | 'bluegiant' | 'whitedwarf';
+  temp2: number;
+  colorTemp2: number;
+  brightness2: number;
+  coronaColor2: string;
+  speed: number;
+  phase: number;
+  incl: number;
+  /** Roche-lobe mass-transfer plasma stream strength (0..1). */
+  stream: number;
+  streamColor: string;
+  /** Circumbinary glowing plasma torus strength (0..1). */
+  haloRing: number;
+  haloColor: string;
+}
+
 export interface StarRender {
   kind: StarKind;
   seed: number;
@@ -116,9 +138,11 @@ export interface StarRender {
   activityBelt?: number;
   streamerBend?: number;
   windShells?: number;
+  /** Binary star system companion & mass-transfer geometry (absent on single stars). */
+  binary?: StarBinary | null;
 }
 
-export const STAR_TRAIT_IDS = ['flare', 'prominence', 'starspots', 'streamers', 'magstorm', 'companion', 'nebula', 'bipolar', 'knots', 'jets', 'windtorus'] as const;
+export const STAR_TRAIT_IDS = ['flare', 'prominence', 'starspots', 'streamers', 'magstorm', 'companion', 'nebula', 'bipolar', 'knots', 'jets', 'windtorus', 'roche_stream'] as const;
 export type StarTrait = (typeof STAR_TRAIT_IDS)[number];
 
 const CANDIDATES: Record<StarKind, [StarTrait, number, Grade][]> = {
@@ -127,6 +151,7 @@ const CANDIDATES: Record<StarKind, [StarTrait, number, Grade][]> = {
   bluegiant: [['streamers', 3, 0], ['prominence', 2.2, 0], ['flare', 1.5, 0], ['companion', 2, 0], ['magstorm', 1, 2]],
   whitedwarf: [['bipolar', 2.2, 1], ['knots', 1.8, 1], ['jets', 1.4, 2], ['companion', 1.3, 2]],
   pulsar: [['windtorus', 3, 0], ['jets', 3, 0], ['magstorm', 2, 0], ['companion', 1, 2]],
+  binary: [['roche_stream', 3.4, 0], ['flare', 2.2, 0], ['prominence', 2.0, 0], ['streamers', 2.0, 0], ['magstorm', 1.4, 1], ['jets', 1.2, 2]],
 };
 
 function pickTraits(rng: Rng, kind: StarKind, grade: Grade): StarTrait[] {
@@ -156,7 +181,7 @@ function pickTraits(rng: Rng, kind: StarKind, grade: Grade): StarTrait[] {
   return out;
 }
 
-const SALT: Record<StarKind, number> = { reddwarf: 0x5d01, yellowdwarf: 0x5d02, bluegiant: 0x5d03, whitedwarf: 0x5d04, pulsar: 0x5d05 };
+const SALT: Record<StarKind, number> = { reddwarf: 0x5d01, yellowdwarf: 0x5d02, bluegiant: 0x5d03, whitedwarf: 0x5d04, pulsar: 0x5d05, binary: 0x5d06 };
 const SUN_T = 5772;
 const R_SUN_KM = 696000;
 const M_SUN_EARTHS = 333000;
@@ -293,13 +318,66 @@ export function buildStar(kind: StarKind, seed: number, grade: Grade): { render:
       r.coronaColor = '#cfe0ff';
       r.tilt = 0;
       break;
+    case 'binary': {
+      const variant = rng.pick(['roche_stream', 'contact_twins', 'eclipse_pair'] as const);
+      const bluePrimary = variant !== 'contact_twins' || rng.chance(0.5);
+      r.tempK = Math.round(bluePrimary ? rng.range(14500, 26000) : rng.range(5400, 6600));
+      rSun = bluePrimary ? rng.range(3.6, 8.5) : rng.range(1.0, 1.8);
+      mSun = bluePrimary ? rng.range(5, 16) : rng.range(1.1, 2.2);
+      r.colorTemp = bluePrimary ? r.tempK : r.tempK * 0.68;
+      r.radius = variant === 'contact_twins' ? rng.range(0.45, 0.50) : rng.range(0.42, 0.50);
+      r.brightness = bluePrimary ? rng.range(1.65, 1.8) : rng.range(1.45, 1.6);
+      r.saturation = bluePrimary ? 1.85 : 1.65;
+      r.granScale = bluePrimary ? rng.range(36, 44) : rng.range(28, 36);
+      r.granAmt = bluePrimary ? 0.16 : 0.25;
+      r.limbDark = bluePrimary ? 0.52 : 0.66;
+      r.coronaSize = rng.range(2.0, 2.35);
+      r.streamers = 0.55;
+      r.corona = 0.52;
+      r.coronaColor = bluePrimary ? '#b8d8ff' : '#ffecd0';
+      r.arcColor = bluePrimary ? '#9aa4ff' : '#ff6844';
+      r.spin = rng.range(0.05, 0.08);
+      r.tilt = rng.range(18, 34);
+      const kind2: StarBinary['kind2'] = variant === 'contact_twins'
+        ? (bluePrimary ? 'yellowdwarf' : 'reddwarf')
+        : (rng.chance(0.65) ? 'reddwarf' : 'yellowdwarf');
+      const temp2 = Math.round(kind2 === 'reddwarf' ? rng.range(2900, 3800) : rng.range(4800, 6000));
+      const r2 = variant === 'contact_twins' ? rng.range(0.39, 0.44) : rng.range(0.28, 0.36);
+      const sep = variant === 'contact_twins'
+        ? (r.radius + r2) * rng.range(0.90, 0.96)
+        : variant === 'roche_stream'
+          ? rng.range(1.14, 1.28)
+          : rng.range(1.24, 1.38);
+      const stream = variant === 'roche_stream' ? rng.range(0.86, 1.0) : variant === 'contact_twins' ? rng.range(0.52, 0.72) : (has('roche_stream') ? 0.45 : 0);
+      const haloRing = variant === 'eclipse_pair' ? rng.range(0.75, 1.0) : (has('streamers') ? 0.35 : 0);
+      r.binary = {
+        variant,
+        sep: Math.round(sep * 1000) / 1000,
+        r2: Math.round(r2 * 1000) / 1000,
+        kind2,
+        temp2,
+        colorTemp2: kind2 === 'reddwarf' ? temp2 * 0.74 : temp2 * 0.68,
+        brightness2: kind2 === 'reddwarf' ? 1.55 : 1.5,
+        coronaColor2: kind2 === 'reddwarf' ? '#ff9668' : '#ffe8c2',
+        speed: rng.range(0.22, 0.36),
+        phase: rng.range(0.35, 0.95),
+        incl: rng.range(14, 28) * (rng.chance(0.5) ? 1 : -1),
+        stream: Math.round(stream * 1000) / 1000,
+        streamColor: bluePrimary ? '#ffad68' : '#ff7c52',
+        haloRing: Math.round(haloRing * 1000) / 1000,
+        haloColor: bluePrimary ? '#8fc4ff' : '#ffb478',
+      };
+      if (has('jets')) r.jets = 0.85;
+      r.jetColor = bluePrimary ? '#a6d6ff' : '#ffd29a';
+      break;
+    }
   }
   r.radiusKm = Math.round(rSun * R_SUN_KM);
   r.massEarths = Math.round(mSun * M_SUN_EARTHS);
   r.lumSolar = Math.round(rSun * rSun * Math.pow(r.tempK / SUN_T, 4) * 1e4) / 1e4;
 
   // Spots (and active regions, where faculae, loops and flares live).
-  const ordinary = kind === 'reddwarf' || kind === 'yellowdwarf' || kind === 'bluegiant';
+  const ordinary = kind === 'reddwarf' || kind === 'yellowdwarf' || kind === 'bluegiant' || kind === 'binary';
   if (ordinary && kind !== 'bluegiant') {
     const big = kind === 'reddwarf';
     const count = has('starspots') ? rng.int(5, 8) : rng.int(big ? 1 : 0, big ? 3 : 2);
@@ -496,10 +574,15 @@ export function nebulaMaxRadius(neb: StarNebula): number {
   return m;
 }
 
-/** Body units that frame the star (corona, nebula or beams). */
+/** Body units that frame the star (corona, nebula, binary pair or beams). */
 export function starExtent(r: StarRender): number {
   if (r.nebula) return nebulaMaxRadius(r.nebula);
   if (r.pulsar) return Math.max(r.pulsar.beamLen * 0.82, r.pulsar.torus > 0 ? 1.25 : 0);
+  if (r.binary) {
+    const b = r.binary;
+    const reach = b.sep * 0.68 + Math.max(r.radius, b.r2) * 1.18;
+    return Math.max(reach, b.haloRing > 0 ? 1.46 : 0);
+  }
   return 1.35 + 0.18 * r.streamers;
 }
 
@@ -509,9 +592,9 @@ export function measureStar(r: StarRender): BodyFeatures {
   f.massEarths = r.massEarths;
   f.temperatureK = r.tempK;
   f.luminosity = r.lumSolar;
-  f.volcanism = Math.min(1, r.flares * 0.6 + r.magstorm * 0.25 + r.arcs.length * 0.05);
-  const exotic: Record<StarKind, number> = { reddwarf: 0.05, yellowdwarf: 0.04, bluegiant: 0.18, whitedwarf: 0.62, pulsar: 0.92 };
-  f.exotic = Math.min(1, exotic[r.kind] + r.jets * 0.05 + r.magstorm * 0.04 + (r.companion ? 0.04 : 0));
+  f.volcanism = Math.min(1, r.flares * 0.6 + r.magstorm * 0.25 + r.arcs.length * 0.05 + (r.binary?.stream ?? 0) * 0.25);
+  const exotic: Record<StarKind, number> = { reddwarf: 0.05, yellowdwarf: 0.04, bluegiant: 0.18, whitedwarf: 0.62, pulsar: 0.92, binary: 0.54 };
+  f.exotic = Math.min(1, exotic[r.kind] + r.jets * 0.05 + r.magstorm * 0.04 + (r.companion ? 0.04 : 0) + (r.binary?.stream ? 0.08 : 0));
   f.moons = 0;
   f.gasReserve = r.kind === 'whitedwarf' || r.kind === 'pulsar' ? 0.05 : Math.min(1, 0.4 + Math.log10(Math.max(r.massEarths / M_SUN_EARTHS, 0.05)) * 0.3 + 0.3);
   return f;

@@ -1,7 +1,7 @@
-import type { BlackHoleParams, NebulaParams, ShatteredParams } from '../bodies/anomaly/params';
+import type { BlackHoleParams, NebulaParams, ProtoDiscParams, ShatteredParams } from '../bodies/anomaly/params';
 import type { GiantRender } from '../bodies/giant/params';
 import type { StarRender } from '../bodies/star/params';
-import type { DysonRender, RingworldRender } from '../bodies/structure/params';
+import type { AldersonRender, DysonRender, RingworldRender } from '../bodies/structure/params';
 import { DEFAULT_PARAMS } from '../planet/params';
 import type { SaveData } from '../save/schema';
 import type { Catalog } from './catalog';
@@ -43,6 +43,13 @@ const RINGWORLD_NUMBERS = Object.keys({
   massEarths: true, surfaceK: true,
 } satisfies RequiredNumbers<RingworldRender>);
 
+const ALDERSON_NUMBERS = Object.keys({
+  seed: true, starScale: true, radius: true, innerR: true, thickness: true,
+  wallH: true, ribs: true, tiers: true, bobAmp: true, bobSpeed: true,
+  tilt: true, spin: true, seaLevel: true, cloudCover: true, life: true,
+  cities: true, drones: true, radiusKm: true, massEarths: true, surfaceK: true,
+} satisfies RequiredNumbers<AldersonRender>);
+
 const BLACK_HOLE_NUMBERS = Object.keys({
   massSolar: true, eddington: true, rs: true, discIn: true, discOut: true,
   tiltX: true, tiltZ: true, temp: true, bright: true, thick: true,
@@ -61,6 +68,12 @@ const NEBULA_NUMBERS = Object.keys({
   cavity: true, pillars: true, reflection: true, brightness: true, massSolar: true,
   radiusLy: true,
 } satisfies RequiredNumbers<NebulaParams>);
+
+const PROTODISC_NUMBERS = Object.keys({
+  starTemp: true, discIn: true, discOut: true, flare: true, tiltX: true,
+  tiltZ: true, spiralArms: true, gapCount: true, jetStrength: true, jetLen: true,
+  brightness: true, massSolar: true, radiusAu: true,
+} satisfies RequiredNumbers<ProtoDiscParams>);
 
 function record(value: unknown): value is Shape {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -130,7 +143,8 @@ function star(value: unknown): boolean {
     && typeof value.coronaColor === 'string'
     && optional(value.companion, (c) => positive(c.size) && positive(c.orbit) && finite(c, ['tempK', 'speed', 'phase', 'incl']))
     && optional(value.nebula, (n) => positive(n.radius) && finite(n, ['lobes', 'waist', 'axisTilt', 'axisAz']))
-    && optional(value.pulsar, (p) => positive(p.period) && finite(p, ['magTilt', 'beamLen', 'beamWidth', 'fieldLines', 'torus']));
+    && optional(value.pulsar, (p) => positive(p.period) && finite(p, ['magTilt', 'beamLen', 'beamWidth', 'fieldLines', 'torus']))
+    && optional(value.binary, (b) => positive(b.sep) && positive(b.r2) && positive(b.temp2) && finite(b, ['speed', 'phase', 'incl', 'stream', 'haloRing']));
 }
 
 function structure(value: Shape): boolean {
@@ -147,6 +161,11 @@ function structure(value: Shape): boolean {
         && finite(r, ['incl', 'node', 'speed', 'phase']))
       && objects(value.sails, (s) => count(s.shape, 0, 2) && finite(s, ['lon', 'lat', 'size', 'roll']))
       && vector(value.growFrom) && count(value.freq, 1, 16);
+  }
+  if (value.kind === 'alderson') {
+    return finite(value, ALDERSON_NUMBERS) && palette(value.colors, 6) && vector(value.noiseOff)
+      && positive(value.innerR) && (value.radius as number) > (value.innerR as number)
+      && count(value.ribs, 1, 64) && count(value.tiers, 1, 8);
   }
   return value.kind === 'ringworld' && finite(value, RINGWORLD_NUMBERS) && palette(value.colors, 6) && vector(value.noiseOff)
     && positive(value.width) && count(value.segments, 3, 128) && count(value.built, 0, value.segments)
@@ -174,6 +193,11 @@ function anomaly(value: Shape): boolean {
       && Array.isArray(stars) && stars.length > 0 && stars.length <= 16
       && objects(stars, (s) => vector(s.p) && vector(s.c) && positive(s.lum))
       && optional(value.jets, (j) => count(j.star, 0, stars.length - 1) && vector(j.dir) && vector(j.color) && positive(j.length));
+  }
+  if (value.kind === 'protodisc') {
+    return finite(value, PROTODISC_NUMBERS) && orbit({ inner: value.discIn, outer: value.discOut })
+      && ['starColor', 'dustA', 'dustB', 'jetColor', 'noise'].every((key) => vector(value[key]))
+      && objects(value.gaps, (g) => positive(g.r) && positive(g.width) && positive(g.planetSize) && finite(g, ['phase', 'speed']));
   }
   return false;
 }

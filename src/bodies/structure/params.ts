@@ -14,6 +14,7 @@ import { dysonLayout } from './layout';
 
 export type DysonVariant = 'swarm' | 'lattice' | 'shell';
 export type RingBiome = 'garden' | 'arid' | 'archipelago' | 'alien';
+export type AldersonVariant = 'astrolabe' | 'tiered' | 'prism_disc';
 
 export const STRUCTURE_TRAIT_IDS = ['construction', 'docks', 'engine', 'beam', 'sails', 'starlift', 'shadowsq', 'biosphere', 'cities'] as const;
 export type StructureTrait = (typeof STRUCTURE_TRAIT_IDS)[number];
@@ -179,7 +180,44 @@ export interface RingworldRender {
   surfaceK: number;
 }
 
-export type StructureRender = DysonRender | RingworldRender;
+export interface AldersonRender {
+  kind: 'alderson';
+  variant: AldersonVariant;
+  seed: number;
+  star: StarRender;
+  displayStar?: StarRender;
+  starScale: number;
+  /** Outer disc radius, inner cutout radius, platter thickness, rim wall height (body units). */
+  radius: number;
+  innerR: number;
+  thickness: number;
+  wallH: number;
+  /** Number of gilded radial meridian ribs and stepped concentric tiers. */
+  ribs: number;
+  tiers: number;
+  /** Vertical bob amplitude and speed (rad/s) of the central star. */
+  bobAmp: number;
+  bobSpeed: number;
+  tilt: number;
+  spin: number;
+  /** Surface colours: deep sea, shallow sea, lush land, arid inner zone, outer frost, cloud. */
+  colors: [string, string, string, string, string, string];
+  seaLevel: number;
+  cloudCover: number;
+  life: number;
+  cities: number;
+  noiseOff: [number, number, number];
+  palette: StructurePalette;
+  engine: TraitEngine | null;
+  beam: TraitBeam | null;
+  docks: TraitDock[];
+  drones: number;
+  radiusKm: number;
+  massEarths: number;
+  surfaceK: number;
+}
+
+export type StructureRender = DysonRender | RingworldRender | AldersonRender;
 
 const AU_KM = 1.496e8;
 
@@ -458,11 +496,102 @@ export function buildRingworld(seed: number, grade: Grade): { render: RingworldR
   return { render: r, traits };
 }
 
+// --- Alderson Disc --------------------------------------------------------------------------------
+
+const ALDERSON_COLORS: Record<AldersonVariant, [string, string, string, string, string, string]> = {
+  astrolabe: ['#0c346e', '#26b0c4', '#2e884a', '#d8a65a', '#dceeff', '#ffffff'],
+  tiered: ['#122e66', '#30a4c8', '#3e8c56', '#c88c4c', '#d0e4f8', '#f6fbff'],
+  prism_disc: ['#162468', '#42d0dc', '#2a8a78', '#e6b872', '#e4f4ff', '#f2f8ff'],
+};
+
+export function buildAlderson(seed: number, grade: Grade): { render: AldersonRender; traits: StructureTrait[] } {
+  const g = Math.max(2, grade) as 2 | 3 | 4;
+  const rng = new Rng(mixSeed(seed, 0xa1de));
+  const variant = pickWeighted(
+    rng,
+    [
+      { t: 'astrolabe' as AldersonVariant, w: 3 },
+      { t: 'tiered' as AldersonVariant, w: 2.4 },
+      { t: 'prism_disc' as AldersonVariant, w: g >= 3 ? 2.2 : 1.0 },
+    ],
+    1,
+  )[0];
+  const starKind = pickStarKind(rng, [0.22, 0.56, 0.22]);
+  const star = centralStar(seed, grade, starKind);
+
+  const trng = new Rng(mixSeed(seed, 0xa1df));
+  const [lo, hi] = TRAIT_COUNTS[grade];
+  const pool: { t: StructureTrait; w: number }[] = [
+    { t: 'biosphere', w: 2.8 },
+    { t: 'cities', w: 2.4 },
+    { t: 'docks', w: 2.0 },
+    { t: 'beam', w: 1.8 },
+    { t: 'construction', w: 1.0 },
+  ];
+  if (g >= 3) pool.push({ t: 'engine', w: 1.2 });
+  const traits = pickWeighted(trng, pool, trng.int(lo, hi));
+  const has = (t: StructureTrait) => traits.includes(t);
+
+  const radius = rng.range(1.95, 2.15);
+  const innerR = variant === 'prism_disc' ? rng.range(0.74, 0.84) : rng.range(0.56, 0.66);
+  const ribs = variant === 'astrolabe' ? rng.int(12, 18) : variant === 'prism_disc' ? rng.int(8, 12) : rng.int(6, 8);
+  const tiers = variant === 'tiered' ? 3 : 1;
+
+  const r: AldersonRender = {
+    kind: 'alderson',
+    variant,
+    seed: seed >>> 0,
+    star,
+    ...withCompactStar(seed, grade),
+    starScale: rng.range(0.28, 0.34),
+    radius: Math.round(radius * 1000) / 1000,
+    innerR: Math.round(innerR * 1000) / 1000,
+    thickness: 0.048,
+    wallH: 0.075,
+    ribs,
+    tiers,
+    bobAmp: rng.range(0.22, 0.36),
+    bobSpeed: rng.range(0.45, 0.72),
+    tilt: rng.range(28, 42) * (rng.chance(0.5) ? 1 : -1),
+    spin: rng.range(0.032, 0.056) * (rng.chance(0.5) ? 1 : -1),
+    colors: ALDERSON_COLORS[variant],
+    seaLevel: rng.range(0.42, 0.56),
+    cloudCover: rng.range(0.32, 0.56),
+    life: has('biosphere') ? rng.range(0.84, 1) : rng.range(0.52, 0.78),
+    cities: has('cities') ? rng.range(0.78, 1) : rng.range(0.25, 0.52),
+    noiseOff: [rng.range(-40, 40), rng.range(-40, 40), rng.range(-40, 40)],
+    palette: rng.pick(PALETTES),
+    engine: null,
+    beam: null,
+    docks: [],
+    drones: has('construction') ? rng.int(24, 38) : 0,
+    radiusKm: 0,
+    massEarths: 0,
+    surfaceK: 0,
+  };
+  if (has('engine')) {
+    const e = engineOf(rng, rng.range(2.2, 2.8));
+    e.dir = [0, rng.chance(0.5) ? 1 : -1, 0];
+    r.engine = e;
+  }
+  if (has('beam')) {
+    r.beam = { poles: rng.chance(0.5) ? 2 : 1, length: rng.range(2.2, 2.8), color: rng.pick(BEAM_COLORS) };
+    if (r.engine) r.beam = { ...r.beam, poles: 1, side: r.engine.dir[1] > 0 ? -1 : 1 };
+  }
+  if (has('docks')) r.docks = docksOf(rng, rng.int(2, 4), rng.range(0.14, 0.18));
+
+  const discAU = rng.range(1.2, 1.8) * (starKind === 'bluegiant' ? 2.1 : starKind === 'reddwarf' ? 0.5 : 1);
+  r.radiusKm = Math.round(discAU * AU_KM);
+  r.massEarths = Math.round(rng.range(4800, 9200) * discAU);
+  r.surfaceK = Math.round(rng.range(284, 304));
+  return { render: r, traits };
+}
+
 // --- Shared ----------------------------------------------------------------------------------------
 
 /** Body units that frame the whole structure (beams and plumes may reach beyond, faded). */
 export function structureExtent(r: StructureRender): number {
-  if (r.kind === 'ringworld') return r.radius + (r.docks.length ? 0.17 : 0.07);
+  if (r.kind === 'ringworld' || r.kind === 'alderson') return r.radius + (r.docks.length ? 0.17 : 0.08);
   let e = r.variant === 'swarm' ? Math.max(...r.rings.map((x) => x.radius), 1) + 0.06 : r.radius + 0.06;
   if (r.docks.length) e = Math.max(e, 1.24 + r.docks[0].size);
   if (r.sails.length) e = Math.max(e, 1.36);
@@ -510,6 +639,26 @@ export function measureStructure(r: StructureRender): BodyFeatures {
     } else extra.rings = r.rings.length;
     if (r.docks.length) extra.docks = r.docks.length;
     if (r.sails.length) extra.sails = r.sails.length;
+    if (r.drones) extra.drones = r.drones;
+  } else if (r.kind === 'alderson') {
+    f.artifice = 0.98;
+    const land = 1 - r.seaLevel;
+    f.oceanFraction = Math.round(r.seaLevel * 0.72 * 1000) / 1000;
+    f.landFraction = Math.round(land * 0.85 * 1000) / 1000;
+    f.iceFraction = 0.22;
+    f.vegetation = Math.round(land * r.life * 0.78 * 1000) / 1000;
+    f.biodiversity = Math.round((0.42 + 0.52 * r.life) * 1000) / 1000;
+    f.habitability = Math.round(0.84 * (0.72 + 0.28 * r.life) * 1000) / 1000;
+    f.atmosphere = 0.9;
+    f.clouds = Math.round(r.cloudCover * 1000) / 1000;
+    f.relief = r.tiers > 1 ? 0.45 : 0.28;
+    f.settlements = Math.round(4200 + 52000 * r.cities + 6500 * r.life);
+    f.exotic = Math.min(1, 0.22 + (r.engine ? 0.22 : 0) + (r.beam ? 0.12 : 0) + (r.tiers > 1 ? 0.08 : 0));
+    f.moons = 0;
+    extra.structures = r.ribs * r.tiers;
+    extra.ribs = r.ribs;
+    extra.tiers = r.tiers;
+    if (r.docks.length) extra.docks = r.docks.length;
     if (r.drones) extra.drones = r.drones;
   } else {
     const builtFrac = r.built / r.segments;

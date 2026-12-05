@@ -246,6 +246,7 @@ export class GiantView implements BodyView {
         uSilicateCol: { value: lin(render.silicateColor ?? '#efe0c6') },
         uPolarCap: { value: render.polarCap ?? 0 },
         uPolarCapCol: { value: lin(render.polarCapColor ?? '#f2fbff') },
+        uRogue: { value: render.rogue ?? 0 },
       },
       vertexShader: PLANET_VERT,
       fragmentShader: PLANET_FRAG,

@@ -42,6 +42,7 @@ uniform float uSnowLine;
 uniform float uWaterLevel;
 uniform vec3 uSeedOffset;
 uniform float uLightsOn;
+uniform float uTidalLock;
 
 // clouds
 uniform float uCloudRadius;
@@ -245,6 +246,14 @@ vec2 cloudFieldDual(vec3 p, int octaves, float extra) {
   nSmooth /= 0.96875;
   float lat = asin(clamp(p.y, -1.0, 1.0));
   float base = 0.5 + systems * 0.16 + 0.08 * cos(lat * 6.0) + eye + (uCloudCoverage - 0.5) * 0.85 - 0.045;
+  if (uTidalLock > 0.001) {
+    // Substellar convective eyeball cloud ring: dense luminous collar around the hot spot, clearer frozen night side.
+    vec3 sunLoc = normalize(mat3(uCloudInvMatrix) * uSunDir);
+    float sub = dot(p, sunLoc);
+    float ring = exp(-pow((sub - 0.52) / 0.28, 2.0)) * 0.28;
+    float clearNight = -smoothstep(-0.05, -0.55, sub) * 0.26;
+    base += (ring + clearNight) * uTidalLock;
+  }
   return vec2(smoothstep(0.55, 0.67, n * 0.5 + base), smoothstep(0.5, 0.72, nSmooth * 0.5 + base));
 }
 

@@ -14,49 +14,49 @@ export interface Calibration {
 }
 
 export const CALIBRATION: Calibration = {
-  generatedAt: '2026-11-28',
+  generatedAt: '2026-12-05',
   samples: {
-    terrestrial: 1260,
-    giant: 570,
-    star: 660,
-    structure: 180,
-    anomaly: 270
+    terrestrial: 1410,
+    giant: 690,
+    star: 780,
+    structure: 270,
+    anomaly: 360
   },
   centers: {
     terrestrial: {
-      ecology: 0.367,
+      ecology: 0.382,
       civilization: 0.074,
-      minerals: 0.586,
-      energy: 0.208,
-      scale: 0.299
+      minerals: 0.583,
+      energy: 0.207,
+      scale: 0.3
     },
     giant: {
       ecology: 0,
       civilization: 0,
-      minerals: 0.538,
-      energy: 0.765,
-      scale: 0.587
+      minerals: 0.558,
+      energy: 0.779,
+      scale: 0.599
     },
     anomaly: {
       ecology: 0,
       civilization: 0,
-      minerals: 0.757,
-      energy: 0.893,
-      scale: 0.476
+      minerals: 0.785,
+      energy: 0.919,
+      scale: 0.559
     },
     star: {
       ecology: 0,
       civilization: 0,
-      minerals: 0.51,
-      energy: 0.826,
-      scale: 0.486
+      minerals: 0.539,
+      energy: 0.842,
+      scale: 0.517
     },
     structure: {
-      ecology: 0.35,
-      civilization: 0.971,
-      minerals: 0.543,
-      energy: 0.835,
-      scale: 0.928
+      ecology: 0.494,
+      civilization: 0.98,
+      minerals: 0.588,
+      energy: 0.851,
+      scale: 0.939
     }
   }
 };

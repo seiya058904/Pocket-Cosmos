@@ -42,7 +42,7 @@ test('all legacy body specifications keep their original measurement and terrain
 test('every archetype builds a finite, deterministic, serializable specification', async () => {
   const families = await loadAllFamilies();
   assert.deepEqual(families.map((family) => family.family), FAMILIES);
-  assert.equal(families.flatMap((family) => family.archetypes).length, 23);
+  assert.equal(families.flatMap((family) => family.archetypes).length, 28);
   for (const family of families) for (const archetype of family.archetypes) for (const grade of GRADES) {
     for (const seed of [7, 101]) {
       const spec = buildSpec(archetype, seed, grade);

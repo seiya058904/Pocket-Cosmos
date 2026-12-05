@@ -1096,3 +1096,199 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }
 `;
+
+// --- Alderson Disc -------------------------------------------------------------------------------------
+// Wide concentric-zone habitable megastructure disc around a gently bobbing central star.
+export const DISC_MEGA_VERT = /* glsl */ `
+${COMMON}
+attribute vec4 aMeta; // birth, radial norm (0..1), angle (rad), part (0 surface, 1 rim/wall)
+uniform float uInnerR;
+uniform float uOuterR;
+varying vec3 vWorld;
+varying vec3 vN;
+varying vec4 vMeta;
+varying float vFlash;
+void main() {
+  float p = sat((uReveal - aMeta.x) / 0.10);
+  vec3 pos = position;
+  if (p < 1.0) {
+    float q = 1.0 - p;
+    float r = length(pos.xz);
+    vec2 dir = r > 1e-4 ? pos.xz / r : vec2(1.0, 0.0);
+    float targetR = mix(uInnerR * 0.92, r, smoothstep(0.0, 1.0, p));
+    pos.xz = dir * targetR;
+    pos.y += q * q * 0.22 * (pos.y >= 0.0 ? 1.0 : -1.0);
+  }
+  float fq = (uReveal - aMeta.x - 0.10) / 0.014;
+  vFlash = exp(-fq * fq);
+  vec4 wp = modelMatrix * vec4(pos, 1.0);
+  vWorld = wp.xyz;
+  vN = normalize(mat3(modelMatrix) * normal);
+  vMeta = aMeta;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+  if (p <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+
+export const DISC_MEGA_FRAG = /* glsl */ `
+${COMMON}
+${NOISE_GLSL}
+${LIGHT}
+uniform vec3 uC0; // deep sea
+uniform vec3 uC1; // shallow sea
+uniform vec3 uC2; // lush green
+uniform vec3 uC3; // inner arid gold
+uniform vec3 uC4; // outer glacial frost
+uniform vec3 uC5; // cloud
+uniform vec3 uFrame;
+uniform vec3 uGlow;
+uniform vec3 uSheen;
+uniform vec3 uNoiseOff;
+uniform float uInnerR;
+uniform float uOuterR;
+uniform float uRibs;
+uniform float uTiers;
+uniform float uPrism;
+uniform float uSea;
+uniform float uCloud;
+uniform float uLife;
+uniform float uCities;
+uniform float uWater;
+uniform float uGreen;
+uniform float uClouds;
+uniform float uLights;
+varying vec3 vWorld;
+varying vec3 vN;
+varying vec4 vMeta;
+varying float vFlash;
+
+float fbmDisc(vec3 p, float fw) {
+  float s = 0.0;
+  float a = 0.5;
+  float f = 1.0;
+  for (int i = 0; i < OCT; i++) {
+    float k = 1.0 - smoothstep(0.25, 0.6, fw * f);
+    s += a * snoise(p * f) * k;
+    f *= 2.03;
+    a *= 0.5;
+  }
+  return s;
+}
+
+void main() {
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(cameraPosition - vWorld);
+  float rn = clamp(vMeta.y, 0.0, 1.0);
+  float ang = vMeta.z;
+  float part = vMeta.w;
+  float ribU = ang * uRibs / 6.2831853;
+
+  if (part > 0.5) {
+    // Gilded inner/outer retaining walls and outer metallic bevel rim.
+    float panels = aaLines(ribU * 4.0, 0.055);
+    float seam = aaLines(ribU, 0.025);
+    vec3 alb = uFrame * (1.0 - 0.18 * panels) * (part > 1.5 ? 1.18 : 0.88);
+    vec3 col = frameLit(alb, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
+    col += alb * uStarColor * uStarPower * starIncidence(n, vWorld) * 0.75;
+    col += uGlow * seam * uLights * 1.45;
+    col += uGlow * vFlash * 1.6;
+    gl_FragColor = vec4(col, 1.0);
+    return;
+  }
+
+  float r = mix(uInnerR, uOuterR, rn);
+  vec3 P = vec3(cos(ang) * r, 0.0, sin(ang) * r);
+  float fw = length(fwidth(P)) * 2.1;
+  vec3 Q = P * 2.1 + uNoiseOff;
+  float h = fbmDisc(Q, fw);
+  float wet = fbmDisc(Q * 0.65 + 11.4, fw * 0.65);
+
+  // Three concentric climate zones across the disc radius:
+  // inner sun-scorched arid/solar terrace -> lush habitable ocean & continent belt -> outer glacial frost rim.
+  float innerArid = 1.0 - smoothstep(0.14, 0.30, rn + h * 0.06);
+  float outerFrost = smoothstep(0.68, 0.86, rn + h * 0.07);
+  float sea = mix(-1.2, uSea, uWater);
+  // Keep inner & outer edges mostly solid continental shelves / ice shelves.
+  float hZone = h + innerArid * 0.38 + outerFrost * 0.24;
+  float land = smoothstep(sea - 0.015, sea + 0.015, hZone);
+  float depth = sat((sea - hZone) * 3.0);
+  vec3 shallow = mix(uC1, vec3(0.32, 0.88, 0.92), 0.25 + 0.22 * uPrism);
+  vec3 ocean = mix(shallow, uC0, smoothstep(0.0, 0.68, depth));
+
+  // Bare metallic deck beneath terraforming reveal.
+  float grid = max(aaLines(ribU * 6.0, 0.045), aaLines(rn * 18.0, 0.04));
+  vec3 bare = mix(uFrame * 0.45, uFrame * 0.25, grid);
+
+  vec3 lush = mix(uC2, mix(uC2, vec3(0.16, 0.46, 0.24), 0.55), smoothstep(-0.2, 0.45, wet));
+  vec3 ground = mix(lush, uC3, innerArid);
+  ground = mix(ground, uC4, outerFrost * 0.92);
+  // Ice freezes outer coastal water into turquoise sea ice.
+  vec3 frozenSea = mix(uC4 * 0.88, shallow * 0.95, 0.25);
+  vec3 waterCol = mix(ocean, frozenSea, outerFrost * 0.88);
+  vec3 terra = mix(waterCol, ground, land);
+  vec3 alb = mix(bare, terra, smoothstep(0.0, 0.28, uWater));
+
+  // Ornate radial astrolabe meridian ribs & concentric tier conduits.
+  float ribMask = aaLines(ribU, 0.022);
+  float tierRing = uTiers > 1.5 ? max(aaLines(rn * 3.0, 0.022), aaLines(rn * 3.0 + 0.03, 0.010)) : aaLines(rn * 2.0, 0.014);
+  float metalMask = sat(max(ribMask * (0.45 + 0.55 * (1.0 - smoothstep(0.18, 0.88, rn))), tierRing * 0.75));
+  if (uPrism > 0.5 && rn < 0.22) {
+    // Solar collector mirror facets in the hot inner zone of prism_disc variant.
+    float mirrorGrid = max(aaLines(ribU * 6.0, 0.06), aaLines(rn * 32.0, 0.06));
+    float mirrorZone = 1.0 - smoothstep(0.14, 0.22, rn);
+    metalMask = max(metalMask, mirrorZone * (0.65 + 0.35 * mirrorGrid));
+  }
+
+  // Swirling zonal weather clouds across the habitable belt.
+  vec3 C = vec3(cos(ang - uTime * 0.018) * r, 0.0, sin(ang - uTime * 0.018) * r) * 3.0 + uNoiseOff.zxy;
+  float cf = fbmDisc(C, fw * 1.4) + 0.22 * snoise(C * 0.45);
+  float beltMask = smoothstep(0.12, 0.26, rn) * (1.0 - smoothstep(0.76, 0.94, rn));
+  float cover = smoothstep(0.56 - uCloud, 0.90 - uCloud, cf * 0.5 + 0.5) * uClouds * beltMask * (1.0 - metalMask * 0.8);
+
+  // Illumination from the gently bobbing central star + soft studio key light so both faces stay sculpted.
+  vec3 toStar = uStarPos - vWorld;
+  float dStar = length(toStar);
+  vec3 Ls = toStar / max(dStar, 1e-4);
+  float starDot = dot(n, Ls);
+  float grazing = smoothstep(-0.08, 0.35, starDot);
+  float radialFall = 1.0 / (0.52 + dStar * dStar * 0.30);
+  float keyDiff = sat(dot(n, uSunDir) * 0.5 + 0.5);
+  vec3 starLight = uStarColor * (0.24 + 0.86 * grazing) * radialFall * uStarPower;
+  vec3 col = alb * (starLight + uSunColor * keyDiff * 0.18 + fillLight(n));
+
+  // Sunlit specular glint on habitable seas and inner solar mirrors.
+  vec3 Hs = normalize(Ls + v);
+  float seaSpec = pow(sat(dot(n, Hs)), 32.0) * (1.0 - land) * (1.0 - outerFrost) * (1.0 - cover) * uWater;
+  col += uStarColor * seaSpec * 0.48 * grazing * uStarPower;
+  // Blend cloud deck.
+  vec3 cloudLit = uC5 * (starLight * 0.92 + uSunColor * keyDiff * 0.28 + fillLight(n));
+  col = mix(col, cloudLit, cover * 0.84);
+
+  // Blend gilded astrolabe ribs & glowing tier conduits.
+  if (metalMask > 0.01) {
+    vec3 ribCol = frameLit(uFrame * 1.15, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
+    ribCol += uFrame * uStarColor * uStarPower * (0.25 + 0.65 * grazing) * radialFall;
+    if (uPrism > 0.5 && rn < 0.22) ribCol += uSheen * (0.25 + 0.5 * pow(sat(dot(n, Hs)), 16.0));
+    col = mix(col, ribCol, metalMask);
+    float conduit = (aaLines(ribU, 0.008) + tierRing * 0.85) * uLights;
+    col += uGlow * conduit * 0.95;
+  }
+
+  // Luminous metropolis arcs along habitable coasts when grazing twilight falls over this face.
+  float dusk = 1.0 - smoothstep(-0.02, 0.38, starDot);
+  if (uCities > 0.0 && dusk > 0.05) {
+    float coast = (1.0 - smoothstep(0.0, 0.07, abs(hZone - sea))) * beltMask;
+    float cluster = smoothstep(0.15, 0.72, snoise(Q * 2.8 + 4.0));
+    float dots = pow(max(snoise(Q * 24.0), 0.0), 2.2);
+    float city = (coast * 0.7 + land * cluster * dots) * (1.0 - cover * 0.7) * (1.0 - metalMask) * uCities * uLights * beltMask;
+    col += vec3(1.0, 0.74, 0.38) * city * (0.25 + 0.95 * dusk) * 2.4;
+  }
+
+  // Thin sapphire atmospheric sheen over the habitable belt.
+  float grazeV = 1.0 - sat(dot(n, v));
+  col += vec3(0.34, 0.66, 1.0) * pow(grazeV, 3.0) * 0.24 * beltMask * uWater * uStarPower;
+  col += uGlow * vFlash * 1.8;
+  gl_FragColor = vec4(col, 1.0);
+}
+`;

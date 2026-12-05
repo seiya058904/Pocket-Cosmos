@@ -13,7 +13,7 @@ await run('sweep-all', opts, async ({ browser, url, out, report }) => {
   const grades = (opts.grades ?? '0,1,2,3,4').split(',').map(Number);
   const reveals = (opts.reveals ?? '0.15,0.5,1').split(',').map(Number);
   report.result = { viewport, renderer: await identity(page), expectedCount: archetypes.length * seeds.length * grades.length * reveals.length, rows: [] };
-  if (all.length !== 23) report.issues.push({ kind: 'catalogue', text: `Expected 23 archetypes; found ${all.length}` });
+  if (all.length !== 28) report.issues.push({ kind: 'catalogue', text: `Expected 28 archetypes; found ${all.length}` });
   await page.evaluate(() => { window.__lab.stage.manualFrames = true; });
   for (const archetype of archetypes) for (const seed of seeds) for (const grade of grades) {
     await page.evaluate(async ({ archetype, seed, grade }) => {

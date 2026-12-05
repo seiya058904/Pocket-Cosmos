@@ -1,8 +1,9 @@
 import type { ArchetypeDef, FamilyModule, TraitDef } from '../../cosmos/archetypes';
 import type { BodySpec, Grade } from '../../cosmos/spec';
+import { AldersonView } from './AldersonView';
 import { DysonView } from './DysonView';
 import { RingworldView } from './RingworldView';
-import { buildDyson, buildRingworld, measureStructure, type StructureRender } from './params';
+import { buildAlderson, buildDyson, buildRingworld, measureStructure, type StructureRender } from './params';
 
 /*
  * Megastructures (civilisation stage 6): Dyson structures and ringworlds around a composed star.
@@ -34,6 +35,18 @@ const archetypes: ArchetypeDef[] = [
       return { render: { structure: render } as Record<string, unknown>, traits: [...traits], civ: 6 };
     },
   },
+  {
+    id: 'alderson',
+    family: 'structure',
+    name: '恒星巨盘',
+    nameEn: 'Alderson Disc',
+    blurb: '以恒星为轴心的巨型星盘，内炽漠、中绿洲、外霜原，中央恒星随盘轴缓缓起伏。',
+    gradeWeights: [0, 0, 0.8, 2.8, 4],
+    build(seed: number, grade: Grade) {
+      const { render, traits } = buildAlderson(seed, grade);
+      return { render: { structure: render } as Record<string, unknown>, traits: [...traits], civ: 6 };
+    },
+  },
 ];
 
 const traits: TraitDef[] = [
@@ -58,7 +71,9 @@ const family: FamilyModule = {
   traits,
   createView(spec, opts) {
     const r = renderOf(spec);
-    return r.kind === 'dyson' ? new DysonView(r, spec.traits, opts) : new RingworldView(r, spec.traits, opts);
+    if (r.kind === 'dyson') return new DysonView(r, spec.traits, opts);
+    if (r.kind === 'alderson') return new AldersonView(r, spec.traits, opts);
+    return new RingworldView(r, spec.traits, opts);
   },
   async measure(spec) {
     return measureStructure(renderOf(spec));

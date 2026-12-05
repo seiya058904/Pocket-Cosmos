@@ -23,6 +23,7 @@ const archetypes: ArchetypeDef[] = [
   giantArchetype('icegiant', '冰巨星', 'Ice Giant', '青蓝色的甲烷高空雾霭，深处藏着幽暗的风暴。', [4, 4, 3, 2, 1]),
   giantArchetype('exoticgiant', '瑰丽巨星', 'Exotic Giant', '宝石般的云带，极光与雷暴在夜面闪烁。', [0, 1, 2, 3, 3]),
   giantArchetype('hotjupiter', '热木星', 'Hot Jupiter', '紧贴恒星的灼热巨星，夜面透出熔炉般的红光。', [2, 3, 3, 2, 1]),
+  giantArchetype('roguegiant', '流浪巨星', 'Rogue Giant', '独行于星际深暗的流浪气态巨行星，靠内部余热与极光点亮自身。', [0, 1, 2, 3, 3]),
 ];
 
 const traits: TraitDef[] = [

@@ -610,7 +610,7 @@ export abstract class StructureBase implements BodyView {
     this.root.updateMatrixWorld(true);
     const e = this.frame.matrixWorld.elements;
     this.u.uScale.value = Math.hypot(e[0], e[1], e[2]);
-    this.u.uStarPos.value.setFromMatrixPosition(this.frame.matrixWorld);
+    this.u.uStarPos.value.setFromMatrixPosition(this.star.root.matrixWorld);
     this.star.update(time, dt, camera);
   }
 

@@ -4,7 +4,7 @@ import type { BodySpec } from '../../cosmos/spec';
 import { measureTerrestrial, planetParamsOf } from './measure';
 import { TerrestrialView } from './TerrestrialView';
 import { TERRESTRIAL_TRAITS } from './traits';
-import { buildBarren, buildCrystal, buildDesert, buildEcumenopolis, buildGlacier, buildLava, buildOcean, buildVerdant, buildXeno } from './worlds';
+import { buildBarren, buildCrystal, buildDesert, buildEcumenopolis, buildEyeball, buildGlacier, buildLava, buildOcean, buildVerdant, buildXeno } from './worlds';
 
 /*
  * Terrestrial family: nine archetypes with sub-variants (see worlds.ts). `render` is
@@ -92,6 +92,15 @@ const archetypes: ArchetypeDef[] = [
     blurb: '城市覆盖整颗星球，夜面灯火如织',
     gradeWeights: [0, 0, 1, 2, 3],
     build: buildEcumenopolis,
+  },
+  {
+    id: 'eyeball',
+    family: 'terrestrial',
+    name: '潮汐锁星',
+    nameEn: 'Eyeball World',
+    blurb: '一面永昼灼热、一面永夜冰封，晨昏环带绽放生机',
+    gradeWeights: [1, 2, 3, 3, 2],
+    build: buildEyeball,
   },
 ];
 

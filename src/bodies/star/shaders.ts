@@ -633,3 +633,72 @@ void main() {
   #include <colorspace_fragment>
 }
 `;
+
+/** Coriolis-curved Roche-lobe mass-transfer plasma stream connecting a binary star pair. */
+export const STREAM_VERT = /* glsl */ `
+attribute float aS;
+attribute float aSide;
+attribute float aStrand;
+uniform vec3 uP0;
+uniform vec3 uP1;
+uniform vec3 uP2;
+uniform float uWidth;
+uniform float uTime;
+uniform float uGrow;
+centroid varying vec2 vUv;
+flat varying float vStrand;
+vec3 bezier(float t) {
+  float u = 1.0 - t;
+  return u * u * uP0 + 2.0 * u * t * uP1 + t * t * uP2;
+}
+void main() {
+  float s = aS * uGrow;
+  vec3 p = bezier(s);
+  vec3 p2 = bezier(min(s + 0.015, 1.0));
+  vec3 T = normalize(p2 - p + vec3(1e-5));
+  vec3 spreadDir = normalize(cross(T, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 1e-4, 0.0));
+  float arch = sin(3.14159265 * aS);
+  float flutter = sin(uTime * 1.4 - aS * 9.0 + aStrand * 5.0) * 0.016 * arch;
+  p += spreadDir * (aStrand * uWidth * 0.72 * arch + flutter) + vec3(0.0, sin(aS * 6.283 + aStrand * 4.0) * uWidth * 0.25 * arch, 0.0);
+  vec4 wp = modelMatrix * vec4(p, 1.0);
+  vec3 Tw = normalize(mat3(modelMatrix) * T + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - wp.xyz);
+  vec3 sideW = normalize(cross(Tw, V) + vec3(1e-6));
+  float scale = length(modelMatrix[0].xyz);
+  float w = uWidth * scale * (0.45 + 0.55 * arch) * (1.0 - 0.35 * aS);
+  wp.xyz += sideW * aSide * w;
+  vUv = vec2(aS, aSide);
+  vStrand = aStrand;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const STREAM_FRAG = /* glsl */ `
+${NOISE_GLSL}
+uniform vec3 uColA;
+uniform vec3 uColB;
+uniform float uAmt;
+uniform float uTime;
+centroid varying vec2 vUv;
+flat varying float vStrand;
+void main() {
+  if (uAmt <= 0.001) discard;
+  float s = clamp(vUv.x, 0.0, 1.0);
+  float v = clamp(vUv.y, -1.0, 1.0);
+  float prof = exp(-v * v * 2.6);
+  float core = exp(-v * v * 9.5);
+  // Plasma packets accelerate as they fall down the gravitational well toward the accretor.
+  float flow = s * 4.5 - uTime * 0.95;
+  float n1 = 0.5 + 0.5 * snoise(vec3(flow, v * 2.2, vStrand * 9.3));
+  float n2 = 0.5 + 0.5 * snoise(vec3(flow * 2.8, vStrand * 4.1, v * 1.4));
+  float streak = smoothstep(0.18, 0.92, n1 * 0.65 + n2 * 0.55);
+  float ends = smoothstep(0.0, 0.08, s) * smoothstep(0.0, 0.06, 1.0 - s);
+  float hotSpot = exp(-pow((1.0 - s) / 0.14, 2.0)) * 1.65;
+  vec3 col = mix(uColA, uColB, smoothstep(0.15, 0.95, s));
+  col = mix(col, vec3(1.0, 0.97, 0.92), clamp(core * 0.55 + hotSpot * 0.45, 0.0, 1.0));
+  float a = prof * (0.28 + 0.92 * streak + hotSpot) * ends * uAmt;
+  gl_FragColor = vec4(col * a, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;

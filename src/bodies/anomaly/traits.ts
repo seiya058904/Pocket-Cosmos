@@ -24,4 +24,8 @@ export const ANOMALY_TRAITS: readonly TraitDef[] = [
   { id: 'hh_jets', name: '原星喷流', desc: '新生恒星两极射出细长的喷流', valueMul: 1.18, topic: 'trait' },
   { id: 'wind_cavity', name: '星风空腔', desc: '星风在云心吹出一个发光的空腔', valueMul: 1.15, topic: 'trait' },
   { id: 'reflection', name: '反射星云', desc: '尘埃反射星光，泛着幽蓝', valueMul: 1.12, topic: 'trait' },
+  // protoplanetary disc
+  { id: 'protoplanets', name: '原行星胚胎', desc: '炽热的幼年行星正在清扫出的环缝中吸积成长', valueMul: 1.24, topic: 'trait' },
+  { id: 'alma_gaps', name: '尘埃环缝', desc: '引力共振在尘埃盘上刻出锐利的同心暗缝', valueMul: 1.16, topic: 'trait' },
+  { id: 'spiral_wake', name: '旋臂尾迹', desc: '引力扰动在盘面卷出优美的螺旋密度波', valueMul: 1.2, topic: 'energy' },
 ];

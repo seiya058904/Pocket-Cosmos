@@ -147,7 +147,39 @@ export interface NebulaParams {
   radiusLy: number;
 }
 
-export type AnomalyParams = BlackHoleParams | ShatteredParams | NebulaParams;
+export interface ProtoDiscGap {
+  r: number;
+  width: number;
+  phase: number;
+  speed: number;
+  planetSize: number;
+}
+
+export interface ProtoDiscParams {
+  kind: 'protodisc';
+  variant: 'alma_rings' | 'spiral_arms' | 'bipolar_birth';
+  starTemp: number;
+  starColor: Vec3;
+  dustA: Vec3;
+  dustB: Vec3;
+  jetColor: Vec3;
+  discIn: number;
+  discOut: number;
+  flare: number;
+  tiltX: number;
+  tiltZ: number;
+  spiralArms: number;
+  gapCount: number;
+  gaps: ProtoDiscGap[];
+  jetStrength: number;
+  jetLen: number;
+  brightness: number;
+  noise: Vec3;
+  massSolar: number;
+  radiusAu: number;
+}
+
+export type AnomalyParams = BlackHoleParams | ShatteredParams | NebulaParams | ProtoDiscParams;
 
 // ------------------------------------------------------------------------------------------------
 // helpers
@@ -512,6 +544,72 @@ export function buildNebula(seed: number, grade: Grade): BuiltBody {
     jets,
     massSolar: Math.round(10 ** rng.range(2.2, 4.2)),
     radiusLy: round(rng.range(0.6, 3.5), 2),
+  };
+  return { render: params as unknown as Record<string, unknown>, traits, civ: 0 };
+}
+
+const PROTODISC_PALETTES: Record<ProtoDiscParams['variant'], { star: number; a: number; b: number; jet: number }> = {
+  alma_rings: { star: 0xffe8c2, a: 0xffa652, b: 0x7c2d1e, jet: 0x86c8ff },
+  spiral_arms: { star: 0xd8ecff, a: 0xf0c27a, b: 0x4e3a78, jet: 0xa4b8ff },
+  bipolar_birth: { star: 0xe6f2ff, a: 0xff9258, b: 0x5c2440, jet: 0x6ce8ff },
+};
+
+export function buildProtoDisc(seed: number, grade: Grade): BuiltBody {
+  const rng = new Rng(mixSeed(seed, 0x970d15));
+  const traits = pickTraits(rng, Math.max(1, traitBudget(rng, grade)), [
+    ['protoplanets', 3.4],
+    ['spiral_wake', 2.4],
+    ['hh_jets', 2.2],
+    ['alma_gaps', 2.6],
+  ]);
+  const has = (id: string) => traits.includes(id);
+  const variant = weighted(rng, [
+    ['alma_rings', 3.5],
+    ['spiral_arms', 2.5],
+    ['bipolar_birth', grade >= 3 ? 2.6 : 1.4],
+  ] as const);
+  const pal = PROTODISC_PALETTES[variant];
+
+  const discIn = round(rng.range(0.18, 0.24));
+  const discOut = round(rng.range(1.16, 1.32));
+  const gapCount = variant === 'alma_rings' ? 3 : variant === 'spiral_arms' ? 1 : 2;
+  const gaps: ProtoDiscGap[] = [];
+  for (let i = 0; i < gapCount; i++) {
+    const frac = (i + 0.55) / (gapCount + 0.35);
+    const r = round(discIn + (discOut - discIn) * (0.24 + frac * 0.62));
+    gaps.push({
+      r,
+      width: round(variant === 'alma_rings' ? rng.range(0.055, 0.085) : rng.range(0.045, 0.072)),
+      phase: round(rng.range(0, Math.PI * 2)),
+      speed: round(0.42 / Math.pow(r, 1.35)),
+      planetSize: round((has('protoplanets') ? 1.25 : 0.92) * rng.range(0.028, 0.044)),
+    });
+  }
+  const spiralArms = variant === 'spiral_arms' ? 2 : has('spiral_wake') ? 3 : 0;
+  const jetStrength = variant === 'bipolar_birth' ? round(rng.range(0.92, 1.25)) : has('hh_jets') ? round(rng.range(0.45, 0.72)) : 0;
+
+  const params: ProtoDiscParams = {
+    kind: 'protodisc',
+    variant,
+    starTemp: Math.round(variant === 'alma_rings' ? rng.range(4200, 5600) : rng.range(6200, 9400)),
+    starColor: rv(srgb(pal.star)),
+    dustA: rv(srgb(pal.a)),
+    dustB: rv(srgb(pal.b)),
+    jetColor: rv(srgb(pal.jet)),
+    discIn,
+    discOut,
+    flare: round(rng.range(0.12, 0.18)),
+    tiltX: round(rng.range(0.54, 0.86) * (rng.chance(0.5) ? 1 : -1)),
+    tiltZ: round(rng.range(-0.32, 0.32)),
+    spiralArms,
+    gapCount,
+    gaps,
+    jetStrength,
+    jetLen: round(rng.range(1.22, 1.38)),
+    brightness: round(rng.range(0.95, 1.18) * (grade >= 4 ? 1.1 : 1)),
+    noise: rv([rng.range(0, 1), rng.range(0, 1), rng.range(0, 1)]),
+    massSolar: round(rng.range(0.8, 3.4), 2),
+    radiusAu: Math.round(rng.range(65, 240)),
   };
   return { render: params as unknown as Record<string, unknown>, traits, civ: 0 };
 }

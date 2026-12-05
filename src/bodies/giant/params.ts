@@ -9,7 +9,7 @@ import type { BodyFeatures } from '../../cosmos/features';
 import { emptyFeatures } from '../../cosmos/features';
 import type { Grade } from '../../cosmos/spec';
 
-export type GiantKind = 'jovian' | 'icegiant' | 'exoticgiant' | 'hotjupiter';
+export type GiantKind = 'jovian' | 'icegiant' | 'exoticgiant' | 'hotjupiter' | 'roguegiant';
 
 export interface GiantStorm {
   /** Latitude / longitude of the centre, degrees. */
@@ -127,6 +127,9 @@ export interface GiantRender {
   polarCapColor?: string;
   companionClouds?: GiantStorm[];
   cloudRelief?: number;
+  /** Rogue giants: self-luminous interstellar wanderer mode (0..1) and structural variant. */
+  rogue?: number;
+  variant?: 'ember_drift' | 'aurora_crown' | 'brown_dwarf';
 }
 
 interface Palette {
@@ -184,6 +187,15 @@ const HOT: Palette[] = [
   { light: ['#7a625c', '#8a7064', '#6c5852'], dark: ['#32242a', '#40282e', '#4e3230', '#241a1e'], polar: '#1a1214', haze: '#ff8a70', spot: '#120a0c', festoon: '#b89888', ring: ['#000000', '#000000'], night: '#ff2a1a', escape: '#ff8ab0' },
   { light: ['#c8b49a', '#d0c0a8', '#b8a48c'], dark: ['#7a6a5a', '#5c4c44', '#8a7460', '#483a34'], polar: '#322a28', haze: '#ffc090', spot: '#241c1a', festoon: '#e4d4c0', ring: ['#000000', '#000000'], night: '#ff6a20', escape: '#9ad0ff' },
 ];
+const ROGUE: Palette[] = [
+  { light: ['#342d46', '#45385c', '#2b263d'], dark: ['#141020', '#1d152a', '#261830', '#120c1a'], polar: '#1a1a34', haze: '#7e98ff', spot: '#ff6a3a', festoon: '#8aa4ff', ring: ['#90a4c8', '#44506a'], aurora: ['#4affd0', '#b87aff'], night: '#ff4824' },
+  { light: ['#28364c', '#364662', '#202b40'], dark: ['#0e1526', '#151e34', '#1d253d', '#0b101e'], polar: '#13233c', haze: '#6cd8ff', spot: '#5af0d8', festoon: '#9be8ff', ring: ['#a6c8e0', '#405a74'], aurora: ['#54ffd8', '#8a7eff'], night: '#d83878' },
+  { light: ['#4a2838', '#5c3244', '#3a2030'], dark: ['#1c0e18', '#28121f', '#341624', '#140910'], polar: '#241222', haze: '#d882ff', spot: '#ffb25a', festoon: '#f09ac8', ring: ['#c89ab8', '#5a3a52'], aurora: ['#7dffea', '#ff68c8'], night: '#ff5228' },
+];
+const ROGUE_RARE: Palette[] = [
+  { light: ['#24223c', '#342c54', '#1e1c34'], dark: ['#0b0a18', '#16122c', '#201638', '#090814'], polar: '#151434', haze: '#6ef2ff', spot: '#ff7048', festoon: '#a8e6ff', ring: ['#c8e4ff', '#4c5c88'], aurora: ['#4effd4', '#ff70e0'], night: '#ff3658' },
+  { light: ['#3e2234', '#502840', '#321c2c'], dark: ['#140912', '#220e1b', '#2c1120', '#10070e'], polar: '#1e0e1e', haze: '#ff96c8', spot: '#ffd070', festoon: '#ffc0dc', ring: ['#e4b8d0', '#603850'], aurora: ['#76ffe8', '#ff9268'], night: '#ff6420' },
+];
 
 const ROCKY_MOONS = ['#9a8f86', '#b5a58f', '#8a7d70', '#c8b89a', '#d8c070', '#a89888'];
 const ICY_MOONS = ['#d8e4ec', '#c8d8e0', '#e8eef2', '#d0dce8'];
@@ -213,6 +225,7 @@ const CANDIDATES: Record<GiantKind, [GiantTrait, number, Grade][]> = {
   icegiant: [['rings', 2.5, 0], ['darkspot', 3, 0], ['moons', 2, 0], ['tilted', 2, 0], ['cirrus', 2.2, 0], ['aurora', 1.2, 2], ['grandrings', 0.8, 3]],
   exoticgiant: [['aurora', 3, 0], ['lightning', 2.6, 0], ['rings', 2.2, 0], ['grandrings', 1.6, 2], ['stormeye', 2.4, 0], ['hexagon', 1.6, 2], ['moons', 1.4, 0], ['ovals', 1, 0]],
   hotjupiter: [['escape', 4, 0], ['hotspot', 3, 0], ['greatspot', 1.2, 1], ['lightning', 1, 1], ['aurora', 1, 2]],
+  roguegiant: [['aurora', 3.4, 0], ['lightning', 3, 0], ['stormeye', 2.2, 0], ['rings', 2.0, 0], ['moons', 1.8, 0], ['hexagon', 1.4, 2], ['grandrings', 1.2, 3]],
 };
 
 function pickTraits(rng: Rng, kind: GiantKind, grade: Grade): GiantTrait[] {
@@ -244,7 +257,7 @@ function pickTraits(rng: Rng, kind: GiantKind, grade: Grade): GiantTrait[] {
   return out;
 }
 
-const SALT: Record<GiantKind, number> = { jovian: 0x10a1, icegiant: 0x1ce6, exoticgiant: 0xe707, hotjupiter: 0x4077 };
+const SALT: Record<GiantKind, number> = { jovian: 0x10a1, icegiant: 0x1ce6, exoticgiant: 0xe707, hotjupiter: 0x4077, roguegiant: 0x706e };
 
 function logRange(rng: Rng, a: number, b: number): number {
   return Math.exp(rng.range(Math.log(a), Math.log(b)));
@@ -261,6 +274,7 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     icegiant: [ICE, ICE_RARE],
     exoticgiant: [EXOTIC, EXOTIC_RARE],
     hotjupiter: [HOT, HOT],
+    roguegiant: [ROGUE, ROGUE_RARE],
   };
   const [common, special] = pools[kind];
   const pal = rng.pick(rare ? special : common);
@@ -269,6 +283,7 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
   const ice = kind === 'icegiant';
   const hot = kind === 'hotjupiter';
   const exotic = kind === 'exoticgiant';
+  const rogue = kind === 'roguegiant';
 
   const r: GiantRender = {
     kind,
@@ -292,29 +307,29 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     tilt: ice ? rng.range(14, 32) : rng.range(8, 26),
     tiltAz: rng.range(-35, 35),
     haze: pal.haze,
-    hazeAmt: ice ? rng.range(0.55, 0.8) : hot ? rng.range(0.35, 0.5) : rng.range(0.25, 0.4),
-    limbDark: ice ? 0.35 : 0.55,
-    terminator: hot ? '#ff7a40' : ice ? '#7ab8d8' : exotic ? '#ff9a9a' : '#e89a6a',
+    hazeAmt: ice ? rng.range(0.55, 0.8) : rogue ? rng.range(0.55, 0.85) : hot ? rng.range(0.35, 0.5) : rng.range(0.25, 0.4),
+    limbDark: ice ? 0.35 : rogue ? 0.45 : 0.55,
+    terminator: hot ? '#ff7a40' : rogue ? '#9e70ff' : ice ? '#7ab8d8' : exotic ? '#ff9a9a' : '#e89a6a',
     festoons: kind === 'jovian' ? rng.range(0.4, 0.8) : 0,
     festoonColor: pal.festoon,
     cirrus: 0,
     storms: [],
     hexagon: 0,
     hexColor: pal.dark[pal.dark.length - 1],
-    aurora: 0,
+    aurora: rogue ? rng.range(0.7, 1.0) : 0,
     auroraA: (pal.aurora ?? ['#7dffb0', '#ff7ad9'])[0],
     auroraB: (pal.aurora ?? ['#7dffb0', '#ff7ad9'])[1],
-    lightning: 0,
-    lightningColor: exotic ? '#d8e8ff' : '#e8f0ff',
+    lightning: rogue ? rng.range(0.7, 1.1) : 0,
+    lightningColor: rogue ? '#9ce8ff' : exotic ? '#d8e8ff' : '#e8f0ff',
     rings: null,
     moons: [],
-    thermal: hot ? rng.range(0.8, 1.1) : 0,
+    thermal: hot ? rng.range(0.8, 1.1) : rogue ? rng.range(1.05, 1.45) : 0,
     nightGlow: pal.night ?? '#ff3a12',
     hotspot: hot ? rng.range(18, 40) : 0,
     escape: 0,
     escapeColor: pal.escape ?? '#ffb47a',
     escapeLen: 0,
-    glow: hot ? '#ffb070' : ice ? '#bfefff' : exotic ? pal.light[0] : '#ffe2b8',
+    glow: hot ? '#ffb070' : rogue ? '#9a7eff' : ice ? '#bfefff' : exotic ? pal.light[0] : '#ffe2b8',
     radiusKm: 0,
     massEarths: 0,
     tempK: 0,
@@ -333,6 +348,10 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     r.radiusKm = Math.round(rng.range(45000, 96000));
     r.massEarths = Math.round(logRange(rng, 120, 2600));
     r.tempK = Math.round(rng.range(130, 420));
+  } else if (rogue) {
+    r.radiusKm = Math.round(rng.range(64000, 86000));
+    r.massEarths = Math.round(logRange(rng, 1400, 4200));
+    r.tempK = Math.round(rng.range(420, 1180));
   } else {
     r.radiusKm = Math.round(rng.range(76000, 138000));
     r.massEarths = Math.round(logRange(rng, 90, 950));
@@ -463,6 +482,25 @@ function addStructure(r: GiantRender, kind: GiantKind, seed: number, pal: Palett
         r.companionClouds.push({ lat, lon: xr.range(0, 360), size: xr.range(0.035, 0.05), aspect: xr.range(2.4, 3.2), twist: (lat > 0 ? -1 : 1) * xr.range(1.2, 1.8), kind: 0, color: '#f6fcff', drift: xr.range(-0.004, 0.004) });
       }
     }
+  } else if (kind === 'roguegiant') {
+    const v = xr.pick(['ember_drift', 'aurora_crown', 'brown_dwarf'] as const);
+    r.variant = v;
+    r.rogue = v === 'brown_dwarf' ? 1.0 : v === 'ember_drift' ? 0.92 : 0.85;
+    r.cloudRelief = 0.85;
+    r.turbulence *= 1.18;
+    if (v === 'aurora_crown') {
+      r.aurora = Math.max(r.aurora, xr.range(1.28, 1.55));
+      r.thermal = xr.range(0.75, 0.95);
+    } else if (v === 'brown_dwarf') {
+      r.massEarths = Math.round(logRange(xr, 4800, 14500));
+      r.tempK = Math.round(xr.range(1150, 1850));
+      r.thermal = xr.range(1.48, 1.82);
+      r.lightning = Math.max(r.lightning, 1.15);
+    } else {
+      r.thermal = xr.range(1.15, 1.38);
+      r.sheen = xr.range(0.22, 0.36);
+      r.sheenColor = pal.haze;
+    }
   }
 }
 
@@ -483,13 +521,14 @@ export function measureGiant(r: GiantRender): BodyFeatures {
   f.atmosphere = kind === 'icegiant' ? 0.85 : 1;
   f.clouds = Math.min(1, (kind === 'icegiant' ? 0.55 : kind === 'hotjupiter' ? 0.6 : 0.85) + r.cirrus * 0.2 + r.storms.length * 0.015);
   const massK = Math.min(1, Math.log10(Math.max(r.massEarths, 1)) / 3.5);
-  const base = kind === 'exoticgiant' ? 0.78 : kind === 'jovian' ? 0.66 : kind === 'icegiant' ? 0.5 : 0.42;
+  const base = kind === 'exoticgiant' ? 0.78 : kind === 'roguegiant' ? 0.72 : kind === 'jovian' ? 0.66 : kind === 'icegiant' ? 0.5 : 0.42;
   f.gasReserve = Math.min(1, base + 0.25 * massK);
   f.iceFraction = kind === 'icegiant' ? 0.6 : 0;
   f.rings = r.rings ? Math.min(1, r.rings.opacity * (0.45 + 0.55 * Math.min(1, (r.rings.outer - r.rings.inner) / 1.1))) : 0;
   f.moons = r.moons.length;
-  f.exotic = Math.min(1, (kind === 'exoticgiant' ? 0.42 : kind === 'hotjupiter' ? 0.18 : 0.06) + r.aurora * 0.12 + r.lightning * 0.08 + r.hexagon * 0.15 + r.escape * 0.1);
-  f.volcanism = kind === 'hotjupiter' ? 0.25 * r.thermal : 0;
+  f.exotic = Math.min(1, (kind === 'exoticgiant' ? 0.42 : kind === 'roguegiant' ? 0.48 : kind === 'hotjupiter' ? 0.18 : 0.06) + r.aurora * 0.12 + r.lightning * 0.08 + r.hexagon * 0.15 + r.escape * 0.1);
+  f.volcanism = kind === 'hotjupiter' || kind === 'roguegiant' ? 0.25 * r.thermal : 0;
+  f.luminosity = kind === 'roguegiant' ? Math.round(r.thermal * (r.massEarths / 1000) * 1e-4 * 1e4) / 1e4 : 0;
   return f;
 }
 

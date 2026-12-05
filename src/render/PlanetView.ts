@@ -66,6 +66,7 @@ export interface SharedUniforms {
   uSnowLine: THREE.IUniform<number>;
   uSeedOffset: THREE.IUniform<THREE.Vector3>;
   uLightsOn: THREE.IUniform<number>;
+  uTidalLock: THREE.IUniform<number>;
   uCloudRadius: THREE.IUniform<number>;
   uCloudInvMatrix: THREE.IUniform<THREE.Matrix4>;
   uCloudCoverage: THREE.IUniform<number>;
@@ -119,6 +120,7 @@ function createSharedUniforms(): SharedUniforms {
     uSnowLine: { value: 0.12 },
     uSeedOffset: { value: new THREE.Vector3() },
     uLightsOn: { value: 1 },
+    uTidalLock: { value: 0 },
     uCloudRadius: { value: 1.07 },
     uCloudInvMatrix: { value: new THREE.Matrix4() },
     uCloudCoverage: { value: 0.5 },
@@ -826,6 +828,7 @@ export class PlanetView {
     u.uTempOffset.value = p.temperature;
     u.uHumidOffset.value = p.humidity;
     u.uSnowLine.value = p.snowLine;
+    u.uTidalLock.value = p.tidalLock ?? 0;
     // Pocket Cosmos: large-scale shader patterns (city-light clusters, lava plates) follow the seed.
     const seedRng = new Rng(mixSeed(p.seed, 0x5eed0));
     u.uSeedOffset.value.set(seedRng.range(-60, 60), seedRng.range(-60, 60), seedRng.range(-60, 60));

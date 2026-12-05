@@ -1052,3 +1052,76 @@ export function buildEcumenopolis(seed: number, grade: Grade): BuiltBody {
   ]);
   return finish(c);
 }
+
+export function buildEyeball(seed: number, grade: Grade): BuiltBody {
+  const c = start('eyeball', seed, grade, 0xe7eba1);
+  const { p, rng } = c;
+  c.variant = pickVariant(c, [
+    ['sea_eye', 3],
+    ['hot_eye', 3],
+    ['frost_eye', 2, 2],
+  ]);
+  const v = c.variant;
+  shapeBySize(c, pickSize(rng, 2, 4, 3), 0.25);
+  const hue = v === 'hot_eye' ? rng.range(14, 38) : v === 'frost_eye' ? rng.range(175, 215) : rng.range(115, 158);
+  Object.assign(p, {
+    cSnow: '#e4f2ff',
+    cTundra: hsl(hue - 20, 0.16, 0.56),
+    cTaiga: hsl(hue - 6, 0.34, 0.30),
+    cForest: hsl(hue + 2, 0.48, 0.28),
+    cGrass: hsl(hue + 14, 0.46, 0.42),
+    cSavanna: hsl(34 + rng.normal(0, 8), 0.54, 0.52),
+    cDesert: hsl(22 + rng.normal(0, 8), 0.66, 0.56),
+    cJungle: hsl(hue - 8, 0.52, 0.22),
+    cRock: '#5e534c',
+    cSand: '#dfc092',
+    cShallow: v === 'hot_eye' ? '#36b5a8' : '#26c8d8',
+    cDeep: v === 'frost_eye' ? '#07224d' : '#0a2f6e',
+    cSky: v === 'hot_eye' ? '#e88b5a' : '#64a2ff',
+    cHaze: v === 'hot_eye' ? '#ffd2a8' : '#d8ecff',
+    cCloud: '#f8fbff',
+    tidalLock: v === 'sea_eye' ? 1 : v === 'hot_eye' ? 0.92 : 0.85,
+    spinSpeed: 0,
+    axialTilt: rng.range(2, 9),
+    seaLevel: v === 'sea_eye' ? rng.range(0.14, 0.26) : v === 'hot_eye' ? rng.range(-0.18, -0.04) : rng.range(0.02, 0.12),
+    temperature: v === 'hot_eye' ? 0.08 : v === 'frost_eye' ? -0.14 : -0.02,
+    humidity: v === 'hot_eye' ? -0.05 : 0.12,
+    snowLine: v === 'frost_eye' ? 0.36 : 0.24,
+    glacialRelief: v === 'frost_eye' ? 0.72 : 0.42,
+    dunes: v === 'hot_eye' ? 0.82 : 0.15,
+    iceSpires: v === 'frost_eye' ? 0.65 : 0.2,
+    cloudCoverage: v === 'sea_eye' ? rng.range(0.48, 0.62) : rng.range(0.28, 0.44),
+    cloudStorms: v === 'sea_eye' ? 0.82 : 0.35,
+    greatStorm: v === 'sea_eye' ? 0.85 : 0.25,
+    cirrus: rng.range(0.25, 0.5),
+    atmoDensity: rng.range(0.95, 1.35),
+    haze: v === 'hot_eye' ? 0.52 : 0.3,
+    trees: v === 'hot_eye' ? 0.35 : 0.55,
+    rocks: 0.3,
+    aurora: rng.range(0.35, 0.7),
+    cAurora: v === 'hot_eye' ? '#ff7ad9' : '#40ffb8',
+  } as Partial<P>);
+  defaultMoons(c, 0.4);
+  applyCiv(
+    c,
+    rollCiv(c, [
+      [[0, 4], [1, 1]],
+      [[0, 3], [1, 2], [2, 1]],
+      [[0, 2], [1, 2], [2, 2], [3, 1]],
+      [[1, 1], [2, 2], [3, 2], [4, 1]],
+      [[2, 1], [3, 2], [4, 2], [5, 1]],
+    ]),
+  );
+  if (v === 'hot_eye') p.volcanism = Math.max(p.volcanism, 0.35);
+  rollTraits(c, [
+    ['aurora', 3],
+    ['cyclone', 2.5],
+    ['rings', 2],
+    ['reefs', 1.8],
+    ['biolume', 1.6],
+    ['iris_clouds', 1.5],
+    ['twin_moons', 1.4],
+    ['ruins', 1.4],
+  ]);
+  return finish(c);
+}

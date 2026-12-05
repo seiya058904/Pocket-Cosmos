@@ -5,7 +5,8 @@ import { BlackHoleView } from './BlackHoleView';
 import { measureAnomaly } from './measure';
 import { acquireNoise3D } from './noise3d';
 import { NebulaView } from './NebulaView';
-import { buildBlackHole, buildNebula, buildShattered, type AnomalyParams } from './params';
+import { buildBlackHole, buildNebula, buildProtoDisc, buildShattered, type AnomalyParams } from './params';
+import { ProtoDiscView } from './ProtoDiscView';
 import { ShatteredView } from './ShatteredView';
 import { ANOMALY_TRAITS } from './traits';
 
@@ -42,6 +43,15 @@ const archetypes: ArchetypeDef[] = [
     gradeWeights: [0, 0, 1, 3, 4],
     build: buildNebula,
   },
+  {
+    id: 'protodisc',
+    family: 'anomaly',
+    name: '原行星盘',
+    nameEn: 'Protoplanetary Disc',
+    blurb: '新生恒星周遭旋舞的尘埃巨盘，熔融原行星正沿清扫出的暗缝诞生。',
+    gradeWeights: [0, 0, 1.4, 3, 3.8],
+    build: buildProtoDisc,
+  },
 ];
 
 const family: FamilyModule = {
@@ -54,6 +64,7 @@ const family: FamilyModule = {
     if (p.kind === 'blackhole') return new BlackHoleView(p, o);
     if (p.kind === 'shattered') return new ShatteredView(p, o);
     if (p.kind === 'nebula') return new NebulaView(p, o);
+    if (p.kind === 'protodisc') return new ProtoDiscView(p, o);
     throw new Error(`unknown anomaly render kind in ${spec.archetype}`);
   },
   async measure(spec) {

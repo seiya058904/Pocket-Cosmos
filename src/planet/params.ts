@@ -154,6 +154,8 @@ export interface PlanetParams {
   iridescence: number;
   /** One giant cyclone in the cloud layer. */
   greatStorm: number;
+  /** Tidally locked eyeball-world climate (0 = normal latitude bands, 1 = axisymmetric subsolar climate). */
+  tidalLock?: number;
   /** Emissive accent: crystals' inner light, glowing flora, bioluminescence. */
   cGlow: string;
   /** Crystal colour (terrain facets and crystal props). */
@@ -324,6 +326,7 @@ export const DEFAULT_PARAMS: PlanetParams = {
   shoreGlow: 0,
   iridescence: 0,
   greatStorm: 0,
+  tidalLock: 0,
   cGlow: '#66ffe0',
   cCrystal: '#9fd8ff',
 };
@@ -400,6 +403,7 @@ export const RANGES: Record<NumericKeys, [number, number]> = {
   shoreGlow: [0, 1],
   iridescence: [0, 1],
   greatStorm: [0, 1],
+  tidalLock: [0, 1],
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;

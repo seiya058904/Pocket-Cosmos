@@ -67,6 +67,11 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
     core: '都du 城cheng 阙que 京jing 廷ting 衢qu 楼lou 阁ge 宸chen 坊fang 晖hui 垣yuan 枢shu 塔ta 庭ting 寰huan 央yang',
     tail: '城cheng 都du 宫gong 境jing 港gang',
   },
+  eyeball: {
+    head: '晨chen 暮mu 瞳tong 曦xi 霜shuang 曜yao 昼zhou 冥ming 映ying 衡heng 半ban 极ji 晓xiao 昏hun 寒han 炽chi',
+    core: '瞳tong 环huan 暮mu 晓xiao 境jing 洲zhou 渊yuan 曜yao 霜shuang 衡heng 界jie 眸mou 泽ze 汐xi',
+    tail: '星xing 境jing 洲zhou 环huan',
+  },
   // giants
   jovian: {
     head: '苍cang 浩hao 鸿hong 弥mi 巨ju 太tai 玄xuan 雄xiong 坤kun 洪hong 宏hong 沧cang 瀚han 擎qing',
@@ -87,6 +92,11 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
     head: '炽chi 焚fen 灼zhuo 赫he 曦xi 煊xuan 焕huan 烈lie 赤chi 绛jiang 煌huang 金jin 熔rong',
     core: '炽chi 焚fen 灼zhuo 曦xi 煊xuan 焕huan 炎yan 曜yao 晖hui 燎liao 煌huang 熙xi 燧sui',
     tail: '星xing 宫gong 域yu',
+  },
+  roguegiant: {
+    head: '孤gu 游you 冥ming 玄xuan 幽you 暗an 寂ji 远yuan 寒han 夜ye 漂piao 漫man 邃sui 墨mo',
+    core: '行xing 客ke 影ying 烬jin 澜lan 涡wo 魄po 烛zhu 渊yuan 霄xiao 岚lan 辉hui',
+    tail: '星xing 域yu 客ke',
   },
   // stars
   reddwarf: {
@@ -114,6 +124,11 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
     core: '律lü 磬qing 弦xian 钟zhong 鸣ming 琴qin 籁lai 韵yun 铎duo 笙sheng 筝zheng',
     tail: '星xing 宿xiu 辰chen',
   },
+  binary: {
+    head: '双shuang 联lian 交jiao 共gong 映ying 旋xuan 伴ban 织zhi 连lian 并bing 曜yao 曦xi',
+    core: '璧bi 曜yao 辉hui 弦xian 舞wu 辰chen 镜jing 宿xiu 枢shu 衡heng 焰yan 桥qiao',
+    tail: '星xing 宿xiu 仪yi',
+  },
   // megastructures
   dyson: {
     head: '穹qiong 天tian 太tai 玄xuan 永yong 恒heng 大da 极ji 星xing 日ri',
@@ -124,6 +139,11 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
     head: '环huan 天tian 玉yu 金jin 长chang 永yong 星xing 太tai',
     core: '环huan 轮lun 冕mian 镯zhuo 璧bi 珏jue 弧hu 舆yu',
     tail: '城cheng 宫gong 境jing',
+  },
+  alderson: {
+    head: '星xing 天tian 玉yu 金jin 璇xuan 浑hun 太tai 寰huan 永yong 辰chen',
+    core: '盘pan 仪yi 晷gui 舆yu 衡heng 玑ji 轮lun 庭ting 洲zhou 镜jing',
+    tail: '盘pan 仪yi 境jing 庭ting',
   },
   // anomalies
   blackhole: {
@@ -141,15 +161,20 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
     core: '云yun 雾wu 霭ai 岚lan 梦meng 萌meng 蕴yun 霓ni 纱sha 絮xu',
     tail: '境jing 域yu 海hai',
   },
+  protodisc: {
+    head: '初chu 创chuang 启qi 萌meng 晨chen 尘chen 曦xi 育yu 溯su 源yuan 鸿hong 胎tai',
+    core: '盘pan 涡wo 尘chen 环huan 澜lan 烬jin 胚pei 弦xian 轮lun 汐xi',
+    tail: '盘pan 域yu 涡wo',
+  },
 };
 
 /** Themes used when an archetype has none of its own (new archetypes land before their names). */
 const FAMILY_THEMES: Record<BodyFamily, readonly string[]> = {
-  terrestrial: ['verdant', 'ocean', 'glacier', 'lava', 'desert', 'crystal', 'barren', 'xeno', 'ecumenopolis'],
-  giant: ['jovian', 'icegiant', 'exoticgiant', 'hotjupiter'],
-  star: ['reddwarf', 'yellowdwarf', 'bluegiant', 'whitedwarf', 'pulsar'],
-  structure: ['dyson', 'ringworld'],
-  anomaly: ['blackhole', 'shattered', 'nebula'],
+  terrestrial: ['verdant', 'ocean', 'glacier', 'lava', 'desert', 'crystal', 'barren', 'xeno', 'ecumenopolis', 'eyeball'],
+  giant: ['jovian', 'icegiant', 'exoticgiant', 'hotjupiter', 'roguegiant'],
+  star: ['reddwarf', 'yellowdwarf', 'bluegiant', 'whitedwarf', 'pulsar', 'binary'],
+  structure: ['dyson', 'ringworld', 'alderson'],
+  anomaly: ['blackhole', 'shattered', 'nebula', 'protodisc'],
 };
 
 interface Theme {
