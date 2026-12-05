@@ -85,10 +85,10 @@ float discGas(float ang, float x, float lr, float dk) {
     float w = 1.0 - abs(2.0 * ph - 1.0);
     float a = ang - omega * (ph * LAYER_T) + float(j) * 2.1;
     vec3 q = vec3(cos(a) * 0.3, sin(a) * 0.3, lr * 1.5) + uNoiseOff + float(j) * vec3(0.37, 0.11, 0.53);
-    float s = 0.66 * tnoise(q) + 0.34 * tnoise(q * vec3(2.1, 2.1, 3.4) + 0.29);
+    float s = 0.62 * tnoise(q) + 0.38 * tnoise(q * vec3(2.2, 2.2, 3.8) + 0.29);
 #if DETAIL
-    // Close-ups: a fine, strongly sheared octave, only while it is larger than a pixel.
-    if (dk > 0.01) s += dk * 0.42 * (tnoise(q * vec3(9.0, 9.0, 14.0) + 0.61) - 0.5);
+    // Close-ups: fine sheared magnetorotational plasma streaks, faded smoothly before aliasing.
+    if (dk > 0.01) s += dk * 0.48 * (tnoise(q * vec3(8.5, 8.5, 16.0) + 0.61) - 0.5);
 #endif
     n += w * s;
   }
@@ -472,16 +472,24 @@ void main() {
     }
     alpha = 1.0 - T * (1.0 - w);
 #if GALAXY
-    // A background galaxy through the point-lens equation: β = θ − θE² θ / |θ|².
+    // Background galaxy lensed into organic broken arcs (shear + off-axis offset avoids a clinical 1px ring).
     float th2 = max(dot(q0, q0), 1e-6);
     vec3 beta3 = q0 - q0 * (uGalaxy.z * uGalaxy.z / th2);
-    vec2 bs = vec2(dot(beta3, uGalaxyU), dot(beta3, uGalaxyV)) - uGalaxy.xy;
-    vec2 be = vec2(bs.x, bs.y * 1.8);
+    vec2 bs = vec2(dot(beta3, uGalaxyU), dot(beta3, uGalaxyV)) - (uGalaxy.xy + vec2(0.06, -0.04) * uGalaxy.z);
+    vec2 be = vec2(bs.x, bs.y * 1.95);
     float gr = length(be) / max(uGalaxy.z, 1e-3);
-    float knots = 0.45 + 1.1 * tnoise(vec3(bs * 3.0 / max(uGalaxy.z, 1e-3), 0.41) + uNoiseOff);
-    float gal = (exp(-gr * gr * 900.0) * 1.1 + exp(-gr * 40.0) * 0.22) * knots;
+    float ga = atan(be.y, be.x);
+    float spiral = 0.55 + 0.45 * cos(2.0 * ga + gr * 18.0);
+    float knots = 0.42 + 1.05 * tnoise(vec3(bs * 3.2 / max(uGalaxy.z, 1e-3), 0.41) + uNoiseOff);
+    // Azimuthal break along the lens plane so arcs read as real galaxy images, not an artificial circle.
+    float lensAng = atan(dot(q0, uGalaxyV), dot(q0, uGalaxyU));
+    float arcMod = 0.32 + 0.68 * smoothstep(-0.35, 0.65, cos(lensAng * 2.0 + 0.9) + 0.35 * cos(lensAng * 3.0 - 0.4));
+    float coreBulge = exp(-gr * gr * 220.0) * 0.72;
+    float discArm = exp(-gr * 26.0) * (0.20 + 0.16 * spiral);
+    float gal = (coreBulge + discArm) * knots * arcMod;
+    vec3 galCol = mix(uGalaxyColor, mix(uGalaxyColor, vec3(0.68, 0.82, 1.0), 0.45), smoothstep(0.02, 0.14, gr));
     float edgeW = 1.0 - smoothstep(0.8, 0.98, b / uRb);
-    col += T * uGalaxyColor * gal * uGalaxy.w * edgeW * uLensW;
+    col += T * galCol * gal * uGalaxy.w * edgeW * uLensW;
 #endif
   }
   // Quasar glare: a broad glow from the blinding core.

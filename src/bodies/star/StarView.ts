@@ -90,23 +90,46 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
   const cool = new THREE.Color();
   if (kind === 'bluegiant') {
     const k = clamp01((colorTemp - 15000) / 17000);
-    cool.setRGB(0.05, 0.16, 0.95);
-    mid.setRGB(0.16 + 0.08 * k, 0.44 + 0.08 * k, 1.0);
-    hot.setRGB(0.62, 0.82, 1.0);
+    cool.setRGB(0.04, 0.14, 0.95);
+    mid.setRGB(0.15 + 0.08 * k, 0.44 + 0.09 * k, 1.0);
+    hot.setRGB(0.68, 0.86, 1.0);
+  } else if (kind === 'reddwarf') {
+    // Deep brooding crimson-ember palette calibrated for ACES so red dwarfs stay ruby-red, not orange.
+    const k = clamp01((colorTemp - 2000) / 1200);
+    cool.setRGB(0.32, 0.015, 0.008);
+    mid.setRGB(0.88, 0.085 + 0.055 * k, 0.015);
+    hot.setRGB(1.0, 0.42 + 0.10 * k, 0.11 + 0.05 * k);
   } else {
     tinted(colorTemp * 0.72, sat * 1.15, cool);
     tinted(colorTemp, sat, mid);
-    tinted(colorTemp * 1.12, sat * 0.85, hot).lerp(WHITE, 0.12);
+    tinted(colorTemp * 1.12, sat * 0.85, hot).lerp(WHITE, 0.14);
   }
   return { uColHot: { value: hot }, uColMid: { value: mid }, uColCool: { value: cool } };
 }
 
-/** Photosphere exposure per kind (blue giants sit lower so their blue survives tone mapping). */
-const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 1, yellowdwarf: 0.9, bluegiant: 0.66, whitedwarf: 1, pulsar: 1 };
+/** Photosphere exposure per kind (blue giants & red dwarfs sit lower so hue survives ACES tone mapping). */
+const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 0.74, yellowdwarf: 0.88, bluegiant: 0.66, whitedwarf: 1, pulsar: 1 };
 /** Convection contrast per kind (on top of the stored granulation amount). */
-const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1, yellowdwarf: 1.15, bluegiant: 1.5, whitedwarf: 1, pulsar: 1 };
+const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1.24, yellowdwarf: 1.24, bluegiant: 1.5, whitedwarf: 1, pulsar: 1 };
 /** Granule size per kind (red dwarfs' stored scales read as cobblestones at hero size). */
 const GRAN_SCALE: Record<StarRender['kind'], number> = { reddwarf: 1.55, yellowdwarf: 1.1, bluegiant: 1, whitedwarf: 1, pulsar: 1 };
+
+/** Lift desaturated ochre/rust nebula shell colours into luminous ionized OIII / H-alpha luminescence. */
+function vividNebulaColor(hex: string, scale: number): THREE.Color {
+  const c = new THREE.Color(hex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  // Shift muddy tan/brown outer ring hues toward glowing H-alpha crimson-coral / rose (M57 / NGC 7293 look).
+  if (hsl.h > 0.005 && hsl.h < 0.15 && hsl.s < 0.72) {
+    hsl.h = hsl.h > 0.07 ? 0.028 : 0.965;
+    hsl.s = Math.min(0.92, hsl.s + 0.34);
+    hsl.l = Math.min(0.58, Math.max(0.46, hsl.l * 1.05));
+  } else {
+    hsl.s = Math.min(0.96, hsl.s * 1.16 + 0.05);
+  }
+  c.setHSL(hsl.h, hsl.s, hsl.l);
+  return c.multiplyScalar(scale);
+}
 
 function dirOf(latDeg: number, lonDeg: number, out: THREE.Vector3): THREE.Vector3 {
   const la = latDeg * DEG;
@@ -361,12 +384,12 @@ export class StarView implements BodyView {
         uniforms: {
           uTime: this.uTime,
           uRadius: { value: 1 },
-          ...photoRamp('companion', cm.tempK * 0.85, 1.6),
-          uBright: { value: 1.5 },
-          uGranScale: { value: 10 },
-          uGranAmt: { value: 0 },
-          uLimbDark: { value: 0.6 },
-          uFaculae: { value: 0 },
+          ...photoRamp(cm.tempK < 4200 ? 'reddwarf' : 'companion', cm.tempK * 0.85, 1.5),
+          uBright: { value: 1.45 },
+          uGranScale: { value: 14 },
+          uGranAmt: { value: 0.18 },
+          uLimbDark: { value: 0.78 },
+          uFaculae: { value: 0.2 },
           uActivityBelt: { value: 0 },
           uSpots: { value: Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(0, 1, 0, 0.1)) },
           uSpotCount: { value: 0 },
@@ -383,12 +406,12 @@ export class StarView implements BodyView {
       this.compGlowMat = new THREE.ShaderMaterial({
         name: 'StarCompanionGlow',
         uniforms: {
-          uSize: { value: cm.size * 3 },
+          uSize: { value: cm.size * 3.6 },
           uStarR: { value: cm.size },
           uColor: { value: blackbody(cm.tempK, new THREE.Color()) },
-          uIntensity: { value: 0.35 },
-          uProfile: { value: new THREE.Vector4(0.8, 0.4, 2.0, 0.4) },
-          uMaxR: { value: 3 },
+          uIntensity: { value: 0.52 },
+          uProfile: { value: new THREE.Vector4(1.1, 0.48, 2.4, 0.32) },
+          uMaxR: { value: 3.6 },
         },
         vertexShader: BILLBOARD_VERT,
         fragmentShader: GLOW_FRAG,
@@ -409,7 +432,7 @@ export class StarView implements BodyView {
       this.nebula.quaternion.setFromEuler(new THREE.Euler(neb.axisTilt * DEG, neb.axisAz * DEG, 0, 'YXZ'));
       this.shellGeo = new THREE.IcosahedronGeometry(1, this.hero ? 28 : 14);
       this.nebMaxR = nebulaMaxRadius(neb);
-      const col = (c: [string, number]) => new THREE.Color(c[0]).multiplyScalar(c[1]);
+      const col = (c: [string, number]) => vividNebulaColor(c[0], c[1]);
       const defs = nebulaShells(neb).filter((s) => this.hero || !s.heroOnly);
       defs.forEach((s, i) => {
         const mat = new THREE.ShaderMaterial({

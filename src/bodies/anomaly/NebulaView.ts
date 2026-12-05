@@ -117,72 +117,82 @@ vec2 morphology(vec3 p, vec4 n) {
 }
 #endif
 
-// Gas (x), dust (y), the cheap star-facing rim (z) at p. Fetches: warp 1, fBm OCT, detail 1,
-// rim 2 (RIM), pillars 2 (only near the cavity); empty space costs one fetch.
-vec3 field(vec3 p, vec3 Ls) {
+// Gas (x), dust (y), star-facing ionization rim (z), and directional self-shadow (w) at p.
+// Reuses the rim towards-star fetch for 3D volumetric chiaroscuro at zero extra texture cost.
+vec4 field(vec3 p, vec3 Ls) {
   vec3 pg = p * mix(0.66, 1.0, uGather);
   float r = length(pg);
-  if (r > uR * 0.97) return vec3(0.0);
+  if (r > uR * 0.97) return vec4(0.0, 0.0, 0.0, 1.0);
   // A slow swirl: the warp field turns about the axis while the base field stays put.
   float sw = uTime * 0.006 * uSwirl;
-  vec3 q = pg * (0.2 * uFreq) * uAniso + uOff;
+  vec3 q = pg * (0.22 * uFreq) * uAniso + uOff;
   vec3 qr = vec3(q.x * cos(sw) - q.z * sin(sw), q.y, q.x * sin(sw) + q.z * cos(sw));
-  vec4 w4 = tnoise4(qr * 0.55 + 0.37);
-  // A ragged, lopsided boundary well inside the march sphere (no visible ball).
-  float edge = (1.0 - smoothstep(uR * 0.22, uR * 0.88, r + (w4.w - 0.5) * 0.75 * uR)) * (1.0 - smoothstep(uR * 0.75, uR * 0.97, r));
-  if (edge < 0.004) return vec3(0.0);
-  vec3 qw = q + (w4.xyz - 0.5) * 0.24 * uWarp;
+  vec4 w4 = tnoise4(qr * 0.58 + 0.37);
+  // A ragged, sculpted cosmic boundary with open dark voids (never a fuzzy cotton ball).
+  float edge = (1.0 - smoothstep(uR * 0.20, uR * 0.86, r + (w4.w - 0.46) * 0.88 * uR)) * (1.0 - smoothstep(uR * 0.74, uR * 0.97, r));
+  if (edge < 0.004) return vec4(0.0, 0.0, 0.0, 1.0);
+  vec3 qw = q + (w4.xyz - 0.5) * 0.28 * uWarp;
   float n = tfbm(qw, OCT);
-  float th = mix(0.66, 0.44, uGather);
-  float gas = smoothstep(th, th + 0.26, n);
-  // Thin bright filaments threading the clouds, and the dust lanes (one 4-channel fetch).
-  vec4 d4 = tnoise4(qw * 2.2 + 5.1);
+  float th = mix(0.68, 0.47, uGather);
+  float gasBase = smoothstep(th, th + 0.22, n);
+  // Crisp bright filaments + dark obscuring dust lanes carved from a single 4-channel detail fetch.
+  vec4 d4 = tnoise4(qw * 2.45 + 5.1);
   float fil = 1.0 - abs(2.0 * d4.r - 1.0);
-  gas += fil * fil * fil * fil * smoothstep(th - 0.12, th + 0.1, n) * 0.7;
+  float ridge = 1.0 - abs(2.0 * d4.b - 1.0);
+  float gas = gasBase * (0.62 + 0.58 * pow(ridge, 2.0))
+    + pow(fil, 3.6) * smoothstep(th - 0.14, th + 0.08, n) * 1.05;
   gas *= edge;
-  float dust = smoothstep(0.55, 0.76, d4.g * 0.65 + n * 0.5) * edge * edge * uDust;
+  // Dense dark Bok-globule dust lanes that silhouette dramatically against glowing background gas.
+  float dustCore = smoothstep(0.48, 0.76, d4.g * 0.62 + n * 0.46 + (1.0 - ridge) * 0.14);
+  float dust = dustCore * dustCore * edge * (0.35 + 0.65 * edge) * (0.28 + 1.0 * uDust);
   float rim = 0.0;
+  float shade = 1.0;
 #if RIM
-  // The lit side of a cloud: density falls towards the star (two-octave look-up, warp reused).
-  float nb = tfbm(qw + Ls * 0.012, 2);
-  rim = max(0.0, smoothstep(th, th + 0.26, n) - smoothstep(th, th + 0.26, nb)) * edge;
+  // Sample density step towards the brightest O/B star: bright ionization front + 3D self-shadowing.
+  float nb = tfbm(qw + Ls * 0.019, 2);
+  float front = max(0.0, smoothstep(th - 0.03, th + 0.20, n) - smoothstep(th - 0.03, th + 0.20, nb));
+  float dustFront = max(0.0, dustCore - smoothstep(0.46, 0.72, nb));
+  rim = (front * 1.45 + dustFront * 1.15 * uDust) * edge;
+  shade = exp(-max(nb - 0.42, 0.0) * 3.1);
 #endif
-  // The wind-blown cavity around the brightest star, rimmed by a compressed shell.
+  // The wind-blown cavity around the brightest star, rimmed by a compressed glowing shock front.
   vec3 v = p - uS0;
   float ds = length(v);
-  float cav = smoothstep(uCavity * 0.5, uCavity * 1.05, ds);
-  float shellOffset = (ds - uCavity) / (0.1 * uCavity + 0.035);
-  float shell = exp(-shellOffset * shellOffset) * edge * smoothstep(0.32, 0.6, n);
-  gas = gas * cav + shell * 0.7;
+  float cav = smoothstep(uCavity * 0.48, uCavity * 1.05, ds);
+  float shellOffset = (ds - uCavity) / (0.085 * uCavity + 0.03);
+  float shell = exp(-shellOffset * shellOffset) * edge * smoothstep(0.30, 0.58, n) * (0.7 + 0.6 * fil);
+  gas = gas * cav + shell * 0.95;
   dust *= cav;
-  rim *= cav;
+  rim = rim * cav + shell * 0.42;
 #if PILLARS
-  // A dense dust wall on one side of the star with tapering fingers rising towards the star.
+  // Dense sculpted dust pillars with glowing photo-evaporating tips pointing toward the star.
   if (ds < uCavity + 1.0) {
     vec3 dir = v / max(ds, 1e-4);
     float side = dot(dir, uPillarAxis);
-    if (side > 0.25) {
-      float root = uCavity + 0.42 + 0.12 * (tnoise(dir * 0.7 + 2.3) - 0.5);
+    if (side > 0.22) {
+      float root = uCavity + 0.42 + 0.12 * (tnoise(dir * 0.75 + 2.3) - 0.5);
       float up = clamp((root - ds) / max(root - uCavity, 0.05), 0.0, 1.0);
-      float pn = tnoise(dir * 0.5 + uOff * 1.3) + (d4.b - 0.5) * 0.12 + (n - 0.5) * 0.14;
-      float finger = smoothstep(0.56 + 0.1 * up, 0.6 + 0.1 * up, pn) * smoothstep(uCavity * 0.95, uCavity * 1.15, ds);
+      float pn = tnoise(dir * 0.55 + uOff * 1.3) + (d4.b - 0.5) * 0.14 + (n - 0.5) * 0.15;
+      float finger = smoothstep(0.54 + 0.1 * up, 0.59 + 0.1 * up, pn) * smoothstep(uCavity * 0.94, uCavity * 1.12, ds);
       float wall = smoothstep(root - 0.06, root + 0.04, ds);
-      float pil = max(finger, wall) * smoothstep(0.25, 0.55, side) * (1.0 - smoothstep(root + 0.3, root + 0.55, ds));
-      dust = max(dust, pil * edge * 1.6);
-      gas = max(gas, pil * edge * 0.3);
-      // The tips and the star-facing faces of the pillars glow.
-      rim = max(rim, finger * (1.0 - up * 0.5) * (1.0 - smoothstep(0.0, 0.2, abs(ds - uCavity * 1.12))) * edge);
+      float pil = max(finger, wall) * smoothstep(0.22, 0.52, side) * (1.0 - smoothstep(root + 0.3, root + 0.55, ds));
+      dust = max(dust, pil * edge * 2.15);
+      gas = max(gas, pil * edge * 0.24);
+      // Bright photo-ionization crests along the star-facing pillar tips and flanks.
+      float cap = 1.0 - smoothstep(0.0, 0.19, abs(ds - uCavity * 1.12));
+      float flank = finger * (1.0 - smoothstep(0.59 + 0.1 * up, 0.68 + 0.1 * up, pn));
+      rim = max(rim, (finger * (1.0 - up * 0.45) * cap * 1.55 + flank * 0.85) * edge);
     }
   }
 #endif
 #if MORPHOLOGY
   vec2 shape = mix(vec2(1.0), morphology(pg, w4), smoothstep(0.15, 0.9, uGather));
-  gas = gas * shape.x + max(0.0, shape.x - 0.88) * edge * 0.20;
-  dust *= shape.y;
-  rim *= shape.x;
+  gas = gas * shape.x + max(0.0, shape.x - 0.92) * edge * 0.14 * (0.45 + 0.85 * ridge);
+  dust *= shape.y * 1.15;
+  rim *= shape.x * 1.1;
 #endif
   float g = smoothstep(0.0, 0.45, uGather);
-  return vec3(gas, dust, rim) * g;
+  return vec4(vec3(gas, dust, rim) * g, shade);
 }
 
 void main() {
@@ -205,32 +215,34 @@ void main() {
   vec3 toS0 = normalize(uS0 - ro);
   for (int i = 0; i < STEPS; i++) {
     vec3 p = ro + rd * t;
-    vec3 Ls = normalize(uS0 - p) * (0.2 * uFreq) * uAniso;
-    vec3 f = field(p, Ls);
+    vec3 Ls = normalize(uS0 - p) * (0.22 * uFreq) * uAniso;
+    vec4 f = field(p, Ls);
     float gas = f.x;
     float dust = f.y;
+    float shade = f.w;
     // Ionising light of the stars.
     float F = 0.0;
     for (int j = 0; j < NSTARS; j++) {
       vec3 d = uStars[j].xyz - p;
-      F += uStars[j].w / (0.03 + dot(d, d) * 7.0);
+      F += uStars[j].w / (0.028 + dot(d, d) * 7.2);
     }
     vec3 em = vec3(0.0);
     if (gas + dust > 0.002) {
-      // Hα in the outskirts, OIII close to the hot stars.
-      vec3 ion = mix(uA, uB, smoothstep(0.8, 3.2, F));
-      em = ion * gas * (0.34 * uGlowUp + F * 0.5);
+      // H-alpha in the cool outskirts, vivid OIII close to hot stars, sculpted by directional self-shadow.
+      vec3 ion = mix(uA, uB, smoothstep(0.7, 3.0, F));
+      em = ion * gas * (0.18 * uGlowUp + F * 0.56) * (0.34 + 0.86 * shade);
       // Before the stars ignite, the gathering gas glows faintly cold.
-      em += vec3(0.3, 0.42, 0.62) * (gas + dust * 0.5) * uWisp;
-      em += uC * dust * min(F, 4.0) * uRefl * 0.18;
+      em += vec3(0.3, 0.42, 0.62) * (gas + dust * 0.4) * uWisp;
+      em += uC * dust * min(F, 4.0) * uRefl * 0.16 * (0.3 + 0.7 * shade);
 #if MORPHOLOGY
-      // Grazing starlight reveals the mineral tint of the dense absorbing dust.
-      em += uDustC * (dust / (1.0 + dust)) * (0.06 * uGlowUp + 0.16 * min(F, 3.0));
+      // Warm mineral back-scatter only on the lit face of dense dust so dark pillar cores stay inky.
+      em += uDustC * (dust / (1.0 + dust * 1.4)) * (0.025 * uGlowUp + 0.12 * min(F, 3.0)) * shade;
 #endif
-      em += uRimC * f.z * min(F, 3.0) * 1.6;
+      // Incandescent photo-evaporation rims along star-facing dust & pillar ridges.
+      em += mix(uRimC, vec3(1.0, 0.96, 0.88), 0.25) * f.z * min(F, 3.6) * 2.45;
     }
     em *= uBright;
-    float sig = (dust * 11.0 + gas * 0.9) * uDensity;
+    float sig = (dust * 13.8 + gas * 0.95) * uDensity;
     float a = exp(-sig * dt);
     // Exact emission over the step for constant extinction.
     col += T * em * (sig > 1e-4 ? (1.0 - a) / sig : dt);
@@ -239,7 +251,7 @@ void main() {
     t += dt;
     if (T < 0.012) break;
   }
-  // The stars: a sharp core, a soft halo and four faint diffraction spikes.
+  // The stars: jewel-like cores, dust-reddened extinction, and crisp diffraction glints on the brightest stars.
   for (int j = 0; j < NSTARS; j++) {
     float lum = uStars[j].w;
     if (lum <= 0.0 || ts[j] <= 0.0) continue;
@@ -247,16 +259,18 @@ void main() {
     vec3 off = ro + rd * ts[j] - uStars[j].xyz;
     float d2 = dot(off, off);
     float px = ts[j] * uFootprint;
-    float wc = max(0.008, 1.3 * px);
-    float core = exp(-d2 / (wc * wc)) * min(1.0, 0.008 / wc) * 2.0;
+    float wc = max(0.0065, 1.15 * px);
+    float core = exp(-d2 / (wc * wc)) * min(1.0, 0.0065 / wc) * 2.5;
     // Bounded halo (no long tails reaching the edge of the march sphere).
-    float halo = (0.0025 / (d2 + 0.0025) - 0.0025 / 0.2525) * 0.18 * step(d2, 0.25) + exp(-d2 / 0.035) * 0.06;
+    float halo = (0.0022 / (d2 + 0.0022) - 0.0022 / 0.2522) * 0.16 * step(d2, 0.25) + exp(-d2 / 0.028) * 0.05;
     float u = dot(off, uRight);
     float v = dot(off, uUp);
-    float sw = max(px * 0.9, 0.0015);
-    float spikes = (exp(-abs(u) / 0.09) * exp(-v * v / (sw * sw)) + exp(-abs(v) / 0.09) * exp(-u * u / (sw * sw))) * 0.35;
-    vec3 sc = uStarC[j];
-    col += (mix(sc, vec3(1.0), 0.6) * core * 3.0 + sc * (halo + spikes)) * lum * mix(tr, 1.0, 0.15);
+    float sw = max(px * 0.72, 0.0012);
+    float spLen = j == 0 ? 0.13 : 0.075;
+    float spikes = (exp(-abs(u) / spLen) * exp(-v * v / (sw * sw)) + exp(-abs(v) / spLen) * exp(-u * u / (sw * sw))) * (j == 0 ? 0.52 : 0.26);
+    // Dust extinction reddens embedded stars naturally rather than turning them muddy grey.
+    vec3 sc = mix(uStarC[j] * vec3(1.15, 0.62, 0.32), uStarC[j], pow(tr, 0.65));
+    col += (mix(sc, vec3(1.0), 0.68) * core * 3.4 + sc * (halo + spikes)) * lum * mix(tr, 1.0, 0.12);
   }
 #if JETS
   // Herbig-Haro jets: a thin beam both ways along the axis, ending in bright bow-shock knots.

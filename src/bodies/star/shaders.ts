@@ -92,10 +92,15 @@ void main() {
   float cellK = clamp(uGranAmt / 0.26, 0.0, 1.3);
 
   // A slow, large-scale churning flow warps where the cells sit.
-  vec3 q = p + 0.07 * vec3(
+  vec3 q = p + 0.075 * vec3(
     snoise(p * 1.9 + uSeedOff + uTime * 0.012),
     snoise(p * 1.9 + uSeedOff.yzx + 17.0 - uTime * 0.010),
     snoise(p * 1.9 + uSeedOff.zxy - 9.0 + uTime * 0.011));
+  // Fine secondary shear breaks regular Voronoi honeycomb periodicity on solar/red photospheres.
+  vec3 qFine = q + 0.022 * vec3(
+    snoise(q * 6.5 - uSeedOff.zxy + uTime * 0.025),
+    snoise(q * 6.5 + uSeedOff.yxz - uTime * 0.022),
+    snoise(q * 6.5 + uSeedOff.xzy + 5.0));
   // Mottling: cheap, and carries the texture at museum size.
   float mott = snoise(q * 5.0 + uSeedOff) * 0.6 + snoise(q * 11.0 - uSeedOff) * 0.3;
 
@@ -110,9 +115,10 @@ void main() {
   sgc = 1.0 - vs.x;
   float gAA = 1.0 - smoothstep(0.12, 0.42, fp * uGranScale);
   if (gAA > 0.0) {
-    vec2 v = voronoi(q * uGranScale + uSeedOff, uTime * 0.3);
-    float lanes = smoothstep(0.0, 0.42, v.y - v.x);
-    gran = mix(0.55, (0.3 + 0.7 * lanes) * (1.1 - 0.75 * v.x), gAA);
+    vec2 v = voronoi(qFine * uGranScale + uSeedOff, uTime * 0.3);
+    float lanes = smoothstep(0.02, 0.46, v.y - v.x);
+    float micro = snoise(qFine * uGranScale * 1.85 - uSeedOff.yzx + uTime * 0.06) * 0.14;
+    gran = mix(0.55, (0.22 + 0.78 * lanes) * (1.14 - 0.78 * v.x) + micro, gAA);
   }
 #else
   // A single coarse noise evaluation survives minification without the hero Voronoi loop.
@@ -124,8 +130,8 @@ void main() {
 #endif
   float cell = (gran - 0.55) * cellK;
   // Supergranules and mottling carry the structure at small sizes, where granules average out.
-  float I = 1.0 + 0.75 * cell + 0.1 * mott * (0.5 + 0.5 * cellK) + 0.2 * (sgc - 0.5) * cellK;
-  float heat = 0.62 + 0.55 * cell + 0.07 * mott + 0.14 * (sgc - 0.5) * cellK;
+  float I = 1.0 + 0.82 * cell + 0.12 * mott * (0.5 + 0.5 * cellK) + 0.24 * (sgc - 0.5) * cellK;
+  float heat = 0.60 + 0.62 * cell + 0.08 * mott + 0.16 * (sgc - 0.5) * cellK;
 
   if (uActivityBelt > 0.0) {
     // Clumped plage and dark lanes track two active latitudes on the cooler red dwarf.
@@ -149,13 +155,13 @@ void main() {
     float fil = snoise(vec3(cos(ang) * 3.0, sin(ang) * 3.0, dist * 1.5 + float(i) * 3.1)) * 0.5 + 0.5;
     float fil2 = snoise(vec3(cos(ang) * 9.0, sin(ang) * 9.0, float(i) * 1.7 + dist)) * 0.5 + 0.5;
     float wob = (fil - 0.5) * 0.16;
-    float pen = 1.0 - smoothstep(0.88, 1.04, dist + wob);
-    float umb = 1.0 - smoothstep(0.36, 0.5, dist + wob * 0.5);
-    I *= mix(1.0, 0.55 + 0.25 * fil2, pen);
-    I *= mix(1.0, 0.3, umb);
-    heat -= 0.3 * pen + 0.3 * umb;
-    float fd = (dist - 1.9) / 0.8;
-    fac += exp(-fd * fd);
+    float pen = 1.0 - smoothstep(0.86, 1.05, dist + wob);
+    float umb = 1.0 - smoothstep(0.34, 0.52, dist + wob * 0.55);
+    I *= mix(1.0, 0.44 + 0.30 * fil2, pen);
+    I *= mix(1.0, 0.18, umb);
+    heat -= 0.36 * pen + 0.38 * umb;
+    float fd = (dist - 1.75) / 0.72;
+    fac += exp(-fd * fd) * 1.15;
   }
   // Faculae: the network and the plage around active regions shine near the limb.
   // Network faculae are patchy (broken by the mottling), and only show close to the limb.
@@ -165,9 +171,12 @@ void main() {
   heat += fac * limbW * 0.5;
 
   // Limb darkening with a colour shift: a whiter, hotter centre and a deeper, redder limb.
-  float ld = 0.2 + 0.8 * pow(mu, 0.45 + 0.6 * uLimbDark);
-  heat *= 0.45 + 0.55 * sqrt(mu);
+  float ld = 0.16 + 0.84 * pow(mu, 0.46 + 0.64 * uLimbDark);
+  heat *= 0.40 + 0.60 * sqrt(mu);
   vec3 col = heatRamp(clamp(heat, 0.0, 1.0)) * I * ld * uBright;
+  // Thin chromospheric spicule rim right at the grazing horizon for active convective stars.
+  float spicule = pow(1.0 - mu, 5.5) * smoothstep(0.0, 0.08, mu) * (0.65 + 0.35 * snoise(q * 18.0 + uTime * 0.08));
+  col += mix(uColCool, uColMid, 0.35) * spicule * 0.42 * cellK * uBright;
 
   vec3 fq = (p - uFlare.xyz) / 0.06;
   float fl = uFlare.w * exp(-dot(fq, fq));
@@ -233,17 +242,26 @@ void main() {
   float s3 = snoise(vec3(rayDir * 13.0, uSeed * 2.3 + uTime * 0.03 + x * 0.9));
   float rays = smoothstep(-0.25, 0.9, s1) * 0.7 + smoothstep(0.0, 0.9, s2) * 0.35 + smoothstep(0.3, 0.9, s3) * 0.12;
   float stream = rays * (exp(-x * 1.8) * 0.5 + exp(-x * 6.0) * 0.35) * uStreamers;
+  vec3 tint = uColor;
   if (uWindShells > 0.0) {
-    // Patchy compression fronts in the wind: drift outwards and disperse at the shell edge.
-    float phase = x * 4.3 - uTime * 0.24 + 0.15 * s2 + 0.08 * s3;
-    float ridge = 0.5 + 0.5 * cos(6.2831853 * phase);
-    float px = fwidth(phase);
-    float knots = smoothstep(-0.4, 0.55, s1 + 0.5 * s2);
-    stream += uWindShells * pow(ridge, 6.0) * knots * smoothstep(0.04, 0.24, x) * exp(-x * 1.9) * (1.0 - smoothstep(0.08, 0.42, px));
+    // Swept asymmetric ionized stellar-wind filaments & bow-shocks (replaces periodic radar rings).
+    float swirl = x * 1.15;
+    float cs = cos(swirl);
+    float sn = sin(swirl);
+    vec2 wDir = mat2(cs, -sn, sn, cs) * dir;
+    float wA = snoise(vec3(wDir * 2.35, uSeed * 1.3 + x * 1.65 - uTime * 0.14));
+    float wB = snoise(vec3(wDir * 5.8, uSeed * 2.1 + x * 2.4 - uTime * 0.22));
+    float filament = pow(max(1.0 - abs(wA + 0.38 * wB), 0.0), 4.5);
+    float plume = smoothstep(-0.08, 0.72, s1 * 0.65 + wA * 0.55);
+    float windMask = smoothstep(0.03, 0.22, x) * exp(-x * 2.05);
+    float shock = smoothstep(0.42, 0.85, snoise(vec3(wDir * 1.4, uSeed + x * 0.9 - uTime * 0.09))) * filament;
+    stream += uWindShells * (filament * plume * 0.48 + shock * 0.42) * windMask;
+    // Slight chromatic ionization shift from hot cyan-white inner wind to deep electric blue outer wisps.
+    tint = mix(uColor, uColor * vec3(0.76, 0.88, 1.18), smoothstep(0.08, 0.65, x) * 0.65);
   }
   float edge = min(uMaxR, vEdge);
   float fade = 1.0 - smoothstep(edge * 0.72, edge, r);
-  gl_FragColor = vec4(uColor * (glow + stream) * uIntensity * fade, 1.0);
+  gl_FragColor = vec4(tint * (glow + stream) * uIntensity * fade, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -351,15 +369,18 @@ void main() {
   // Sliver triangles (ribbons seen edge-on) can extrapolate varyings wildly: keep them in range.
   float v = clamp(vUv.y, -1.0, 1.0);
   float s = clamp(vUv.x, 0.0, 1.0);
-  // Soft glowing plasma: a gaussian ribbon threaded with slowly draining streaks and knots.
-  float prof = exp(-v * v * 1.7);
-  float thread = 0.5 + 0.5 * snoise(vec3(s * 2.6 - uTime * 0.06, v * 1.8, vSeed * 13.0));
-  float knots = 0.55 + 0.45 * snoise(vec3(s * 10.0 - uTime * 0.3, vSeed * 7.0, 0.5 + v * 0.7));
-  float foot = 1.0 + 0.9 * (exp(-s * 12.0) + exp(-(1.0 - s) * 12.0));
-  vec3 col = uColor;
+  // Striated, sinuous magnetic plasma curtains: hotter white-gold core, deeper H-alpha rose fringes.
+  float prof = exp(-v * v * 2.1);
+  float coreProf = exp(-v * v * 7.5);
+  float thread = 0.5 + 0.5 * snoise(vec3(s * 3.4 - uTime * 0.075, v * 2.6, vSeed * 13.0));
+  float knots = 0.5 + 0.5 * snoise(vec3(s * 12.5 - uTime * 0.34, vSeed * 7.0, 0.5 + v * 1.1));
+  float drain = smoothstep(0.18, 0.88, thread * 0.72 + knots * 0.48);
+  float foot = 0.85 + 1.05 * (exp(-s * 11.0) + exp(-(1.0 - s) * 11.0));
+  float apexFade = 0.78 + 0.22 * sin(3.14159265 * s);
+  vec3 col = mix(uColor * vec3(1.05, 0.72, 0.65), mix(uColor, vec3(1.0, 0.93, 0.80), 0.55), coreProf * (0.45 + 0.55 * knots));
   // Loops run a little hotter than prominences; flare loops are white-hot only at their feet.
-  if (vKind > 0.5) col = mix(col, vec3(1.0, 0.92, 0.85) * 1.5, vKind > 1.5 ? 0.25 + 0.5 * (exp(-s * 8.0) + exp(-(1.0 - s) * 8.0)) : 0.3);
-  float a = prof * (0.3 + 0.7 * thread * knots) * foot * vI * mix(1.0, 0.25, vDisk);
+  if (vKind > 0.5) col = mix(col, vec3(1.0, 0.92, 0.85) * 1.45, vKind > 1.5 ? 0.25 + 0.55 * (exp(-s * 8.0) + exp(-(1.0 - s) * 8.0)) : 0.28);
+  float a = prof * (0.18 + 0.82 * drain) * foot * apexFade * vI * mix(1.0, 0.22, vDisk);
   gl_FragColor = vec4(col * a, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -429,18 +450,38 @@ centroid varying vec3 vWorld;
 void main() {
   vec3 V = normalize(cameraPosition - vWorld);
   float ndv = min(abs(dot(normalize(vN), V)), 1.0);
-  // A thin glowing shell is brightest where we look along it (near its silhouette).
-  float limb = smoothstep(0.0, 0.28, ndv) * (uRimBase + (1.0 - uRimBase) * pow(1.0 - ndv, 2.2)) * 1.3;
-  vec3 q = vObj * 2.0 + uSeed;
+  vec3 dir = normalize(vObj + vec3(1e-5));
   float drift = uTime * 0.006;
-  float n1 = snoise(q + drift) * 0.55 + snoise(q * 2.1 + 3.0) * 0.3;
-  if (uOctaves > 2.5) n1 += snoise(q * 4.4 - 2.0) * 0.18;
-  float fil = pow(max(1.0 - abs(snoise(q * 1.5 + 7.0 - drift)), 0.0), 6.0);
-  float fil2 = pow(max(1.0 - abs(snoise(q * 3.3 - 5.0)), 0.0), 8.0);
-  float knot = smoothstep(0.62, 0.86, snoise(q * 5.0 - 4.0)) * smoothstep(0.1, 0.5, n1 * 0.5 + 0.5);
-  float dens = uDensity * (0.35 + 0.65 * smoothstep(-0.6, 0.8, n1)) + (fil + fil2 * 0.6) * uFil + knot * uKnots;
-  vec3 col = mix(uColA, uColB, smoothstep(-0.5, 0.6, n1));
-  col += knot * uKnots * vec3(0.6, 0.5, 0.4);
+  // Domain-warped 3D coordinate breaks up geometric bubble silhouettes into wispy ionized gas.
+  vec3 q = vObj * 2.15 + uSeed;
+  vec3 warp = 0.26 * vec3(
+    snoise(q * 0.85 + drift),
+    snoise(q * 0.85 + 7.3 - drift),
+    snoise(q * 0.85 - 4.1 + drift * 0.7));
+  vec3 qw = q + warp;
+  float n1 = snoise(qw + drift) * 0.55 + snoise(qw * 2.25 + 3.0) * 0.32;
+  if (uOctaves > 2.5) n1 += snoise(qw * 4.6 - 2.0) * 0.20;
+  // Radial cometary rays / spokes streaming outward from the central white dwarf (Helix/Ring look).
+  float spoke = snoise(dir * 6.5 + vec3(0.0, uSeed * 0.7, -drift * 2.0)) * 0.5 + 0.5;
+  float spoke2 = snoise(dir * 14.0 - vec3(uSeed * 1.1, 0.0, drift * 2.5)) * 0.5 + 0.5;
+  float radialRays = pow(spoke, 2.2) * (0.55 + 0.45 * spoke2);
+  // Crisp ionized filaments and cometary knots.
+  float fil = pow(max(1.0 - abs(snoise(qw * 1.65 + 7.0 - drift)), 0.0), 5.0);
+  float fil2 = pow(max(1.0 - abs(snoise(qw * 3.6 - 5.0)), 0.0), 7.5);
+  float knot = smoothstep(0.56, 0.84, snoise(qw * 5.2 - 4.0) + 0.16 * spoke2) * smoothstep(0.05, 0.5, n1 * 0.5 + 0.5);
+  // Soft feathered limb profile: dissolves outer shell wisps into space without a hard bubble skin.
+  float edgeErode = pow(smoothstep(0.02, 0.56, ndv + 0.16 * n1), 1.25);
+  float limb = edgeErode * (uRimBase * 0.55 + (1.0 - uRimBase * 0.5) * pow(1.0 - ndv, 1.55)) * 1.55;
+  // Carve genuine transparent voids through the veil so nested shells read as wisps, not onion layers.
+  float veil = smoothstep(-0.22, 0.66, n1 + 0.28 * (radialRays - 0.35));
+  float dens = uDensity * (0.03 + 1.05 * veil * veil) * (0.55 + 0.78 * radialRays)
+    + (fil * 1.35 + fil2 * 0.85) * uFil * (0.45 + 0.75 * radialRays) * smoothstep(-0.35, 0.35, n1)
+    + knot * uKnots * 1.45;
+  // Richer ionization colour shift: bright filament cores lean toward uColA, outer veils toward uColB.
+  float mixK = clamp(smoothstep(-0.42, 0.55, n1) * 0.75 + (1.0 - ndv) * 0.30 - fil * 0.36, 0.0, 1.0);
+  vec3 col = mix(uColA, uColB, mixK);
+  col += (fil * 0.32 + fil2 * 0.42) * mix(uColA, vec3(0.95, 0.98, 1.0), 0.38) * uFil;
+  col += knot * uKnots * mix(uColA, vec3(1.0, 0.94, 0.85), 0.55) * 0.95;
   gl_FragColor = vec4(col * dens * limb * uFade, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -482,19 +523,26 @@ void main() {
   float tc = (e - b * d) / denom;
   if (sc < 0.0) discard;
   float h = clamp(tc, 0.0, uLen);
-  float dist = length(ro + rd * sc - vec3(0.0, tc, 0.0));
+  vec3 closest = ro + rd * sc;
+  float dist = length(closest - vec3(0.0, tc, 0.0));
   float w = uW0 + h * uSpread;
   float path = min(w * 1.77 / sqrt(denom), uLen) / w;
-  float core = exp(-dist * dist / (w * w)) * min(path, 14.0);
-  float along = smoothstep(0.0, 0.1 * uLen, h) * (1.0 - smoothstep(0.3 * uLen, uLen, h)) / (1.0 + h * 1.2);
-  float n = 0.72 + 0.28 * snoise(vec3(h * 1.6 - uTime * uFlow * 0.5, dist / w * 0.5, 1.0));
+  // Crisp relativistic synchrotron spine wrapped in a softer collimated plasma sheath.
+  float wCore = w * 0.36;
+  float spine = exp(-dist * dist / (wCore * wCore)) * min(path, 16.0);
+  float sheath = exp(-dist * dist / (w * w)) * min(path, 12.0);
+  float along = smoothstep(0.0, 0.08 * uLen, h) * (1.0 - smoothstep(0.32 * uLen, uLen, h)) / (1.0 + h * 1.15);
+  float swirlAng = atan(closest.z, closest.x);
+  float helix = 0.78 + 0.22 * sin(swirlAng * 2.0 + h * 10.0 - uTime * uFlow * 2.2);
+  float n = (0.72 + 0.28 * snoise(vec3(h * 1.9 - uTime * uFlow * 0.55, dist / w * 0.5, 1.0))) * helix;
   if (uPacketPeriod > 0.0) {
     float phase = (uTime - h * 0.62) / uPacketPeriod;
     float packet = 0.5 + 0.5 * cos(6.2831853 * phase);
-    n *= 0.62 + 0.82 * packet * packet * packet;
+    n *= 0.58 + 0.92 * packet * packet * packet;
   }
   float cont = 1.0 - smoothstep(uMaxR * 0.78, uMaxR, h);
-  gl_FragColor = vec4(uColor * core * along * n * uAmt * cont, 1.0);
+  vec3 beamCol = uColor * sheath * 0.72 + mix(uColor, vec3(0.95, 0.98, 1.0), 0.65) * spine * 0.72;
+  gl_FragColor = vec4(beamCol * along * n * uAmt * cont, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -563,21 +611,24 @@ centroid varying vec2 vLocal;
 void main() {
   float r = length(vLocal);
   if (!(r <= 1.3)) discard;
-  float d1 = (r - uR1) / (0.07 * uR2);
-  float d2 = (r - uR2) / (0.2 * uR2);
-  float ring1 = exp(-d1 * d1);
-  float ring2 = exp(-d2 * d2) * 0.4;
+  float d1 = (r - uR1) / (0.055 * uR2);
+  float d2 = (r - uR2) / (0.19 * uR2);
+  float ring1 = exp(-d1 * d1) * 1.25;
+  float ring2 = exp(-d2 * d2) * 0.45;
   float wisps = 0.0;
   for (int k = 0; k < 3; k++) {
     float ph = fract(uTime * 0.05 + float(k) / 3.0);
-    float rk = mix(uR1 * 0.6, uR2 * 1.15, ph);
-    float dk = (r - rk) / (0.03 * uR2);
-    wisps += exp(-dk * dk) * 0.55 * (1.0 - ph) * smoothstep(0.0, 0.15, ph);
+    float rk = mix(uR1 * 0.62, uR2 * 1.15, ph);
+    float dk = (r - rk) / (0.026 * uR2);
+    wisps += exp(-dk * dk) * 0.65 * (1.0 - ph) * smoothstep(0.0, 0.15, ph);
   }
-  float n = snoise(vec3(vLocal * 3.0 / uR2, uTime * 0.04)) * 0.5 + 0.5;
-  float glow = exp(-r / uR2 * 2.5) * 0.3;
+  float ang = atan(vLocal.y, vLocal.x);
+  float arcStreak = 0.68 + 0.32 * snoise(vec3(cos(ang) * 2.4, sin(ang) * 2.4, r * 4.5 / uR2 - uTime * 0.08));
+  float n = snoise(vec3(vLocal * 3.4 / uR2, uTime * 0.04)) * 0.5 + 0.5;
+  float glow = exp(-r / uR2 * 2.6) * 0.32;
   float cont = 1.0 - smoothstep(uMaxR * 0.8, uMaxR, r);
-  gl_FragColor = vec4(uColor * (ring1 + ring2 + wisps + glow) * (0.45 + 0.9 * n) * uAmt * cont, 1.0);
+  vec3 shockCol = mix(uColor, mix(uColor, vec3(0.92, 0.97, 1.0), 0.55), clamp(ring1 * 0.65, 0.0, 1.0));
+  gl_FragColor = vec4(shockCol * (ring1 + ring2 + wisps + glow) * (0.42 + 0.95 * n * arcStreak) * uAmt * cont, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
