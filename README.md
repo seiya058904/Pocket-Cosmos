@@ -1,191 +1,176 @@
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/cover.png" width="100%" alt="Pocket Cosmos cover with the title and a luminous black hole rendered in the game." />
+    <img src="docs/media/cover.png" width="100%" alt="Pocket Cosmos — a luminous black hole above a deep-space observatory." />
   </a>
 </p>
 
 <!-- project:start -->
 <div align="center">
 
-# Pocket Cosmos
+# ✦ Pocket Cosmos
+<sub>口袋宇宙 · A little universe to call your own</sub>
 
-<sub>口袋宇宙</sub>
+**Discover the extraordinary. Keep what you love.**
 
-**Every expedition brings back a different world.**
+Open an exploration pod, witness a world take shape, and decide whether it belongs in your collection.<br />
+A cinematic, real-time 3D collecting game — playable in your browser.
 
-A real-time 3D browser game about discovering worlds, appraising them, and building a museum of your own.
-
-**[▶ Play Pocket Cosmos](https://seiya058904.github.io/Pocket-Cosmos/)** · [Source](https://github.com/seiya058904/Pocket-Cosmos)
+**[▶ Enter the Observatory](https://seiya058904.github.io/Pocket-Cosmos/)** · [Explore the source](https://github.com/seiya058904/Pocket-Cosmos)
 
 </div>
 <!-- project:end -->
 
-<div align="center">
-
-<p>
-  <img src="https://img.shields.io/badge/catalogue-23%20archetypes-d9bc82?style=flat-square&amp;labelColor=151926" alt="23 archetypes" />
-  <img src="https://img.shields.io/badge/exploration-4%20pod%20tiers-9dbde0?style=flat-square&amp;labelColor=151926" alt="Four exploration pod tiers" />
-  <img src="https://img.shields.io/badge/play-local%20saves%20%2B%20offline-9cb8a1?style=flat-square&amp;labelColor=151926" alt="Local saves and offline play" />
-  <a href="https://github.com/seiya058904/Pocket-Cosmos/actions/workflows/pages.yml"><img src="https://github.com/seiya058904/Pocket-Cosmos/actions/workflows/pages.yml/badge.svg" alt="GitHub Pages build and deployment" /></a>
+<p align="center">
+  <img src="https://img.shields.io/badge/23-celestial%20archetypes-D7B878?style=flat-square&labelColor=161B2A" alt="23 celestial archetypes" />
+  <img src="https://img.shields.io/badge/5-celestial%20families-8AAFE0?style=flat-square&labelColor=161B2A" alt="Five celestial families" />
+  <img src="https://img.shields.io/badge/4-exploration%20tiers-B4A4DA?style=flat-square&labelColor=161B2A" alt="Four exploration tiers" />
+  <img src="https://img.shields.io/badge/saves-local%20%2B%20exportable-97BDAA?style=flat-square&labelColor=161B2A" alt="Local and exportable saves" />
+  <a href="https://github.com/seiya058904/Pocket-Cosmos/actions/workflows/pages.yml"><img src="https://github.com/seiya058904/Pocket-Cosmos/actions/workflows/pages.yml/badge.svg" alt="Build and deploy status" /></a>
 </p>
 
-<p>
-  <a href="#your-first-expedition">First expedition</a>
-  &nbsp;·&nbsp; <a href="#the-specimen-atlas">Atlas</a>
-  &nbsp;·&nbsp; <a href="#the-museum">Museum</a>
-  &nbsp;·&nbsp; <a href="#controls-and-access">Controls</a>
-  &nbsp;·&nbsp; <a href="#run-locally">Run locally</a>
+<p align="center">
+  <a href="#the-experience">The experience</a> ·
+  <a href="#celestial-collection">Celestial collection</a> ·
+  <a href="#exploration-pods">Exploration pods</a> ·
+  <a href="#your-museum">Your museum</a> ·
+  <a href="#play--controls">Controls</a> ·
+  <a href="#development">Development</a>
 </p>
 
-</div>
+<p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC DISCOVERY &nbsp;·&nbsp; APPRAISAL &nbsp;·&nbsp; PERSONAL MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
 
-<details open>
-<summary><strong>Watch an 11-second in-game tour</strong></summary>
+---
+
+## ✨ The experience
+
+**A cosmic surprise, from the first spark to the final display.** Each expedition generates a celestial specimen with its own identity, appearance, grade, and measurable traits. You decide which discoveries become part of your museum — and which turn back into stardust for the next journey.
 
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/observatory-tour.webp" width="100%" alt="A live game recording showing an exploration pod opening, stardust forming an ice giant, its appraisal, and the specimen entering its glass display." />
-  </a>
-  <br /><sub>Captured in the published game with shorter sequences enabled. WebP animation, 1.6 MiB.</sub>
+    <img src="docs/media/observatory-tour.webp" width="100%" alt="In-game tour: opening a pod, revealing an ice giant, appraising it, and placing it in the museum." />
+  </a><br />
+  <sub>11 seconds inside the observatory · Captured from the playable game · Click to play</sub>
 </p>
-
-</details>
-
-## Your first expedition
-
-The observatory is your starting point. The pod in front of you is the instrument you use to reach a new patch of sky. The museum below it is where the worlds you decide to keep collect over time.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/media/observatory.webp" width="100%" alt="The starting observatory with its gold-and-glass exploration pod and tier selector." /><br /><sub><strong>Observatory</strong> · Choose a pod and send it out.</sub></td>
-    <td width="50%" valign="top"><img src="docs/media/appraisal.png" width="100%" alt="A cyan ice giant beside its appraisal card, with dials, traits and collect and sell buttons." /><br /><sub><strong>Appraisal</strong> · Read the world before you decide what to do with it.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/observatory.webp" width="100%" alt="A gold-and-glass exploration pod in the observatory." /><br /><strong>01 · Begin an expedition</strong><br /><sub>Choose a pod. Watch the shell open and a new celestial body emerge.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/appraisal.png" width="100%" alt="A newly found ice giant and its detailed appraisal card." /><br /><strong>02 · Read its story</strong><br /><sub>Inspect its grade, scale, materials, special traits, and value.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/media/museum.webp" width="100%" alt="A collected ice giant displayed inside a glass orb in the museum." /><br /><strong>03 · Make it yours</strong><br /><sub>Keep the specimen in a glass orb — or sell it for stardust.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/family-atlas.webp" width="100%" alt="A row of very different worlds and cosmic phenomena." /><br /><strong>04 · Discover the unknown</strong><br /><sub>Fill the atlas and unlock expeditions farther into the cosmos.</sub></td>
   </tr>
 </table>
 
-1. **Open the pod.** Start with **近域** (Near Field). The shell opens, a dust disc takes shape, and the camera follows the body as it forms. Tap or press `Space` if you want to move the sequence along.
-2. **Inspect the discovery.** Drag to turn it or scroll to move closer. The card assembles its name, type, grade, measurements and traits. Pins connect some of those details to features on the body itself.
-3. **Choose `收藏` or `出售`.** Collect to seal the body in a glass orb, or sell it for stardust. Selling funds later pods. Collecting adds the discovery to your museum.
-4. **Follow the catalogue.** **图鉴** tracks discovered types. Each opening also counts toward the next pod tier, including discoveries you sell.
+> **Every world is a one-of-a-kind find.** A generated seed, archetype, grade, and variant influence its shape, surface, colors, and traits. The museum preserves the actual specimen you chose to keep.
 
-### Reading the appraisal
+## 🌌 Celestial collection
 
-The grade stamp runs from **凡品** through **良品**, **珍品**, **绝品**, and **孤品**. The details depend on the specimen. A terrestrial planet can have an ecology and civilization score, while an ice giant can report no ecology and still have significant mineral and energy readings. A name, serial number, radius, material list and traits give each world its own record.
-
-**Stardust** ties the collection loop together. Value reflects the grade, the pod that reached the specimen, its measured attributes and its traits. A distinctive low-grade world can be worth keeping for its appearance. A higher-value find can fund more exploration. [Read the appraisal and economy rules](docs/GAME-SYSTEMS.md).
-
-## The specimen atlas
-
-**23 archetypes across five families.** A specimen's seed, grade and variant shape what you see. Two examples of the same archetype can have different terrain, rings, moons, material palettes or other traits.
+**23 archetypes. Five families. Countless variations.** From fragile rocky planets to impossible structures and strange phenomena, the atlas gives every discovery a place.
 
 <p align="center">
-  <img src="docs/media/family-atlas.webp" width="100%" alt="Five specimens from the game: a ringed glacier world, a banded Jovian giant, a blue giant star, a golden Dyson structure, and a purple nebula." />
+  <img src="docs/media/family-atlas.webp" width="100%" alt="Examples of celestial families: terrestrial worlds, gas giants, stars, megastructures, and anomalies." />
+  <br /><sub>FIVE FAMILIES · DIFFERENT FORMS OF THE UNIVERSE</sub>
 </p>
 
-| Family | Catalogue | What to look for |
-| --- | --- | --- |
-| **Terrestrial planets** | 9 archetypes | Ice shelves, dunes, volcanic flows, faceted minerals and city networks. Rings and moons can appear around a rocky world. |
-| **Gas giants** | 4 archetypes | Banded clouds, polar vortices and ring systems. Hot Jupiters and ice giants have their own atmospheric structure. |
-| **Stars** | 5 archetypes | Granulated surfaces, coronal loops, winds, pulses and glowing shells. The smallest dwarfs and the largest stars read differently at museum scale. |
-| **Megastructures** | 2 archetypes | Dyson swarms, lattices and shells, or ringworlds built around a star. Look for panel reflections, ribs and seams. |
-| **Anomalies** | 3 archetypes | Lensed accretion discs, drifting nebular clouds and planetary fragments with exposed interiors. |
+| Family | Archetypes | Discoveries |
+| :--- | :---: | :--- |
+| 🪐 **Terrestrial worlds** | 9 | Oceans, glaciers, deserts, volcanic surfaces, mineral formations, and cities. |
+| ☁️ **Gas giants** | 4 | Swirling cloud bands, polar vortices, immense rings, and icy atmospheres. |
+| ☀️ **Stars** | 5 | Glowing surfaces, pulsing shells, winds, and coronal structures. |
+| ◈ **Megastructures** | 2 | Dyson constructions and ringworlds built at extraordinary scales. |
+| ✧ **Anomalies** | 3 | Black holes, drifting nebulae, and shattered celestial bodies. |
 
 <details>
-<summary><strong>Open a 12-specimen contact sheet</strong></summary>
-
+<summary><strong>View the 12-specimen gallery</strong></summary>
 <p align="center">
-  <img src="docs/media/specimens.png" width="100%" alt="Twelve differently shaped specimens from all five families, shown together in the rendering lab." />
-  <br /><sub>Mixed-family group captured in the development lab.</sub>
+  <img src="docs/media/specimens.png" width="100%" alt="Twelve specimens from the five celestial families in the rendering lab." />
+  <br /><sub>Twelve examples from the development rendering lab.</sub>
 </p>
-
 </details>
 
-## Four exploration pods
+### 🔍 A closer look at every discovery
 
-Your discovery count unlocks the route, and stardust pays for the trip. Later tiers change the set of worlds you can encounter as well as your odds of getting a higher grade.
+Each find receives a Chinese name, catalogue serial, and grade — **凡品 → 良品 → 珍品 → 绝品 → 孤品**. Depending on its family, the appraisal can include radius, ecological conditions, civilization, resources, energy, and unusual traits. Visual markers link some readings to the object itself.
 
-| Pod | Unlocks after | Cost | What it opens |
-| --- | ---: | ---: | --- |
-| **近域 · Near Field** | 0 discoveries | ✦ 120 | Nearby terrestrial planets and gas giants. |
-| **深空 · Deep Space** | 6 discoveries | ✦ 450 | More giant planets and the first chance of finding a shattered world. |
-| **星海 · Stellar Sea** | 18 discoveries | ✦ 1,500 | Stars and rare discoveries from other families. |
-| **奇点 · Singularity** | 40 discoveries | ✦ 5,000 | A stronger chance of megastructures, black holes and other anomalies. |
+A beautiful common discovery might deserve pride of place. A valuable rare one might finance your next expedition. The choice is yours.
 
-Each tier tracks a dry streak. Its **星运** (exploration luck) rises after repeated openings below **珍品**, eventually guaranteeing a discovery of **珍品** or better. [See tier odds and progression](docs/GAME-SYSTEMS.md#economy).
+## 🚀 Exploration pods
 
-## The museum
+Progress from nearby space toward rare cosmic wonders. Your **discovery count** unlocks new tiers, while **stardust (✦)** pays for openings. Sold specimens still count as discoveries.
 
-The museum is a ring of brass stands and glass orbs. Every specimen in it was one you chose to keep. The plaque records its name and serial number. The object inside it is still the world you opened, down to its original seed and traits.
+| Pod | Unlock at | Cost | Beyond the horizon |
+| :--- | ---: | ---: | :--- |
+| **近域 · Near Field** | Start | ✦ 120 | Terrestrial planets and gas giants |
+| **深空 · Deep Space** | 6 discoveries | ✦ 450 | More giants and the first shattered worlds |
+| **星海 · Stellar Sea** | 18 discoveries | ✦ 1,500 | Stars and rarer celestial families |
+| **奇点 · Singularity** | 40 discoveries | ✦ 5,000 | Better access to megastructures and anomalies |
+
+**星运 · Exploration luck** makes dry streaks less punishing. Every tier tracks its own streak, with increasing chances and eventually a guaranteed **珍品**-or-better result. For exact probabilities, appraisal formulas, and progression, see [Game Systems](docs/GAME-SYSTEMS.md).
+
+## 🏛️ Your museum
 
 <p align="center">
-  <img src="docs/media/museum.webp" width="100%" alt="The collected cyan ice giant in a glass orb on a brass mount, with museum filters and the take-out control." />
-  <br /><sub>The ice giant from the tour after it has been sealed and displayed.</sub>
+  <img src="docs/media/museum.webp" width="100%" alt="A glass-orb museum display holding a procedurally generated ice giant." />
+  <br /><sub>Not a static trophy: the original seeded specimen stays yours to examine.</sub>
 </p>
 
-- **Browse** by swiping around the ring or using the arrow controls. Filters group planets, giants, stars and wonders.
-- **Take a specimen out** with **取出鉴赏** to rotate it, zoom in and return to its appraisal. Choose **放回** when you are finished, or sell it from inspection.
-- **Keep your records.** The catalogue tracks discovered types, while the museum only holds specimens you collected. Your collection and wallet are saved automatically.
+Your collection lives in an observatory of glass orbs and brass stands. Move through the ring, filter your collection, and take a specimen out to rotate and inspect it again. The **图鉴** atlas records every discovered type; the museum contains only the ones you decided to keep.
 
-## Controls and access
+### 💾 A universe that stays with you
 
-The interface is in **Simplified Chinese**. The same game runs in portrait and landscape as well as on desktop. The appraisal moves beneath the specimen on narrow screens.
+- **Automatic local saves** preserve your collection, progress, and stardust in your browser.
+- **Import / export** is available from **设置 → 存档**, so you can carry your collection to another browser.
+- **Offline revisits** work after the hosted game's files have been successfully cached during an online visit.
+- **Installable where supported:** compatible browsers may offer an app-install option.
 
-| Action | Mouse and keyboard | Touch |
-| --- | --- | --- |
-| Rotate | Drag | Drag with one finger |
-| Zoom | Scroll or pinch on a trackpad | Pinch with two fingers |
-| Hurry an effect | Click the scene, `Space` or `Enter` | Tap the scene |
-| Browse the museum | Drag or press `←` / `→` | Swipe |
-| Return to the observatory | Select **观星台** or press `Esc` | Tap **观星台** |
+> [!IMPORTANT]
+> Saves belong to the browser profile and site address you used. Export a backup before clearing browser data or switching devices.
 
-In **设置**, you can adjust graphics quality and the separate music and effects levels, mute sound, or enable **简洁演出** for shorter sequences. The game follows your system's reduced-motion preference. Audio begins on interaction.
+## 🎮 Play & controls
+
+**[▶ Play Pocket Cosmos in your browser](https://seiya058904.github.io/Pocket-Cosmos/)**
+
+The interface is in **Simplified Chinese** and supports desktop and touch layouts in portrait or landscape. You need a browser with **WebGL 2**.
+
+| Action | Mouse / keyboard | Touch |
+| :--- | :--- | :--- |
+| Rotate a specimen | Drag | One-finger drag |
+| Zoom in or out | Scroll / trackpad pinch | Two-finger pinch |
+| Shorten an animation | Click, `Space`, or `Enter` | Tap |
+| Browse the museum | Drag or `←` / `→` | Swipe |
+| Return to observatory | **观星台** or `Esc` | Tap **观星台** |
+
+In **设置**, tune graphics quality, music and effects volume, and **简洁演出** (shorter animations). The game respects reduced-motion preferences; audio starts after interaction.
 
 <details>
-<summary><strong>See the portrait layout</strong></summary>
-
+<summary><strong>See the portrait phone layout</strong></summary>
 <p align="center">
-  <img src="docs/media/phone-appraisal.webp" width="275" alt="Portrait phone layout with a ringed desert planet above its appraisal and touch-friendly collect and sell controls." />
-  <br /><sub>Touch appraisal in the published game.</sub>
+  <img src="docs/media/phone-appraisal.webp" width="275" alt="Portrait phone appraisal layout for a ringed desert planet." />
+  <br /><sub>A touch-friendly appraisal screen.</sub>
 </p>
-
 </details>
 
-### Saves, backups and offline play
+## 🛠️ Under the stars
 
-- **Automatic saves.** Progress lives in this browser profile on this site. Opening the game in another profile or at a different address gives you a separate save.
-- **Portable backups.** Open **设置 → 存档** and use **导出** or **导入**. Export from your current browser first if you want to move an existing collection to the hosted site.
-- **Offline play.** The hosted build caches its own files on your first successful online visit. Once the cache completes, you can reopen it offline. A browser that supports app installation can offer an install option.
+Pocket Cosmos is a continuous Three.js scene, rather than a series of disconnected reveal screens. The pod, formation sequence, appraisal, and museum are choreographed with camera motion, effects, and synthesized sound.
 
-## Inside the observatory
+| Layer | What it does |
+| :--- | :--- |
+| **Procedural celestial bodies** | Seeded terrain and family-specific rendering, materials, and traits |
+| **Discovery & economy** | Weighted rolls, grades, appraisals, stardust, and progression |
+| **Cinematic presentation** | Camera sequences, particle effects, reveal timelines, and glass displays |
+| **Collection & persistence** | Museum views, catalogue progress, local saves, and backups |
+| **Procedural audio** | Web Audio music and effects synthesized in the browser |
 
-The observatory, the birth sequence and the museum share a continuous 3D scene. The camera pulls away from the pod as the body takes shape, then follows the collected orb down to its stand. A seed determines what you discover. Different renderers make the five families behave and look like different objects.
+Built with **TypeScript · Three.js · Vite · WebGL 2 · Web Audio**.
 
-| System | How it works |
-| --- | --- |
-| **Planet surfaces** | Workers generate deterministic terrain and bake height detail. Materials combine the resulting height field with procedural microtextures. |
-| **Bodies and traits** | Each family defines its archetypes, renderer and measurements. A saved body specification preserves its parameters for future views. |
-| **Birth and appraisal** | Timelines drive the pod, dust, camera, reveal, scan and sound cues together. |
-| **Museum rendering** | The ring loads the specimens near the camera and keeps their rendering budget separate from the featured body. |
-| **Sound** | Web Audio synthesizes the underscoring and effects, including the pod charge, appraisal ticks and glass chime. |
+For a deeper technical tour: [Architecture](docs/ARCHITECTURE.md) · [Visual Design](docs/DESIGN.md) · [Game Systems](docs/GAME-SYSTEMS.md) · [Audio](docs/AUDIO.md) · [Browser QA](scripts/qa/README.md).
 
-<details>
-<summary><strong>Source map and verification</strong></summary>
+## ⚙️ Development
 
-| Location | What lives there |
-| --- | --- |
-| [`src/bodies/`](src/bodies/) | Family catalogue, traits, measurements and views |
-| [`src/planet/`](src/planet/) · [`src/render/`](src/render/) | Terrain generation, shadows, materials and post-processing |
-| [`src/cosmos/`](src/cosmos/) · [`src/save/`](src/save/) | Seeded discovery, appraisal, economy and local saves |
-| [`src/stage/`](src/stage/) · [`src/fx/`](src/fx/) | Camera, flow, museum, pod and formation effects |
-| [`src/ui/`](src/ui/) · [`src/audio/`](src/audio/) | Interface, preferences, sound synthesis and mix |
-| [`tests/`](tests/) · [`scripts/qa/`](scripts/qa/) | Determinism and legacy-save guards, motion checks, rendering and browser QA |
-
-Further reading includes [visual and interaction design](docs/DESIGN.md), [engineering architecture](docs/ARCHITECTURE.md), [game systems](docs/GAME-SYSTEMS.md), and [audio synthesis](docs/AUDIO.md).
-
-</details>
-
-## Run locally
-
-Use **Node.js 22.12 or newer** and a browser with **WebGL 2**.
+Requires **Node.js 22.12+** and a WebGL 2-capable browser.
 
 ```bash
 git clone https://github.com/seiya058904/Pocket-Cosmos.git
@@ -194,7 +179,7 @@ npm ci
 npm run dev
 ```
 
-Open the localhost URL printed by Vite. The development server also serves **`/lab.html`** for direct specimen inspection. For example, `/lab.html?arch=ocean&seed=7&grade=3&reveal=0.5` opens a seeded ocean planet halfway through its reveal.
+Open the local address printed by Vite. The development server also includes `/lab.html` for inspecting individual generated bodies.
 
 ```bash
 npm run typecheck
@@ -203,12 +188,32 @@ npm run build
 npm run preview
 ```
 
-The build writes to `dist/`. `npm run preview` serves that production output locally, including its service worker. The [browser QA guide](scripts/qa/README.md) covers catalogue captures, GPU timing, game flow, audio and offline checks. The [Pages workflow](.github/workflows/pages.yml) builds and deploys the published `main` branch.
+Production assets are written to `dist/`. The [GitHub Pages workflow](.github/workflows/pages.yml) deploys the `main` branch.
 
-## Origin and credits
+<details>
+<summary><strong>Source directory guide</strong></summary>
 
-Pocket Cosmos builds on [Tiny Planet](https://github.com/lasseastrup/Tinyplanet), the procedural planet generator and renderer by **lasseastrup**, whose author granted permission to publish this derivative. Pocket Cosmos adds the observatory, collection game, expanded celestial families, appraisal system, and synthesized sound.
+| Directory | Responsibility |
+| :--- | :--- |
+| [`src/bodies/`](src/bodies/) | Celestial archetypes, renderers, traits, and measurements |
+| [`src/planet/`](src/planet/) · [`src/render/`](src/render/) | Terrain, shaders, materials, and lighting |
+| [`src/cosmos/`](src/cosmos/) | Discovery, appraisal, and economy |
+| [`src/stage/`](src/stage/) · [`src/fx/`](src/fx/) | Scenes, cameras, sequences, and effects |
+| [`src/ui/`](src/ui/) · [`src/audio/`](src/audio/) | Interface, accessibility, and sound |
+| [`src/save/`](src/save/) | Persistence and backups |
+| [`tests/`](tests/) · [`scripts/qa/`](scripts/qa/) | Tests and browser verification |
 
-See [NOTICE.md](NOTICE.md) for the upstream and third-party attribution and [third-party notices](https://seiya058904.github.io/Pocket-Cosmos/third-party-notices.txt) for the license texts served with the game.
+</details>
 
-<p align="center"><a href="https://seiya058904.github.io/Pocket-Cosmos/"><strong>Enter the observatory ↗</strong></a></p>
+## 📜 Origin & credits
+
+Pocket Cosmos is a derivative of [Tiny Planet](https://github.com/lasseastrup/Tinyplanet), a procedural planet generator by **lasseastrup**, whose author granted permission to publish this derivative. The observatory, collection game, additional celestial families, appraisal, and synthesized audio are part of Pocket Cosmos.
+
+For upstream attribution and applicable rights, read [NOTICE.md](NOTICE.md) and the [third-party notices](public/third-party-notices.txt). The original project's rights and third-party terms remain in effect.
+
+---
+
+<p align="center">
+  <strong>Somewhere out there is a world only you will find.</strong><br /><br />
+  <a href="https://seiya058904.github.io/Pocket-Cosmos/"><strong>✦ Enter the Observatory ↗</strong></a>
+</p>
