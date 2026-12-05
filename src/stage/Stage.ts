@@ -38,6 +38,11 @@ export class Stage {
   private readonly museumBodies = new Set<BodyView>();
   private readonly compilingBodies = new Set<BodyView>();
   private readonly linkedPrograms = new WeakSet<WebGLProgram>();
+  private parallelCompile: { COMPLETION_STATUS_KHR: number } | null = null;
+  private readonly pendingDisposals: BodyView[] = [];
+  private readonly pendingProbeDisposals: Array<{ framesLeft: number; dispose: () => void }> = [];
+  private targetQuality: QualityLevel;
+  private qualityRequestId = 0;
   readonly animated = new Set<Animated>();
   /** The body that casts sun shadows and is framed by the free camera. */
   hero: BodyView | null = null;
@@ -72,6 +77,7 @@ export class Stage {
   constructor(container: HTMLElement, level: QualityLevel) {
     this.container = container;
     this.quality = qualitySettings(level);
+    this.targetQuality = level;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -79,6 +85,7 @@ export class Stage {
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
     });
+    this.parallelCompile = this.renderer.getContext().getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
     this.renderer.setClearColor(0x000000, 1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
@@ -155,6 +162,7 @@ export class Stage {
 
   private readonly onContextRestored = () => {
     // Three has rebuilt its GPU state. Render target pixels still need to be baked again.
+    this.parallelCompile = this.renderer.getContext().getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
     this.bakeEnvironment();
     this.space.restore(this.renderer, this.scene);
     this.timer.reset();
@@ -185,23 +193,29 @@ export class Stage {
   removeBody(body: BodyView, dispose = true): void {
     this.bodies.delete(body);
     this.museumBodies.delete(body);
-    this.compilingBodies.delete(body);
     if (this.hero === body) this.hero = null;
     body.root.removeFromParent();
     if (dispose) {
-      this.settleShaderLinks();
+      if (this.compilingBodies.has(body)) {
+        // Defer disposal until offscreen compileAsync finishes so ANGLE never deletes a mid-link program.
+        if (!this.pendingDisposals.includes(body)) this.pendingDisposals.push(body);
+        return;
+      }
+      this.settleShaderLinks(false);
       body.dispose();
     }
   }
 
-  private settleShaderLinks(): void {
+  private settleShaderLinks(force = false): void {
     const gl = this.renderer.getContext();
     if (gl.isContextLost()) return;
+    const ext = this.parallelCompile;
     // ANGLE may still query a recently linked program when its last material is freed.
-    // Resolve each native link once while the handle is still valid.
+    // Resolve completed native links once while handles are valid, without blocking on in-flight async compiles.
     for (const entry of this.renderer.info.programs ?? []) {
       const program = entry.program;
       if (!(program instanceof WebGLProgram) || this.linkedPrograms.has(program)) continue;
+      if (!force && ext && !gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) continue;
       gl.getProgramParameter(program, gl.LINK_STATUS);
       this.linkedPrograms.add(program);
     }
@@ -238,6 +252,7 @@ export class Stage {
         r.setRenderTarget(prev);
       }
       await done;
+      for (const b of bodies) b.markCompiled?.();
       if (upload && !this.contextLost && !this.disposed) {
         // Compile alone leaves vertex/index uploads until the first visible draw. Warm those
         // buffers too for the pod tiers that can appear immediately on user input.
@@ -281,6 +296,47 @@ export class Stage {
   }
 
   setQuality(level: QualityLevel): void {
+    if (level === this.targetQuality && level === this.quality.level) return;
+    this.targetQuality = level;
+    const reqId = ++this.qualityRequestId;
+    if (this.manualFrames || this.contextLost || this.disposed) {
+      this.applyQualityNow(level);
+      return;
+    }
+    void this.transitionQualityAsync(level, reqId);
+  }
+
+  private async transitionQualityAsync(level: QualityLevel, reqId: number): Promise<void> {
+    const nextQ = qualitySettings(level);
+    const probes: Array<{ objects: THREE.Object3D[]; dispose: () => void }> = [];
+    const atmoProbe = this.post.createQualityProbe(nextQ);
+    if (atmoProbe) probes.push(atmoProbe);
+    for (const b of this.bodies) {
+      if (this.museumBodies.has(b)) continue;
+      const p = b.qualityProbeObjects?.(level);
+      if (p) probes.push(p);
+    }
+    const disposeAll = () => {
+      for (const p of probes) p.dispose();
+    };
+    if (probes.length) {
+      try {
+        await this.precompile(probes.flatMap((p) => p.objects));
+      } catch {
+        // Fall through to synchronous apply if async precompile fails.
+      }
+    }
+    if (reqId !== this.qualityRequestId || this.disposed || this.contextLost) {
+      this.settleShaderLinks(false);
+      disposeAll();
+      return;
+    }
+    this.applyQualityNow(level);
+    // Keep probe materials alive for 2 rendered frames so live materials acquire the warm cached WebGLPrograms first.
+    if (probes.length) this.pendingProbeDisposals.push({ framesLeft: 2, dispose: disposeAll });
+  }
+
+  private applyQualityNow(level: QualityLevel): void {
     if (level === this.quality.level) return;
     this.quality = qualitySettings(level);
     this.post.setQuality(this.quality);
@@ -326,6 +382,36 @@ export class Stage {
       if (a) this.atmospheres.push(a);
     }
     this.post.render(this.scene, this.camera, dt, this.atmospheres, this.glassVisible);
+    this.flushDeferredDisposals();
+  }
+
+  private flushDeferredDisposals(): void {
+    if (this.pendingDisposals.length) {
+      let write = 0;
+      for (let i = 0; i < this.pendingDisposals.length; i++) {
+        const b = this.pendingDisposals[i];
+        if (this.compilingBodies.has(b)) {
+          this.pendingDisposals[write++] = b;
+        } else {
+          this.settleShaderLinks(false);
+          b.dispose();
+        }
+      }
+      this.pendingDisposals.length = write;
+    }
+    if (this.pendingProbeDisposals.length) {
+      let write = 0;
+      for (let i = 0; i < this.pendingProbeDisposals.length; i++) {
+        const p = this.pendingProbeDisposals[i];
+        if (--p.framesLeft <= 0) {
+          this.settleShaderLinks(false);
+          p.dispose();
+        } else {
+          this.pendingProbeDisposals[write++] = p;
+        }
+      }
+      this.pendingProbeDisposals.length = write;
+    }
   }
 
   /** Reserve screen space (px) covered by UI so the subject stays centred in the visible area. */
@@ -430,7 +516,11 @@ export class Stage {
     this.scene.environment = null;
     this.environmentTarget?.dispose();
     this.environmentTarget = null;
-    this.settleShaderLinks();
+    this.settleShaderLinks(true);
+    for (const p of this.pendingProbeDisposals) p.dispose();
+    this.pendingProbeDisposals.length = 0;
+    for (const b of this.pendingDisposals) b.dispose();
+    this.pendingDisposals.length = 0;
     for (const b of this.bodies) b.dispose();
     for (const b of this.compilingBodies) b.dispose();
     this.bodies.clear();

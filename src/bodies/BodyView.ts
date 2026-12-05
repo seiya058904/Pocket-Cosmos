@@ -36,6 +36,10 @@ export interface BodyView {
   setContainment?(radius: number | null): void;
   setSunDirection(dir: THREE.Vector3): void;
   setQuality(level: QualityLevel): void;
+  /** Optional: called by Stage.precompile() once shader programs are already compiled against the HDR target. */
+  markCompiled?(): void;
+  /** Optional: temporary proxy meshes with cloned materials for async offscreen quality precompilation. */
+  qualityProbeObjects?(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null;
 
   /** Advance animation. `time` and `dt` in seconds. Called once per frame before rendering. */
   update(time: number, dt: number, camera: THREE.PerspectiveCamera): void;

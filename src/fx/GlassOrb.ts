@@ -250,6 +250,16 @@ const SEAL_LIGHT = new THREE.Color(1.0, 0.9, 0.74).multiplyScalar(1.9);
  * A glass orb on GLASS_LAYER. Position `group` at the orb centre. While any orb is visible the
  * stage must render the glass pass: `stage.setGlassVisible(orbs.some((o) => o.visible))`.
  */
+const sharedOrbGeo: Partial<Record<'hero' | 'museum', THREE.SphereGeometry>> = {};
+function getOrbGeometry(detail: 'hero' | 'museum'): THREE.SphereGeometry {
+  let g = sharedOrbGeo[detail];
+  if (!g) {
+    g = new THREE.SphereGeometry(1, detail === 'museum' ? 48 : 128, detail === 'museum' ? 32 : 96);
+    sharedOrbGeo[detail] = g;
+  }
+  return g;
+}
+
 export class GlassOrb {
   readonly group = new THREE.Group();
   readonly uniforms: OrbUniforms;
@@ -263,8 +273,8 @@ export class GlassOrb {
 
   constructor(glass: GlassUniforms, opts: GlassOrbOptions = {}) {
     this.radiusValue = opts.radius ?? 1;
-    const museum = opts.detail === 'museum';
-    this.geometry = new THREE.SphereGeometry(1, museum ? 48 : 128, museum ? 32 : 96);
+    const detail = opts.detail === 'museum' ? 'museum' : 'hero';
+    this.geometry = getOrbGeometry(detail);
     this.uniforms = {
       uNear: { value: 0.05 },
       uFar: { value: 3000 },
@@ -370,7 +380,7 @@ export class GlassOrb {
 
   dispose(): void {
     this.group.removeFromParent();
-    this.geometry.dispose();
+    // Sphere geometry is shared per detail tier; only dispose per-instance shader materials.
     this.backMat.dispose();
     this.frontMat.dispose();
   }
@@ -398,76 +408,138 @@ export interface OrbStandOptions {
  * glass, and a tiny round plinth. Built for a unit orb and scaled by the radius; place `group` at
  * the orb centre. `anchor` sits just below the plinth (plaque labels hang from it, never over the base).
  */
+function mergeStaticParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const p of parts) {
+    totalVerts += p.attributes.position.count;
+    totalIdx += p.index ? p.index.count : p.attributes.position.count;
+  }
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  const idx = totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx);
+  let vOff = 0;
+  let iOff = 0;
+  for (const p of parts) {
+    const pa = p.attributes.position;
+    const na = p.attributes.normal;
+    pos.set(pa.array as Float32Array, vOff * 3);
+    norm.set(na.array as Float32Array, vOff * 3);
+    if (p.index) {
+      const ia = p.index.array;
+      for (let i = 0; i < ia.length; i++) idx[iOff + i] = ia[i] + vOff;
+      iOff += ia.length;
+    } else {
+      for (let i = 0; i < pa.count; i++) idx[iOff + i] = vOff + i;
+      iOff += pa.count;
+    }
+    vOff += pa.count;
+    p.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  merged.setIndex(new THREE.BufferAttribute(idx, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+const sharedStandGeo: Partial<Record<'hero' | 'museum', THREE.BufferGeometry>> = {};
+let sharedMuseumStandMat: THREE.MeshPhysicalMaterial | null = null;
+
+function createStandBrassMaterial(): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: '#c9a35e',
+    metalness: 1,
+    roughness: 0.3,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.18,
+  });
+}
+
+function getStandGeometry(detail: 'hero' | 'museum'): THREE.BufferGeometry {
+  const existing = sharedStandGeo[detail];
+  if (existing) return existing;
+  const museum = detail === 'museum';
+  const tubeSeg = museum ? 24 : 64;
+  const radial = museum ? 5 : 8;
+  const ringSeg = museum ? 64 : 160;
+  const parts: THREE.BufferGeometry[] = [];
+  // Cradle ring just outside the glass at latitude −38°.
+  const ringLat = (-52 * Math.PI) / 180;
+  const ringR = Math.cos(ringLat) * 1.018;
+  const ringY = Math.sin(ringLat) * 1.018;
+  const ring = new THREE.TorusGeometry(ringR, 0.011, radial, ringSeg);
+  ring.rotateX(Math.PI / 2);
+  ring.translate(0, ringY, 0);
+  parts.push(ring);
+  // A finer second ring for the armillary feel.
+  const ring2 = new THREE.TorusGeometry(ringR * 0.97, 0.0045, radial, ringSeg);
+  ring2.rotateX(Math.PI / 2);
+  ring2.translate(0, ringY - 0.035, 0);
+  parts.push(ring2);
+  // Three prongs: from the plinth, out and up through the ring, curling in to touch the glass.
+  for (let i = 0; i < 3; i++) {
+    const a = Math.PI * 0.5 + (i / 3) * Math.PI * 2 + Math.PI / 3;
+    const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    const at = (r: number, y: number) => dir.clone().multiplyScalar(r).setY(y);
+    const tipLat = (-26 * Math.PI) / 180;
+    const tipPos = at(Math.cos(tipLat) * 1.022, Math.sin(tipLat) * 1.022);
+    const ringPos = at(ringR, ringY);
+    const curve = new THREE.CatmullRomCurve3([
+      at(0.11, -1.185),
+      at(0.24, -1.1),
+      at(0.44, -0.97),
+      ringPos,
+      tipPos,
+    ]);
+    parts.push(new THREE.TubeGeometry(curve, tubeSeg, 0.0085, radial, false));
+    const bead = new THREE.SphereGeometry(0.02, museum ? 10 : 16, museum ? 8 : 12);
+    bead.translate(tipPos.x, tipPos.y, tipPos.z);
+    parts.push(bead);
+    const knot = new THREE.SphereGeometry(0.016, museum ? 10 : 16, museum ? 8 : 12);
+    knot.translate(ringPos.x, ringPos.y, ringPos.z);
+    parts.push(knot);
+  }
+  // Plinth.
+  const plinth: Array<[number, number]> = [
+    [0, -1.3],
+    [0.24, -1.3],
+    [0.265, -1.292],
+    [0.27, -1.276],
+    [0.255, -1.262],
+    [0.17, -1.245],
+    [0.135, -1.222],
+    [0.122, -1.198],
+    [0.126, -1.186],
+    [0.09, -1.18],
+    [0, -1.178],
+  ];
+  parts.push(new THREE.LatheGeometry(plinth.map(([r, y]) => new THREE.Vector2(r, y)), museum ? 32 : 72));
+  const merged = mergeStaticParts(parts);
+  sharedStandGeo[detail] = merged;
+  return merged;
+}
+
 export class OrbStand {
   readonly group = new THREE.Group();
   readonly anchor = new THREE.Object3D();
   readonly material: THREE.MeshPhysicalMaterial;
-  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly sharedMat: boolean;
 
   constructor(opts: OrbStandOptions = {}) {
-    const museum = opts.detail === 'museum';
-    this.material = new THREE.MeshPhysicalMaterial({
-      color: '#c9a35e',
-      metalness: 1,
-      roughness: 0.3,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.18,
-    });
-    this.group.name = 'OrbStand';
-    const tubeSeg = museum ? 24 : 64;
-    const radial = museum ? 5 : 8;
-    const ringSeg = museum ? 64 : 160;
-    const add = (g: THREE.BufferGeometry) => {
-      this.geometries.push(g);
-      const m = new THREE.Mesh(g, this.material);
-      this.group.add(m);
-      return m;
-    };
-    // Cradle ring just outside the glass at latitude −38°.
-    const ringLat = (-52 * Math.PI) / 180;
-    const ringR = Math.cos(ringLat) * 1.018;
-    const ringY = Math.sin(ringLat) * 1.018;
-    const ring = add(new THREE.TorusGeometry(ringR, 0.011, radial, ringSeg));
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = ringY;
-    // A finer second ring for the armillary feel.
-    const ring2 = add(new THREE.TorusGeometry(ringR * 0.97, 0.0045, radial, ringSeg));
-    ring2.rotation.x = Math.PI / 2;
-    ring2.position.y = ringY - 0.035;
-    // Three prongs: from the plinth, out and up through the ring, curling in to touch the glass.
-    for (let i = 0; i < 3; i++) {
-      const a = Math.PI * 0.5 + (i / 3) * Math.PI * 2 + Math.PI / 3;
-      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      const at = (r: number, y: number) => dir.clone().multiplyScalar(r).setY(y);
-      const tipLat = (-26 * Math.PI) / 180;
-      const curve = new THREE.CatmullRomCurve3([
-        at(0.11, -1.185),
-        at(0.24, -1.1),
-        at(0.44, -0.97),
-        at(ringR, ringY),
-        at(Math.cos(tipLat) * 1.022, Math.sin(tipLat) * 1.022),
-      ]);
-      add(new THREE.TubeGeometry(curve, tubeSeg, 0.0085, radial, false));
-      const bead = add(new THREE.SphereGeometry(0.02, museum ? 10 : 16, museum ? 8 : 12));
-      bead.position.copy(at(Math.cos(tipLat) * 1.022, Math.sin(tipLat) * 1.022));
-      const knot = add(new THREE.SphereGeometry(0.016, museum ? 10 : 16, museum ? 8 : 12));
-      knot.position.copy(at(ringR, ringY));
+    const detail = opts.detail === 'museum' ? 'museum' : 'hero';
+    if (detail === 'museum') {
+      sharedMuseumStandMat ??= createStandBrassMaterial();
+      this.material = sharedMuseumStandMat;
+      this.sharedMat = true;
+    } else {
+      this.material = createStandBrassMaterial();
+      this.sharedMat = false;
     }
-    // Plinth.
-    const plinth: Array<[number, number]> = [
-      [0, -1.3],
-      [0.24, -1.3],
-      [0.265, -1.292],
-      [0.27, -1.276],
-      [0.255, -1.262],
-      [0.17, -1.245],
-      [0.135, -1.222],
-      [0.122, -1.198],
-      [0.126, -1.186],
-      [0.09, -1.18],
-      [0, -1.178],
-    ];
-    add(new THREE.LatheGeometry(plinth.map(([r, y]) => new THREE.Vector2(r, y)), museum ? 32 : 72));
+    this.group.name = 'OrbStand';
+    // All 12 static brass elements are merged into a single shared BufferGeometry (1 draw call per stand).
+    this.group.add(new THREE.Mesh(getStandGeometry(detail), this.material));
     this.group.add(this.anchor);
     this.setAnchorGap(opts.anchorGap ?? 0.06);
     this.setRadius(opts.radius ?? 1);
@@ -493,7 +565,6 @@ export class OrbStand {
 
   dispose(): void {
     this.group.removeFromParent();
-    for (const g of this.geometries) g.dispose();
-    this.material.dispose();
+    if (!this.sharedMat) this.material.dispose();
   }
 }

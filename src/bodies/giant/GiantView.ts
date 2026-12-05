@@ -530,8 +530,23 @@ export class GiantView implements BodyView {
 
   setQuality(level: QualityLevel): void {
     if (!this.hero) return;
-    this.planetMat.defines.OCTAVES = OCTAVES[level];
+    const oct = OCTAVES[level];
+    if (this.planetMat.defines.OCTAVES === oct) return;
+    this.planetMat.defines.OCTAVES = oct;
     this.planetMat.needsUpdate = true;
+  }
+
+  qualityProbeObjects(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null {
+    if (!this.hero) return null;
+    const oct = OCTAVES[level];
+    if (this.planetMat.defines.OCTAVES === oct) return null;
+    const mat = this.planetMat.clone();
+    mat.defines = { ...this.planetMat.defines, OCTAVES: oct };
+    mat.needsUpdate = true;
+    return {
+      objects: [new THREE.Mesh(this.planet.geometry, mat)],
+      dispose: () => mat.dispose(),
+    };
   }
 
   update(time: number, _dt: number, _camera: THREE.PerspectiveCamera): void {

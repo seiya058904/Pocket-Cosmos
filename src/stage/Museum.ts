@@ -16,6 +16,9 @@ export const ORB_RADIUS = 0.95;
 /** How many neighbours on each side of the focus get a live body. */
 const LIVE_WINDOW = 3;
 const CONCURRENT_LOADS = 2;
+/** Bounded warm residency caps: avoids rebuilding/recompiling when scrolling back or returning from inspect. */
+const MAX_RESIDENT_ACTIVE = 9;
+const MAX_RESIDENT_INACTIVE = 5;
 
 export interface MuseumItem {
   id: string;
@@ -73,6 +76,9 @@ export class Museum {
   private readonly studio = new THREE.Vector3();
   private readonly camRight = new THREE.Vector3();
   private readonly camUp = new THREE.Vector3();
+  private readonly shotPos = new THREE.Vector3();
+  private readonly shotTarget = new THREE.Vector3();
+  private readonly plaquePos = new THREE.Vector3();
   /** A faint engraved orbit line linking the orbs' stands. */
   private readonly track: THREE.Mesh;
 
@@ -176,19 +182,19 @@ export class Museum {
     const step = SPACING / this.radius;
     const a = pos * step;
     const dir = this.tmp.set(Math.sin(a), 0, -Math.cos(a));
-    const target = dir.clone().multiplyScalar(this.radius).add(this.group.position);
+    const target = this.shotTarget.copy(dir).multiplyScalar(this.radius).add(this.group.position);
     // Stand inside the ring looking out, a little above the orbs.
-    const position = dir.clone().multiplyScalar(this.radius - VIEW_DISTANCE).add(this.group.position);
+    const position = this.shotPos.copy(dir).multiplyScalar(this.radius - VIEW_DISTANCE).add(this.group.position);
     position.y += 0.9;
     target.y += 0.05;
-    const shot = out ?? makeShot(position, target, 35);
     if (out) {
       out.position.copy(position);
       out.target.copy(target);
       out.up.set(0, 1, 0);
       out.fov = 35;
+      return out;
     }
-    return shot;
+    return makeShot(position.clone(), target.clone(), 35);
   }
 
   /** Current browsing framing. */
@@ -239,14 +245,13 @@ export class Museum {
 
   /** Screen data for each visible plaque (for the UI): id, world anchor, distance to focus. */
   forEachVisible(fn: (item: MuseumItem, anchor: THREE.Vector3, offset: number) => void): void {
-    const p = new THREE.Vector3();
+    const p = this.plaquePos;
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
       if (s.detached) continue;
       const off = i - this.focusPos;
       if (Math.abs(off) > LIVE_WINDOW + 0.5) continue;
       if (s.orb.plaqueAnchor) {
-        s.holder.updateMatrixWorld(true);
         s.orb.plaqueAnchor(p);
       } else {
         this.slotWorldPosition(i, p);
@@ -269,11 +274,13 @@ export class Museum {
     this.camUp.setFromMatrixColumn(cam.matrixWorld, 1);
     let nextLoad: Slot | undefined;
     let nextDistance = Infinity;
+    let residentCount = 0;
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
       const distance = Math.abs(i - this.focusPos);
       const near = distance <= LIVE_WINDOW + 0.5;
       s.holder.visible = near && !s.detached;
+      if (s.body) residentCount++;
       if (near && !s.body && !s.loading && !s.failed && distance < nextDistance) {
         nextLoad = s;
         nextDistance = distance;
@@ -281,7 +288,6 @@ export class Museum {
       if (!near) {
         if (s.loading) s.loading.cancelled = true;
         s.failed = false;
-        if (s.body && distance > LIVE_WINDOW + 2) this.unloadBody(s);
       }
       if (s.holder.visible) {
         s.orb.update(time, dt);
@@ -296,6 +302,7 @@ export class Museum {
         s.orb.setKeyLight?.(this.studio);
       }
     }
+    if (residentCount > MAX_RESIDENT_ACTIVE) this.evictFarthest(MAX_RESIDENT_ACTIVE);
     if (nextLoad && this.loadingCount < CONCURRENT_LOADS) void this.loadBody(nextLoad);
   }
 
@@ -317,6 +324,7 @@ export class Museum {
       await view.ready;
       if (job.cancelled) return;
       await this.stage.precompile([view.root]);
+      view.markCompiled?.();
       if (job.cancelled) return;
       s.holder.add(view.root);
       this.stage.addBody(view, false, true);
@@ -331,6 +339,25 @@ export class Museum {
       if (view) this.stage.removeBody(view);
       s.loading = null;
       --this.loadingCount;
+    }
+  }
+
+  private evictFarthest(cap: number): void {
+    const loaded: Array<{ slot: Slot; dist: number }> = [];
+    for (let i = 0; i < this.slots.length; i++) {
+      const slot = this.slots[i];
+      if (!slot.body) continue;
+      const dist = Math.abs(i - this.focusPos);
+      if (dist > LIVE_WINDOW + 0.5 || !this.active) loaded.push({ slot, dist });
+    }
+    let total = 0;
+    for (const s of this.slots) if (s.body) total++;
+    if (total <= cap) return;
+    loaded.sort((a, b) => b.dist - a.dist);
+    for (const entry of loaded) {
+      if (total <= cap) break;
+      this.unloadBody(entry.slot);
+      total--;
     }
   }
 
@@ -350,10 +377,13 @@ export class Museum {
   setActive(active: boolean): void {
     this.active = active;
     this.group.visible = active;
-    if (!active) for (const s of this.slots) {
-      if (s.loading) s.loading.cancelled = true;
-      s.failed = false;
-      this.unloadBody(s);
+    if (!active) {
+      for (const s of this.slots) {
+        if (s.loading) s.loading.cancelled = true;
+        s.failed = false;
+      }
+      // Keep the focused window warm across brief observatory/inspect roundtrips, bounded by cap.
+      this.evictFarthest(MAX_RESIDENT_INACTIVE);
     }
   }
 

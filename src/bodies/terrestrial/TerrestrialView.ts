@@ -154,8 +154,16 @@ export class TerrestrialView implements BodyView {
     this.planet.setSunDirection(dir);
   }
 
+  markCompiled(): void {
+    this.compiled = 'done';
+  }
+
   setQuality(level: QualityLevel): void {
     this.planet.setQuality(qualitySettings(level).defines);
+  }
+
+  qualityProbeObjects(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null {
+    return this.planet.createQualityProbe(qualitySettings(level).defines);
   }
 
   update(time: number, dt: number, camera: THREE.PerspectiveCamera): void {

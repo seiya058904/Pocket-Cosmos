@@ -679,6 +679,52 @@ export class PlanetView {
     this.configureShadows();
   }
 
+  /** Temporary proxy meshes for async offscreen compilation of the next quality tier's shaders. */
+  createQualityProbe(next: QualityDefines): { objects: THREE.Object3D[]; dispose(): void } | null {
+    const nextDefines: QualityDefines = { ...next, SUN_SHADOWS: next.SUN_SHADOWS > 0 ? next.SUN_SHADOWS : 0 };
+    const entries: Array<{ mesh: THREE.Mesh | THREE.InstancedMesh | null; mat: THREE.ShaderMaterial }> = [
+      { mesh: this.terrain, mat: this.terrainMat },
+      { mesh: this.wants.ocean ? this.ocean : null, mat: this.oceanMat },
+      { mesh: this.moons[0]?.mesh ?? null, mat: this.moonMat },
+      { mesh: this.wants.clouds ? this.clouds : null, mat: this.cloudMat },
+      { mesh: this.wants.cirrus ? this.cirrus : null, mat: this.cirrusMat },
+      { mesh: this.wants.rings ? this.ringBack : null, mat: this.ringBackMat },
+      { mesh: this.wants.rings ? this.ringFront : null, mat: this.ringFrontMat },
+      { mesh: this.propMeshes.values().next().value ?? null, mat: this.propMat },
+      { mesh: this.wants.puffs ? this.puffs : null, mat: this.puffMat },
+      { mesh: this.orbitalRing, mat: this.orbitalMat },
+    ];
+    const objects: THREE.Object3D[] = [];
+    const mats: THREE.ShaderMaterial[] = [];
+    for (const { mesh, mat } of entries) {
+      if (!mesh) continue;
+      let changed = false;
+      for (const [k, v] of Object.entries(nextDefines)) {
+        if (mat.defines[k] !== v) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) continue;
+      const clone = mat.clone();
+      clone.defines = { ...mat.defines, ...nextDefines };
+      clone.needsUpdate = true;
+      mats.push(clone);
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+        objects.push(new THREE.InstancedMesh(mesh.geometry, clone, 1));
+      } else {
+        objects.push(new THREE.Mesh(mesh.geometry, clone));
+      }
+    }
+    if (!objects.length) return null;
+    return {
+      objects,
+      dispose: () => {
+        for (const m of mats) m.dispose();
+      },
+    };
+  }
+
   private get allMaterials(): THREE.ShaderMaterial[] {
     return [this.terrainMat, this.oceanMat, this.moonMat, this.cloudMat, this.cirrusMat, this.ringBackMat, this.ringFrontMat, this.propMat, this.puffMat, this.orbitalMat];
   }
@@ -686,8 +732,14 @@ export class PlanetView {
   private applyDefines(): void {
     const d = this.effectiveDefines();
     for (const m of this.allMaterials) {
-      Object.assign(m.defines, d);
-      m.needsUpdate = true;
+      let changed = false;
+      for (const [k, v] of Object.entries(d)) {
+        if (m.defines[k] !== v) {
+          m.defines[k] = v;
+          changed = true;
+        }
+      }
+      if (changed) m.needsUpdate = true;
     }
   }
 

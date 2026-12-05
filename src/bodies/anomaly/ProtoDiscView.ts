@@ -371,6 +371,18 @@ export class ProtoDiscView implements BodyView {
     }
   }
 
+  qualityProbeObjects(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null {
+    const steps = stepsOf(level, this.museum);
+    if (this.mat.defines.STEPS === steps) return null;
+    const mat = this.mat.clone();
+    mat.defines = { ...this.mat.defines, STEPS: steps };
+    mat.needsUpdate = true;
+    return {
+      objects: [new THREE.Mesh(this.mesh.geometry, mat)],
+      dispose: () => mat.dispose(),
+    };
+  }
+
   update(time: number, _dt: number, _camera: THREE.PerspectiveCamera): void {
     this.time = time;
     this.mat.uniforms.uTime.value = time;

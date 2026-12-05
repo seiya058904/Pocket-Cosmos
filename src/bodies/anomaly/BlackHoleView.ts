@@ -758,8 +758,24 @@ export class BlackHoleView implements BodyView {
   }
 
   setQuality(level: QualityLevel): void {
-    this.material.defines = this.defines(level);
+    const next = this.defines(level);
+    const cur = this.material.defines;
+    if (Object.entries(next).every(([k, v]) => cur[k] === v)) return;
+    this.material.defines = next;
     this.material.needsUpdate = true;
+  }
+
+  qualityProbeObjects(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null {
+    const next = this.defines(level);
+    const cur = this.material.defines;
+    if (Object.entries(next).every(([k, v]) => cur[k] === v)) return null;
+    const mat = this.material.clone();
+    mat.defines = next;
+    mat.needsUpdate = true;
+    return {
+      objects: [new THREE.Mesh(this.mesh.geometry, mat)],
+      dispose: () => mat.dispose(),
+    };
   }
 
   update(time: number): void {

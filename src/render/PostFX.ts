@@ -403,16 +403,36 @@ export class PostFX {
 
   setQuality(q: QualitySettings): void {
     const msaaChanged = q.msaa !== this.quality.msaa;
+    const atmoChanged = this.atmoMat.defines.ATMO_STEPS !== q.atmoSteps || this.atmoMat.defines.ATMO_LIGHT_STEPS !== q.atmoLightSteps;
     this.quality = q;
-    this.atmoMat.defines.ATMO_STEPS = q.atmoSteps;
-    this.atmoMat.defines.ATMO_LIGHT_STEPS = q.atmoLightSteps;
-    this.atmoMat.needsUpdate = true;
+    if (atmoChanged) {
+      this.atmoMat.defines.ATMO_STEPS = q.atmoSteps;
+      this.atmoMat.defines.ATMO_LIGHT_STEPS = q.atmoLightSteps;
+      this.atmoMat.needsUpdate = true;
+    }
     if (msaaChanged) {
       this.sceneRT.depthTexture?.dispose();
       this.sceneRT.dispose();
       this.sceneRT = this.createSceneTarget(this.width, this.height, q.msaa);
     }
     this.setSize(this.width, this.height);
+  }
+
+  /** Temporary fullscreen quad with cloned atmosphere shader for async quality precompilation. */
+  createQualityProbe(q: QualitySettings): { objects: THREE.Object3D[]; dispose(): void } | null {
+    if (this.atmoMat.defines.ATMO_STEPS === q.atmoSteps && this.atmoMat.defines.ATMO_LIGHT_STEPS === q.atmoLightSteps) return null;
+    const mat = this.atmoMat.clone();
+    mat.defines = { ...this.atmoMat.defines, ATMO_STEPS: q.atmoSteps, ATMO_LIGHT_STEPS: q.atmoLightSteps };
+    mat.needsUpdate = true;
+    const geo = new THREE.PlaneGeometry(2, 2);
+    const mesh = new THREE.Mesh(geo, mat);
+    return {
+      objects: [mesh],
+      dispose: () => {
+        geo.dispose();
+        mat.dispose();
+      },
+    };
   }
 
   setSize(width: number, height: number): void {

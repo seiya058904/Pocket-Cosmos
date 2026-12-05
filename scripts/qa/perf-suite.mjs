@@ -240,11 +240,12 @@ await run('perf-suite', opts, async ({ browser, url, report }) => {
         await delay(600);
       }));
 
-      // 1e. Quality switching on hero (high -> medium -> low -> high)
+      // 1e. Quality switching on hero (high -> medium -> low -> high, waiting for each tier to fully apply)
       rows.push(await measureWindow(page, 'desktop-quality-switch-hero', async () => {
         for (const q of ['medium', 'low', 'high']) {
           await page.evaluate((lvl) => window.__pc.stage.setQuality(lvl), q);
-          await delay(350);
+          await page.waitForFunction((lvl) => window.__pc.stage.quality.level === lvl, q, { timeout: 3000 });
+          await delay(250);
         }
       }));
 
