@@ -59,18 +59,20 @@ uniform float uRise;
 #ifdef HEIGHT_FIELD
 uniform highp sampler2DArray uMicroTerrain;
 
-float materialGrain(vec3 dir, float layer) {
+float materialGrain(vec3 dir, float layer, float boost) {
   vec3 w = pow(abs(dir), vec3(4.0));
   w /= dot(w, vec3(1.0));
   vec3 p1 = dir * 34.0;
   float g1 = dot(w, vec3(texture(uMicroTerrain, vec3(p1.yz, layer)).r,
                          texture(uMicroTerrain, vec3(p1.xz, layer)).r,
                          texture(uMicroTerrain, vec3(p1.xy, layer)).r)) - 0.5;
+  if (boost <= 0.32) return g1;
   vec3 p2 = dir * 112.0;
   float g2 = dot(w, vec3(texture(uMicroTerrain, vec3(p2.yz, layer)).r,
                          texture(uMicroTerrain, vec3(p2.xz, layer)).r,
                          texture(uMicroTerrain, vec3(p2.xy, layer)).r)) - 0.5;
-  return g1 * 0.68 + g2 * 0.32;
+  float hi = smoothstep(0.32, 0.85, boost);
+  return mix(g1, g1 * 0.68 + g2 * 0.32, hi);
 }
 #endif
 uniform float uLapse;
@@ -268,9 +270,11 @@ void main() {
 #endif
   float n1 = snoise(np);
   float n2 = snoise(np * 2.9 + 13.0);
-  // Extra micro detail fades in as the camera gets close (also active on smooth height-field worlds).
+  // Extra micro detail fades in as the camera gets close (height-field worlds use 256^2 multi-octave micro-terrain).
   float boost = clamp(uDetailBoost, 0.0, 1.0);
+#ifndef HEIGHT_FIELD
   if (boost > 0.0) n2 = mix(n2, n2 * 0.72 + snoise(np * 6.8 - 3.0) * 0.42, boost);
+#endif
 #endif
   float nd = n1 * 0.65 + n2 * 0.35;
   vec2 relief = vData.xw;
@@ -575,7 +579,7 @@ void main() {
     else if (moist < 0.27 || underwater) { layer = 1.0; strength = underwater ? 0.3 : 1.0 - smoothstep(0.18, 0.27, moist); }
     else strength = smoothstep(0.27, 0.34, moist) * (1.0 - smoothstep(0.32, 0.5, rockAmt));
     strength *= (snow > 0.5) ? 1.0 : 1.0 - smoothstep(0.32, 0.5, snow);
-    float micro = materialGrain(dir, layer) * strength * boost * uRise;
+    float micro = materialGrain(dir, layer, boost) * strength * boost * uRise;
     bump += micro * 0.00036;
     albedo *= 1.0 + micro * 0.22;
   }
