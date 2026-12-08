@@ -246,6 +246,7 @@ export class SurfaceFlight implements ExploreSession {
       nearestLandmark: this.sampler.nearestLandmark(this.dir),
       viewMode: this.viewMode,
       lightMode: this.lightMode,
+      lightSupported: true,
       pureView: false,
     };
 

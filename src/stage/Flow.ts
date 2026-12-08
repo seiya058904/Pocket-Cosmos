@@ -5,6 +5,7 @@ import { FAMILIES, loadFamily } from '../cosmos/archetypes';
 import { buildSpec } from '../cosmos/buildSpec';
 import type { BodySpec } from '../cosmos/spec';
 import { ExploreInput, type ExploreAction } from '../explore/ExploreInput';
+import { OrbitalFlight, orbitalEnvelopeFor } from '../explore/OrbitalFlight';
 import { SurfaceFlight } from '../explore/SurfaceFlight';
 import type { ExploreSession } from '../explore/types';
 import type { AppraisalView, SettingsView, UI } from '../ui/UI';
@@ -212,7 +213,8 @@ export class Flow {
   private syncMuseumFocus(sound: boolean): void {
     const focused = this.museum.focusedItem;
     const id = focused?.id ?? null;
-    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), '巡航');
+    const label = this.exploreLabelFor(focused?.spec ?? null);
+    this.ui.setMuseumExploreAvailable(Boolean(label), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
     if (id === this.lastMuseumFocusId) return;
     this.lastMuseumFocusId = id;
     this.ui.setMuseumFocus(focused);
@@ -233,7 +235,8 @@ export class Flow {
     this.syncPlaques();
     this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
     this.ui.setMuseumFocus(this.museum.focusedItem);
-    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(this.museum.focusedItem?.spec ?? null)), '巡航');
+    const focused = this.museum.focusedItem;
+    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
   }
 
   takeOut(): void {
@@ -269,7 +272,7 @@ export class Flow {
   }
 
   toggleExploreLight(): void {
-    if (!this.explore) return;
+    if (!this.explore || !this.explore.telemetry.lightSupported) return;
     const next = this.explore.telemetry.lightMode === 'follow' ? 'natural' : 'follow';
     this.explore.setLightMode(next);
     this.ui.updateExploreHud(this.explore.telemetry);
@@ -323,7 +326,7 @@ export class Flow {
   private exploreLabelFor(spec: BodySpec | null): string | null {
     if (!spec) return null;
     if (spec.family === 'terrestrial') return '地表巡航';
-    return null;
+    return orbitalEnvelopeFor(spec, 1.5).modeLabel;
   }
 
   putBack(): void {
@@ -1037,7 +1040,8 @@ export class Flow {
     this.ui.setMode('museum');
     this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
     this.ui.setMuseumFocus(this.museum.focusedItem);
-    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(this.museum.focusedItem?.spec ?? null)), '巡航');
+    const focused = this.museum.focusedItem;
+    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
     this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
     this.stage.controls.enabled = false;
     this.director.take();
@@ -1197,7 +1201,14 @@ export class Flow {
         this.stage.quality.defines.SUN_SHADOWS > 0,
       );
     }
-    return null;
+    return new OrbitalFlight(
+      hero.view,
+      this.stage.scene,
+      hero.spec,
+      hero.appraisal?.radiusKm ?? 60000,
+      this.stage.sunDir,
+      (dir) => this.stage.setSunDirection(dir),
+    );
   }
 
   private async startExploreSequence(returnTo: 'appraisal' | 'inspect'): Promise<void> {

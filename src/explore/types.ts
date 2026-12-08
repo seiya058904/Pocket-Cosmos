@@ -34,6 +34,7 @@ export interface ExploreTelemetry {
   nearestLandmark: string | null;
   viewMode: ExploreViewMode;
   lightMode: ExploreLightMode;
+  lightSupported: boolean;
   pureView: boolean;
 }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SHADOW_LAYER } from '../render/SunShadow';
 
-const TRAIL_CAP = 180;
+const TRAIL_CAP = 360;
 
 const TRAIL_VERT = /* glsl */ `
 attribute float aSize;
@@ -62,6 +62,8 @@ export class ScoutCraft {
   private readonly pHot = new Float32Array(TRAIL_CAP);
   private trailCount = 0;
   private emitCarry = 0;
+  private hasPrevPos = false;
+  private readonly prevPos = new THREE.Vector3();
   private readonly trailGeo: THREE.BufferGeometry;
   private readonly trailMat: THREE.ShaderMaterial;
 
@@ -232,6 +234,7 @@ export class ScoutCraft {
   clearTrail(): void {
     this.trailCount = 0;
     this.emitCarry = 0;
+    this.hasPrevPos = false;
     this.trailGeo.setDrawRange(0, 0);
   }
 
@@ -291,38 +294,51 @@ export class ScoutCraft {
       i++;
     }
 
-    // Emit fresh particles from twin & center nozzles in parent local frame.
+    // Emit smooth continuous ribbon particles interpolated along the craft's motion segment.
     if (emit && this.root.visible) {
-      const rate = 28 + boost * 42;
-      this.emitCarry = Math.min(6, this.emitCarry + rate * dt);
-      const nEmit = Math.floor(this.emitCarry);
+      const moved = this.hasPrevPos ? this.prevPos.distanceTo(this.root.position) : 0;
+      const distSteps = moved > 1e-6 ? moved / Math.max(unitScale * 0.11, 1e-4) : 0;
+      const rate = 34 + boost * 44;
+      this.emitCarry = Math.min(8, this.emitCarry + Math.max(rate * dt, distSteps));
+      const nEmit = Math.min(6, Math.floor(this.emitCarry));
       this.emitCarry -= nEmit;
+      const scale = this.root.scale.x;
       for (let e = 0; e < nEmit; e++) {
+        const frac = nEmit > 1 ? (e + 1) / nEmit : 1;
+        if (this.hasPrevPos) {
+          this.tmpC.lerpVectors(this.prevPos, this.root.position, frac);
+        } else {
+          this.tmpC.copy(this.root.position);
+        }
+        const subAge = (1 - frac) * dt;
         for (let nz = 0; nz < NOZZLE_LOCAL.length; nz++) {
           if (this.trailCount >= TRAIL_CAP) break;
-          // At cruise, emit mainly from twin outer nozzles; center drive fires strongly on boost.
           if (nz === 2 && boost < 0.15 && (e & 1) === 1) continue;
           const idx = this.trailCount++;
-          this.tmpA.copy(NOZZLE_LOCAL[nz]).multiplyScalar(this.root.scale.x);
-          this.tmpA.applyQuaternion(this.root.quaternion).add(this.root.position);
-          const jitter = unitScale * 0.04;
-          const jx = (Math.sin(time * 91.3 + idx * 17.7) * 0.5) * jitter;
-          const jy = (Math.cos(time * 73.1 + idx * 11.3) * 0.5) * jitter;
-          const jz = (Math.sin(time * 57.9 + idx * 29.1) * 0.5) * jitter;
+          this.tmpA.copy(NOZZLE_LOCAL[nz]).multiplyScalar(scale);
+          this.tmpA.applyQuaternion(this.root.quaternion).add(this.tmpC);
+          const jitter = unitScale * 0.025;
+          const jx = Math.sin(time * 91.3 + idx * 17.7) * 0.5 * jitter;
+          const jy = Math.cos(time * 73.1 + idx * 11.3) * 0.5 * jitter;
+          const jz = Math.sin(time * 57.9 + idx * 29.1) * 0.5 * jitter;
           this.pPos[idx * 3] = this.tmpA.x + jx;
           this.pPos[idx * 3 + 1] = this.tmpA.y + jy;
           this.pPos[idx * 3 + 2] = this.tmpA.z + jz;
-          const exhaustSpeed = unitScale * (1.2 + boost * 2.2);
+          const exhaustSpeed = unitScale * (0.95 + boost * 1.9);
           this.tmpB.copy(parentForward).multiplyScalar(-exhaustSpeed);
           this.pVel[idx * 3] = this.tmpB.x;
           this.pVel[idx * 3 + 1] = this.tmpB.y;
           this.pVel[idx * 3 + 2] = this.tmpB.z;
-          this.pAge[idx] = 0;
-          this.pLife[idx] = 0.28 + boost * 0.24 + (nz === 2 ? 0.08 : 0);
-          this.pBaseSize[idx] = unitScale * (nz === 2 ? 0.28 : 0.21) * (1 + boost * 0.45);
+          this.pAge[idx] = subAge;
+          this.pLife[idx] = 0.24 + boost * 0.22 + (nz === 2 ? 0.06 : 0);
+          this.pBaseSize[idx] = unitScale * (nz === 2 ? 0.29 : 0.23) * (1 + boost * 0.4);
           this.pHot[idx] = nz === 2 ? Math.min(1, 0.55 + boost * 0.45) : boost;
         }
       }
+      this.prevPos.copy(this.root.position);
+      this.hasPrevPos = true;
+    } else {
+      this.hasPrevPos = false;
     }
 
     // Upload live attributes.
@@ -330,15 +346,15 @@ export class ScoutCraft {
       const t = this.pAge[k] / Math.max(this.pLife[k], 1e-4);
       const fade = (1 - t) * (1 - t);
       const hot = this.pHot[k];
-      this.pSize[k] = this.pBaseSize[k] * (1 - t * 0.55);
+      this.pSize[k] = this.pBaseSize[k] * (1 - t * 0.52);
       // Warm golden-ivory at cruise blending into bright sky-cyan under boost.
-      const r = (1.15 * (1 - hot) + 0.55 * hot) * fade * 1.45;
-      const g = (0.95 * (1 - hot) + 1.45 * hot) * fade * 1.45;
-      const b = (0.62 * (1 - hot) + 2.65 * hot) * fade * 1.45;
+      const r = (1.12 * (1 - hot) + 0.52 * hot) * fade * 1.15;
+      const g = (0.92 * (1 - hot) + 1.38 * hot) * fade * 1.15;
+      const b = (0.60 * (1 - hot) + 2.45 * hot) * fade * 1.15;
       this.pCol[k * 4] = r;
       this.pCol[k * 4 + 1] = g;
       this.pCol[k * 4 + 2] = b;
-      this.pCol[k * 4 + 3] = fade * 0.85;
+      this.pCol[k * 4 + 3] = fade * 0.62;
     }
 
     this.trailMat.uniforms.uPxScale.value = (camera.projectionMatrix.elements[5] * viewportH) * 0.5;

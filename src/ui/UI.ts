@@ -215,6 +215,7 @@ export class UI {
   private readonly exploreTitle: HTMLElement;
   private readonly exploreBadge: HTMLElement;
   private readonly exploreLandmark: HTMLElement;
+  private readonly exploreAltLabel: HTMLElement;
   private readonly exploreAlt: HTMLElement;
   private readonly exploreSpeedFill: HTMLElement;
   private readonly exploreViewBtn: HTMLButtonElement;
@@ -312,6 +313,7 @@ export class UI {
     this.exploreTitle = h('span', { class: 'explore-name body-name' });
     this.exploreBadge = h('span', { class: 'explore-badge' });
     this.exploreLandmark = h('span', { class: 'explore-landmark is-empty' });
+    this.exploreAltLabel = h('span', { class: 'muted', text: '高度' });
     this.exploreAlt = h('span', { class: 'num' });
     this.exploreSpeedFill = h('span', { class: 'explore-speed-fill' });
     this.exploreViewBtn = h(
@@ -350,7 +352,7 @@ export class UI {
       h(
         'div',
         { class: 'explore-telemetry' },
-        h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '高度' }), this.exploreAlt),
+        h('span', { class: 'tele-item' }, this.exploreAltLabel, this.exploreAlt),
         h('span', { class: 'tele-sep' }),
         h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '航速' }), h('span', { class: 'explore-speed' }, this.exploreSpeedFill)),
       ),
@@ -460,7 +462,16 @@ export class UI {
   }
 
   updateExploreHud(t: ExploreTelemetry): void {
-    const altText = t.altitudeKm >= 1000 ? `${(t.altitudeKm / 1000).toFixed(1)}k km` : `${t.altitudeKm} km`;
+    const altLabel = t.kind === 'orbital' ? '轨距' : '高度';
+    if (this.exploreAltLabel.textContent !== altLabel) this.exploreAltLabel.textContent = altLabel;
+    const km = t.altitudeKm;
+    const altText = km >= 1e11
+      ? `${Math.max(0.01, km / 9.461e12).toFixed(2)} ly`
+      : km >= 1.5e7
+        ? `${(km / 1.496e8).toFixed(2)} AU`
+        : km >= 1e4
+          ? `${(km / 1e4).toFixed(1)} 万 km`
+          : `${formatNumber(km)} km`;
     if (this.exploreAlt.textContent !== altText) this.exploreAlt.textContent = altText;
     this.exploreSpeedFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, t.speedNorm)).toFixed(3)})`;
     this.exploreSpeedFill.classList.toggle('is-boost', t.boost > 0.25);
@@ -476,6 +487,7 @@ export class UI {
     const lightLabel = t.lightMode === 'follow' ? '昼光' : '晨昏';
     const lSpan = this.exploreLightBtn.querySelector('span');
     if (lSpan && lSpan.textContent !== lightLabel) lSpan.textContent = lightLabel;
+    this.exploreLightBtn.hidden = !t.lightSupported;
   }
 
   setMuseumExploreAvailable(available: boolean, label = '巡航'): void {
