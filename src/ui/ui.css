@@ -2059,3 +2059,27 @@ body.ready .stage-canvas {
     height: 68px;
   }
 }
+
+@media (max-height: 460px) {
+  .explore-hud {
+    padding: calc(var(--safe-top) + var(--sp-2)) calc(var(--safe-right) + var(--edge)) calc(var(--safe-bottom) + var(--sp-2)) calc(var(--safe-left) + var(--edge));
+  }
+
+  .explore-keys {
+    display: none;
+  }
+
+  .explore-pads {
+    bottom: calc(var(--safe-bottom) + 10px);
+  }
+
+  .explore-pad {
+    width: 52px;
+    height: 52px;
+  }
+
+  .explore-pad.boost {
+    width: 60px;
+    height: 60px;
+  }
+}

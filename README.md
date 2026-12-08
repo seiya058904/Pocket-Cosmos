@@ -116,7 +116,7 @@ Progress from nearby space toward rare cosmic wonders. Your **discovery count** 
   <br /><sub>Not a static trophy: the original seeded specimen stays yours to examine.</sub>
 </p>
 
-Your collection lives in an observatory of glass orbs and brass stands. Move through the ring, filter your collection, and take a specimen out to rotate and inspect it again. The **图鉴** atlas records every discovered type; the museum contains only the ones you decided to keep.
+Your collection lives in an observatory of glass orbs and brass stands. Move through the ring, filter your collection, take a specimen out to rotate and inspect it up close with a gentle horizon tilt, or launch your scout skiff directly into **surface flight** (terrestrial worlds) and **orbital recon** (gas giants, stars, megastructures, and anomalies). The **图鉴** atlas records every discovered type; the museum contains only the ones you decided to keep.
 
 ### 💾 A universe that stays with you
 
@@ -140,6 +140,8 @@ The interface is in **Simplified Chinese** and supports desktop and touch layout
 | Zoom in or out | Scroll / trackpad pinch | Two-finger pinch |
 | Shorten an animation | Click, `Space`, or `Enter` | Tap |
 | Browse the museum | Drag, scroll, click a neighbour orb, or `←` / `→` | Swipe or tap a neighbour orb |
+| Explore a specimen | **地表巡航** / **近轨巡航** (`WASD`/Arrows steer & climb, `Shift` boost, `Space` hover-brake, `V` chase/cockpit, `L` daylight/terminator) | Floating left thumbstick + **缓行** / **加速** pads |
+| Pure viewing & snapshot | `H` toggle HUD · `P` save PNG snapshot | Tap eye / camera icons |
 | Return to observatory | **观星台** or `Esc` | Tap **观星台** |
 
 In **设置**, tune graphics quality, music and effects volume, and **简洁演出** (shorter animations). The game respects reduced-motion preferences; audio starts after interaction.
@@ -199,6 +201,7 @@ Production assets are written to `dist/`. The [GitHub Pages workflow](.github/wo
 | [`src/planet/`](src/planet/) · [`src/render/`](src/render/) | Terrain, shaders, materials, and lighting |
 | [`src/cosmos/`](src/cosmos/) | Discovery, appraisal, and economy |
 | [`src/stage/`](src/stage/) · [`src/fx/`](src/fx/) | Scenes, cameras, sequences, and effects |
+| [`src/explore/`](src/explore/) | Surface flight, orbital recon, scout craft, and flight controls |
 | [`src/ui/`](src/ui/) · [`src/audio/`](src/audio/) | Interface, accessibility, and sound |
 | [`src/save/`](src/save/) | Persistence and backups |
 | [`tests/`](tests/) · [`scripts/qa/`](scripts/qa/) | Tests and browser verification |

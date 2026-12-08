@@ -79,6 +79,7 @@ export class Flow {
   private exploreReturnState: 'appraisal' | 'inspect' = 'inspect';
   private exploreExiting = false;
   private exploreDiving = false;
+  private exploreDiveProgress = 0;
   private exploreHudAccum = 0;
 
   private setPodDepart(v: number): void {
@@ -573,6 +574,7 @@ export class Flow {
   private cleanupExplore(): void {
     this.exploreDiving = false;
     this.exploreExiting = false;
+    this.exploreDiveProgress = 0;
     this.exploreInput.setActive(false);
     this.exploreInput.setPureView(false);
     this.ui.setPureView(false);
@@ -1260,6 +1262,7 @@ export class Flow {
 
     // Seed exact orbital starting pose so the dive is continuous with zero jump.
     session.syncOrbitPose(this.stage.camera.position, this.stage.camera.up, this.stage.fov);
+    this.exploreDiveProgress = 0;
     session.setDiveBlend(0);
     this.explore = session;
     this.exploreHudAccum = 0;
@@ -1269,7 +1272,15 @@ export class Flow {
     const dur = reducedMotion() ? 0.55 : 1.55;
     const tl = new Timeline();
     tl.at(0, () => this.audio.whoosh(0.65, dur));
-    tl.tween(0, dur, (p) => session.setDiveBlend(p), ease.inOutCubic);
+    tl.tween(
+      0,
+      dur,
+      (p) => {
+        this.exploreDiveProgress = p;
+        session.setDiveBlend(p);
+      },
+      ease.inOutCubic,
+    );
     tl.at(dur * 0.42, () => {
       if (this.state === 'explore' && this.explore === session && !this.exploreExiting) {
         this.ui.setMode('explore');
@@ -1279,6 +1290,7 @@ export class Flow {
     const completed = await this.run(tl);
     this.exploreDiving = false;
     if (!completed || this.explore !== session || this.exploreExiting) return;
+    this.exploreDiveProgress = 1;
     session.setDiveBlend(1);
     this.ui.setMode('explore');
     this.exploreInput.setActive(true);
@@ -1308,10 +1320,19 @@ export class Flow {
     if (Math.abs(outDir.y) > 0.92) outUp.set(0, 0, 1);
     session.syncOrbitPose(outPos, outUp, 35);
 
-    const dur = reducedMotion() ? 0.45 : 1.15;
+    const startBlend = Math.max(0.05, this.exploreDiveProgress);
+    const dur = (reducedMotion() ? 0.45 : 1.15) * Math.max(0.45, startBlend);
     const tl = new Timeline();
     tl.at(0, () => this.audio.whoosh(0.45, dur));
-    tl.tween(0, dur, (p) => session.setDiveBlend(1 - p), ease.inOutCubic);
+    tl.tween(
+      0,
+      dur,
+      (p) => {
+        this.exploreDiveProgress = startBlend * (1 - p);
+        session.setDiveBlend(this.exploreDiveProgress);
+      },
+      ease.inOutCubic,
+    );
     await this.run(tl);
 
     this.cleanupExplore();

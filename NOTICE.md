@@ -12,7 +12,7 @@ Cosmos. The upstream and third-party rights continue to apply to their respectiv
 - Code that comes from upstream is kept under its original paths so it is easy to identify:
   `src/core/`, `src/planet/`, `src/render/` and `src/app/GlobeControls.ts`. Those files, and any
   code adapted from them, are marked as derived from Tiny Planet.
-- Everything else (`src/cosmos/`, `src/bodies/`, `src/stage/`, `src/audio/`, `src/ui/`,
+- Everything else (`src/cosmos/`, `src/bodies/`, `src/stage/`, `src/explore/`, `src/audio/`, `src/ui/`,
   `src/save/`, …) is new work for Pocket Cosmos.
 - Upstream branding (the Tiny Planet name and icons) is not reused.
 

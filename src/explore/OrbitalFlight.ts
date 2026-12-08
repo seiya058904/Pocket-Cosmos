@@ -483,26 +483,29 @@ export class OrbitalFlight implements ExploreSession {
     const minV = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(minH * 0.5) / Math.max(aspect, 0.35)));
     const chaseFov = Math.min(78, Math.max(baseFov + boostFov, minV));
 
-    // When lightMode === 'follow' on self-luminous bodies (or always gently), pull gaze toward subject center.
-    const pull = this.env.subjectPull * (this.viewMode === 'cockpit' ? 0.65 : 1.0);
+    const bodyRefR = Math.min(this.radius * 0.88, Math.max(0.88, this.body.extent * 0.56));
+    const limbDip = Math.acos(THREE.MathUtils.clamp(bodyRefR / Math.max(this.radius, 0.5), 0.15, 0.95));
 
     if (this.viewMode === 'cockpit') {
       _camPos.copy(this.dir).multiplyScalar(this.radius + u * 0.2).addScaledVector(this.fwd, u * 0.6);
-      // Look obliquely ahead & inward toward the colossal body.
-      _v2.copy(_camPos).negate().normalize();
-      _v3.copy(_v1).lerp(_v2, pull).normalize();
-      if (Math.abs(input.lookPitch) > 1e-4) {
-        _v3.addScaledVector(this.dir, input.lookPitch * 0.35).normalize();
+      const radial = _v4.copy(_camPos).normalize();
+      const fwdHoriz = _v5.copy(_v1).addScaledVector(radial, -_v1.dot(radial)).normalize();
+      const camPitch = THREE.MathUtils.clamp(limbDip * 0.90 - input.lookPitch * 0.34, 0.30, 1.04);
+      const lookDir = _v2
+        .copy(fwdHoriz)
+        .multiplyScalar(Math.cos(camPitch))
+        .addScaledVector(radial, -Math.sin(camPitch))
+        .normalize();
+      _camTarget.copy(_camPos).addScaledVector(lookDir, Math.max(1.5, this.radius * 0.8));
+      _camUp.copy(radial);
+      if (!reducedMotion() && Math.abs(this.bank) > 1e-4) {
+        _camUp.applyAxisAngle(fwdHoriz, this.bank * 0.24).normalize();
       }
-      _camTarget.copy(_camPos).addScaledVector(_v3, 2.0);
-      _camUp.copy(this.dir);
     } else {
       // Geometrically invariant orbital framing: compute the true limb dip of this celestial body
       // at the current orbital radius, place the camera behind & above along that sightline so the
       // Scout Skiff ALWAYS sits ~7° above screen center while the colossal body fills the lower 60%.
       const backDist = u * (4.1 + this.boostSmooth * 0.85);
-      const bodyRefR = Math.min(this.radius * 0.88, Math.max(0.88, this.body.extent * 0.56));
-      const limbDip = Math.acos(THREE.MathUtils.clamp(bodyRefR / Math.max(this.radius, 0.5), 0.15, 0.95));
       const camPitch = THREE.MathUtils.clamp(limbDip * 0.96 - input.lookPitch * 0.28, 0.34, 1.08);
       // Place camera slightly above the craft's sightline so the skiff sits ~6° above center.
       const craftPitch = Math.max(0.12, camPitch - 0.13);
