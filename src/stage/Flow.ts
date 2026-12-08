@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import type { BodyAnchor, BodyView } from '../bodies/BodyView';
+import { TerrestrialView } from '../bodies/terrestrial/TerrestrialView';
 import { FAMILIES, loadFamily } from '../cosmos/archetypes';
 import { buildSpec } from '../cosmos/buildSpec';
 import type { BodySpec } from '../cosmos/spec';
+import { ExploreInput, type ExploreAction } from '../explore/ExploreInput';
+import { SurfaceFlight } from '../explore/SurfaceFlight';
+import type { ExploreSession } from '../explore/types';
 import type { AppraisalView, SettingsView, UI } from '../ui/UI';
 import { gradeAccent, gradeColor } from '../fx/palette';
 import { reducedMotion } from '../ui/motion';
@@ -15,7 +19,7 @@ import type { Stage } from './Stage';
 import { birthPlan, sampleBirth, sellPlan, type BirthSample } from '../fx/timeline';
 import { DUR, ease, motion, span, Timeline } from './Timeline';
 
-type State = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'travel' | 'inspect';
+type State = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'travel' | 'inspect' | 'explore';
 
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 const OBS_DISTANCE = 4.95;
@@ -68,6 +72,13 @@ export class Flow {
   private heldSeconds = 0;
   /** The pod's current depart amount (0 = in place, 1 = gone), so re-forming resumes smoothly. */
   private podDepart = 0;
+  /** Active planetary/orbital exploration session. */
+  private explore: ExploreSession | null = null;
+  private readonly exploreInput: ExploreInput;
+  private exploreReturnState: 'appraisal' | 'inspect' = 'inspect';
+  private exploreExiting = false;
+  private exploreDiving = false;
+  private exploreHudAccum = 0;
 
   private setPodDepart(v: number): void {
     this.podDepart = v;
@@ -84,9 +95,29 @@ export class Flow {
   ) {
     this.director = new CameraDirector(stage);
     this.museum = new Museum(stage, (g) => fx.createOrb(g, 'museum'));
+    const uiMount = document.getElementById('ui') ?? stage.renderer.domElement.parentElement ?? document.body;
+    this.exploreInput = new ExploreInput(
+      stage.renderer.domElement,
+      uiMount,
+      (action) => this.onExploreAction(action),
+      () => this.ui.modalOpen,
+    );
     stage.scene.add(this.scan.object, fx.pod.object, fx.dust.object);
     stage.animated.add({ update: (t, dt) => this.update(t, dt) });
-    stage.onBeforeRender = () => this.placeOverlays();
+    stage.onBeforeRender = (time, dt) => {
+      if (this.explore) {
+        const input = this.exploreInput.poll(dt);
+        const { width, height } = this.stage.viewport;
+        this.explore.update(time, dt, input, this.stage.camera, width, height);
+        this.stage.camera.updateMatrixWorld();
+        this.exploreHudAccum += dt;
+        if (this.exploreHudAccum >= 0.08) {
+          this.exploreHudAccum = 0;
+          this.ui.updateExploreHud(this.explore.telemetry);
+        }
+      }
+      this.placeOverlays();
+    };
     this.bindInput();
   }
 
@@ -181,6 +212,7 @@ export class Flow {
   private syncMuseumFocus(sound: boolean): void {
     const focused = this.museum.focusedItem;
     const id = focused?.id ?? null;
+    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), '巡航');
     if (id === this.lastMuseumFocusId) return;
     this.lastMuseumFocusId = id;
     this.ui.setMuseumFocus(focused);
@@ -201,12 +233,97 @@ export class Flow {
     this.syncPlaques();
     this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
     this.ui.setMuseumFocus(this.museum.focusedItem);
+    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(this.museum.focusedItem?.spec ?? null)), '巡航');
   }
 
   takeOut(): void {
     if (this.state !== 'museum') return;
     const item = this.museum.focusedItem;
-    if (item) void this.takeOutSequence().catch((err) => this.recoverMuseum(item.id, err, '暂时无法取出，请重试'));
+    if (item) void this.takeOutSequence(false).catch((err) => this.recoverMuseum(item.id, err, '暂时无法取出，请重试'));
+  }
+
+  exploreFromMuseum(): void {
+    if (this.state !== 'museum') return;
+    const item = this.museum.focusedItem;
+    if (!item || !this.exploreLabelFor(item.spec)) return;
+    void this.takeOutSequence(true).catch((err) => this.recoverMuseum(item.id, err, '暂时无法进入巡航，请重试'));
+  }
+
+  enterExplore(): void {
+    if ((this.state !== 'inspect' && this.state !== 'appraisal') || !this.hero || this.explore || this.timeline) return;
+    if (!this.exploreLabelFor(this.hero.spec)) return;
+    void this.startExploreSequence(this.state);
+  }
+
+  exitExplore(): void {
+    if (this.state !== 'explore' || !this.explore || this.exploreExiting) return;
+    void this.finishExploreSequence();
+  }
+
+  toggleExploreView(): void {
+    if (!this.explore) return;
+    const next = this.explore.telemetry.viewMode === 'chase' ? 'cockpit' : 'chase';
+    this.explore.setViewMode(next);
+    this.ui.updateExploreHud(this.explore.telemetry);
+    this.audio.ui('toggle');
+  }
+
+  toggleExploreLight(): void {
+    if (!this.explore) return;
+    const next = this.explore.telemetry.lightMode === 'follow' ? 'natural' : 'follow';
+    this.explore.setLightMode(next);
+    this.ui.updateExploreHud(this.explore.telemetry);
+    this.audio.ui('toggle');
+  }
+
+  togglePureView(): void {
+    if (this.state !== 'explore' && this.state !== 'appraisal' && this.state !== 'inspect') return;
+    const next = !this.ui.isPureView;
+    this.ui.setPureView(next);
+    if (this.explore) {
+      this.explore.telemetry.pureView = next;
+      this.exploreInput.setPureView(next);
+    } else if (this.state === 'appraisal' || this.state === 'inspect') {
+      if (next) this.stage.setViewInsets(0, 0);
+      else this.appraisalInsets();
+    }
+    this.audio.ui('toggle');
+  }
+
+  capturePhoto(): void {
+    if (this.state !== 'explore' && this.state !== 'appraisal' && this.state !== 'inspect') return;
+    const canvas = this.stage.renderer.domElement;
+    // Render one fresh frame synchronously while preserving current camera & framing (zero camera jump).
+    this.stage.renderOnce(0);
+    const name = (this.hero?.spec.name || 'specimen').replace(/[\\/:*?"<>|]+/g, '');
+    const fileName = `pocket-cosmos-${name}.png`;
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        this.ui.toast('留影失败，请重试');
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fileName;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 2500);
+      this.audio.ui('confirm');
+      this.ui.toast('已保存标本留影');
+    }, 'image/png');
+  }
+
+  private onExploreAction(action: ExploreAction): void {
+    if (action === 'exit') this.exitExplore();
+    else if (action === 'toggleView') this.toggleExploreView();
+    else if (action === 'toggleLight') this.toggleExploreLight();
+    else if (action === 'togglePure') this.togglePureView();
+    else if (action === 'photo') this.capturePhoto();
+  }
+
+  private exploreLabelFor(spec: BodySpec | null): string | null {
+    if (!spec) return null;
+    if (spec.family === 'terrestrial') return '地表巡航';
+    return null;
   }
 
   putBack(): void {
@@ -238,7 +355,8 @@ export class Flow {
 
   private update(time: number, dt: number): void {
     this.stage.resolutionLocked = this.timeline !== null || this.state === 'boot' || this.state === 'birth'
-      || this.state === 'travel' || this.state === 'sealing' || this.state === 'selling';
+      || this.state === 'travel' || this.state === 'sealing' || this.state === 'selling'
+      || this.exploreDiving || this.exploreExiting;
     if (this.pendingQuality && !this.stage.resolutionLocked) {
       this.stage.setQuality(this.pendingQuality);
       this.pendingQuality = null;
@@ -267,7 +385,7 @@ export class Flow {
       this.syncMuseumFocus(false);
     }
     this.museum.update(time, dt);
-    this.director.update(dt);
+    if (!this.explore) this.director.update(dt);
     this.stage.setGlassVisible(this.museum.active || !!this.travelOrb);
   }
 
@@ -434,9 +552,25 @@ export class Flow {
     this.hero = null;
   }
 
+  private cleanupExplore(): void {
+    this.exploreDiving = false;
+    this.exploreExiting = false;
+    this.exploreInput.setActive(false);
+    this.exploreInput.setPureView(false);
+    this.ui.setPureView(false);
+    if (this.explore) {
+      this.explore.dispose();
+      this.explore = null;
+    }
+    this.stage.camera.near = 0.05;
+    this.stage.fov = 35;
+    this.stage.applyView();
+  }
+
   private resetFailedSequence(err: unknown): void {
     console.warn('Sequence could not complete', err);
     this.travelDest = null;
+    this.cleanupExplore();
     if (this.takeOutPrelude) {
       this.museum.setSlotLift(this.takeOutPrelude.id, 0);
       this.takeOutPrelude = null;
@@ -636,10 +770,11 @@ export class Flow {
     if (!hero?.appraisal) return;
     this.state = inspect ? 'inspect' : 'appraisal';
     this.ui.setMode(inspect ? 'inspect' : 'appraisal');
+    const exploreLabel = this.exploreLabelFor(hero.spec);
     if (inspect) {
-      this.ui.showAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售' });
+      this.ui.showAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售', exploreLabel });
     } else {
-      this.ui.showAppraisal(hero.appraisal);
+      this.ui.showAppraisal(hero.appraisal, { exploreLabel });
     }
     this.audio.mood('appraisal');
     this.appraisalInsets();
@@ -902,6 +1037,7 @@ export class Flow {
     this.ui.setMode('museum');
     this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
     this.ui.setMuseumFocus(this.museum.focusedItem);
+    this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(this.museum.focusedItem?.spec ?? null)), '巡航');
     this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
     this.stage.controls.enabled = false;
     this.director.take();
@@ -968,7 +1104,7 @@ export class Flow {
     });
   }
 
-  private async takeOutSequence(): Promise<void> {
+  private async takeOutSequence(autoExplore = false): Promise<void> {
     const item = this.museum.focusedItem;
     if (!item) return;
     const entry = this.game.collection().find((x) => x.id === item.id);
@@ -1041,7 +1177,109 @@ export class Flow {
     this.travelOrb = null;
     this.museum.setActive(false);
     this.stage.controls.enabled = true;
+    if (autoExplore && this.exploreLabelFor(hero.spec)) {
+      await this.startExploreSequence('inspect');
+      return;
+    }
     await this.appraisal(true, true);
+  }
+
+  // ------------------------------------------------------------------ exploration (dive -> flight -> pull-out)
+
+  private createExploreSession(hero: Hero): ExploreSession | null {
+    if (hero.view instanceof TerrestrialView) {
+      return new SurfaceFlight(
+        hero.view,
+        hero.spec,
+        hero.appraisal?.radiusKm ?? 6371,
+        this.stage.sunDir,
+        (dir) => this.stage.setSunDirection(dir),
+        this.stage.quality.defines.SUN_SHADOWS > 0,
+      );
+    }
+    return null;
+  }
+
+  private async startExploreSequence(returnTo: 'appraisal' | 'inspect'): Promise<void> {
+    const hero = this.hero;
+    if (!hero || this.explore) return;
+    const session = this.createExploreSession(hero);
+    if (!session) return;
+
+    this.travelDest = null;
+    this.exploreReturnState = returnTo;
+    this.exploreExiting = false;
+    this.exploreDiving = true;
+    this.state = 'explore';
+    this.audio.unlock();
+    this.audio.ui('confirm');
+    this.ui.setPureView(false);
+    this.ui.hideAppraisal();
+    this.ui.setMode('sealing');
+    this.stage.controls.stop();
+    this.stage.controls.enabled = false;
+    this.stage.freeCamera = false;
+    this.stage.setViewInsets(0, 0);
+
+    // Seed exact orbital starting pose so the dive is continuous with zero jump.
+    session.syncOrbitPose(this.stage.camera.position, this.stage.camera.up, this.stage.fov);
+    session.setDiveBlend(0);
+    this.explore = session;
+    this.exploreHudAccum = 0;
+    this.ui.setExploreMeta(hero.spec.name || '无名天体', session.modeLabel);
+    this.ui.updateExploreHud(session.telemetry);
+
+    const dur = reducedMotion() ? 0.55 : 1.55;
+    const tl = new Timeline();
+    tl.at(0, () => this.audio.whoosh(0.65, dur));
+    tl.tween(0, dur, (p) => session.setDiveBlend(p), ease.inOutCubic);
+    tl.at(dur * 0.42, () => {
+      if (this.state === 'explore' && this.explore === session && !this.exploreExiting) {
+        this.ui.setMode('explore');
+        this.exploreInput.setActive(true);
+      }
+    });
+    const completed = await this.run(tl);
+    this.exploreDiving = false;
+    if (!completed || this.explore !== session || this.exploreExiting) return;
+    session.setDiveBlend(1);
+    this.ui.setMode('explore');
+    this.exploreInput.setActive(true);
+    this.ui.updateExploreHud(session.telemetry);
+  }
+
+  private async finishExploreSequence(): Promise<void> {
+    const session = this.explore;
+    const hero = this.hero;
+    if (!session || !hero || this.exploreExiting) return;
+    this.exploreExiting = true;
+    this.exploreDiving = false;
+    this.exploreInput.setActive(false);
+    this.exploreInput.setPureView(false);
+    this.ui.setPureView(false);
+    this.ui.setMode('sealing');
+    this.audio.ui('back');
+
+    // Pull straight back out above the craft's current hemisphere into orbital framing.
+    const dist = this.stage.fitDistance(hero.view.extent, 0.7);
+    const outDir = this.tmp.copy(this.stage.camera.position).sub(ORIGIN);
+    if (outDir.lengthSq() < 1e-4) outDir.set(0.3, 0.25, 1);
+    outDir.normalize();
+    const outPos = this.tmp2.copy(outDir).multiplyScalar(dist);
+    const outUp = new THREE.Vector3(0, 1, 0);
+    if (Math.abs(outDir.y) > 0.92) outUp.set(0, 0, 1);
+    session.syncOrbitPose(outPos, outUp, 35);
+
+    const dur = reducedMotion() ? 0.45 : 1.15;
+    const tl = new Timeline();
+    tl.at(0, () => this.audio.whoosh(0.45, dur));
+    tl.tween(0, dur, (p) => session.setDiveBlend(1 - p), ease.inOutCubic);
+    await this.run(tl);
+
+    this.cleanupExplore();
+    this.stage.controls.enabled = true;
+    this.director.take();
+    await this.appraisal(true, this.exploreReturnState === 'inspect');
   }
 
   private async putBackSequence(): Promise<void> {
@@ -1258,6 +1496,7 @@ export class Flow {
     }, { passive: false });
     window.addEventListener('keydown', (e) => {
       if (this.ui.modalOpen || e.defaultPrevented || e.target instanceof HTMLInputElement) return;
+      if (this.state === 'explore') return;
       if (this.state === 'museum') {
         if (e.key === 'ArrowLeft') this.museumStep(-1);
         if (e.key === 'ArrowRight') this.museumStep(1);
@@ -1265,7 +1504,22 @@ export class Flow {
       } else if (this.state === 'travel' && this.travelDest === 'museum' && e.key === 'Escape') {
         this.leaveMuseum();
       }
-      if (this.state === 'inspect' && e.key === 'Escape') this.putBack();
+      if (this.state === 'inspect' && e.key === 'Escape') {
+        if (this.ui.isPureView) this.togglePureView();
+        else this.putBack();
+      }
+      if ((this.state === 'appraisal' || this.state === 'inspect') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.code === 'KeyH') {
+          e.preventDefault();
+          this.togglePureView();
+          return;
+        }
+        if (e.code === 'KeyP') {
+          e.preventDefault();
+          this.capturePhoto();
+          return;
+        }
+      }
       const control = e.target instanceof Element && e.target.closest('button, input, [role="button"], [role="dialog"]');
       if (!control && (e.key === ' ' || e.key === 'Enter')) this.hurry();
     });
@@ -1274,6 +1528,8 @@ export class Flow {
   dispose(): void {
     this.timeline?.cancel();
     this.timeline = null;
+    this.cleanupExplore();
+    this.exploreInput.dispose();
     this.travelOrb?.dispose();
     this.travelOrb = null;
     this.museum.dispose();
@@ -1282,8 +1538,13 @@ export class Flow {
   }
 
   /** Debug/automation snapshot. */
-  debugState(): { state: State; seq: number | null } {
-    return { state: this.state, seq: this.timeline ? this.timeline.time : null };
+  debugState(): { state: State; seq: number | null; explore: { kind: string; modeLabel: string; altitudeKm: number; viewMode: string; lightMode: string; nearestLandmark: string | null } | null } {
+    const t = this.explore?.telemetry;
+    return {
+      state: this.state,
+      seq: this.timeline ? this.timeline.time : null,
+      explore: t ? { kind: t.kind, modeLabel: t.modeLabel, altitudeKm: t.altitudeKm, viewMode: t.viewMode, lightMode: t.lightMode, nearestLandmark: t.nearestLandmark } : null,
+    };
   }
 
   /** For automation: progress through the current timeline 0..1. */

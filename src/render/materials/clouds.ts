@@ -111,11 +111,12 @@ void main() {
   float camDist = distance(camP, P);
   float nearAlpha = 1.0;
   if (uNearFade > 0.0) {
-    nearAlpha = smoothstep(uNearFade * 0.28, uNearFade, camDist);
-    // Soften grazing intersections when skimming near or through the cloud shell altitude.
+    nearAlpha = smoothstep(uNearFade * 0.32, uNearFade * 1.15, camDist);
+    // Soften grazing intersections and gently open a misty viewing window right below the scout craft.
     float altGap = abs(length(camP - toPlanetUnits(uPlanetCenter)) - uRadius);
     float shellSoft = smoothstep(0.004, 0.055, altGap + abs(dot(up, V)) * 0.08);
-    nearAlpha *= mix(0.22, 1.0, shellSoft);
+    float underWindow = mix(0.28, 1.0, smoothstep(uNearFade * 0.65, uNearFade * 1.85, camDist));
+    nearAlpha *= mix(0.22, 1.0, shellSoft) * underWindow;
     if (nearAlpha < 0.004) discard;
   }
   if (!gl_FrontFacing) {

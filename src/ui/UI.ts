@@ -1,9 +1,10 @@
+import type { ExploreTelemetry } from '../explore/types';
 import { cssEase, DUR, motion } from '../stage/Timeline';
 import { h, icon, ICONS } from './dom';
 import { animateIn, exitMs, reducedMotion } from './motion';
 import { countUp, createSeal, Dial, formatNumber, GRADE_NAMES, stardustAmount } from './widgets';
 
-export type UIMode = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'inspect';
+export type UIMode = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'inspect' | 'explore';
 
 export interface PodTierView {
   tier: number;
@@ -106,6 +107,13 @@ export interface UIHandlers {
   onBack(): void;
   onMuseumStep(dir: -1 | 1): void;
   onMuseumTakeOut(): void;
+  onMuseumExplore(): void;
+  onExplore(): void;
+  onExploreExit(): void;
+  onExploreToggleView(): void;
+  onExploreToggleLight(): void;
+  onTogglePureView(): void;
+  onPhoto(): void;
   onMuseumSell(): void;
   onMuseumPutBack(): void;
   onFilter(filter: string): void;
@@ -196,10 +204,23 @@ export class UI {
   private readonly plaquesLayer: HTMLElement;
   private plaques = new Map<string, HTMLElement>();
   private readonly museumActions: HTMLElement;
+  private readonly museumExploreBtn: HTMLButtonElement;
   private readonly museumEmpty: HTMLElement;
   private readonly museumEmptyTitle: HTMLElement;
   private readonly museumEmptyDetails: HTMLElement;
   private readonly museumEmptyAction: HTMLButtonElement;
+
+  // explore HUD & pure view
+  private readonly exploreHud: HTMLElement;
+  private readonly exploreTitle: HTMLElement;
+  private readonly exploreBadge: HTMLElement;
+  private readonly exploreLandmark: HTMLElement;
+  private readonly exploreAlt: HTMLElement;
+  private readonly exploreSpeedFill: HTMLElement;
+  private readonly exploreViewBtn: HTMLButtonElement;
+  private readonly exploreLightBtn: HTMLButtonElement;
+  private readonly pureRestoreBtn: HTMLButtonElement;
+  private pureView = false;
 
   private readonly toasts: HTMLElement;
   private toastList: ToastRec[] = [];
@@ -261,11 +282,18 @@ export class UI {
       this.museumFocus,
     );
     this.plaquesLayer = h('div', { class: 'plaques', 'aria-hidden': 'true' });
+    this.museumExploreBtn = h(
+      'button',
+      { class: 'btn explore-btn interactive', onclick: () => handlers.onMuseumExplore() },
+      icon(ICONS.explore, 'btn-ico'),
+      h('span', { text: '巡航' }),
+    );
     this.museumActions = h(
       'div',
       { class: 'museum-actions region slide-down' },
       h('button', { class: 'icon-btn interactive', 'aria-label': '上一件', onclick: () => handlers.onMuseumStep(-1) }, icon(ICONS.prev)),
       h('button', { class: 'btn interactive', text: '取出鉴赏', onclick: () => handlers.onMuseumTakeOut() }),
+      this.museumExploreBtn,
       h('button', { class: 'icon-btn interactive', 'aria-label': '下一件', onclick: () => handlers.onMuseumStep(1) }, icon(ICONS.next)),
     );
     this.museumEmptyTitle = h('p');
@@ -279,6 +307,61 @@ export class UI {
       }
     };
     this.museumEmpty = h('div', { class: 'museum-empty' }, this.museumEmptyTitle, this.museumEmptyDetails, this.museumEmptyAction);
+
+    // --- explore HUD ---
+    this.exploreTitle = h('span', { class: 'explore-name body-name' });
+    this.exploreBadge = h('span', { class: 'explore-badge' });
+    this.exploreLandmark = h('span', { class: 'explore-landmark is-empty' });
+    this.exploreAlt = h('span', { class: 'num' });
+    this.exploreSpeedFill = h('span', { class: 'explore-speed-fill' });
+    this.exploreViewBtn = h(
+      'button',
+      { class: 'text-btn explore-tool interactive', title: '切换视角 (V)', onclick: () => handlers.onExploreToggleView() },
+      icon(ICONS.view, 'btn-ico'),
+      h('span', { text: '追尾' }),
+    );
+    this.exploreLightBtn = h(
+      'button',
+      { class: 'text-btn explore-tool interactive', title: '切换光照 (L)', onclick: () => handlers.onExploreToggleLight() },
+      icon(ICONS.sun, 'btn-ico'),
+      h('span', { text: '昼光' }),
+    );
+    const exploreTop = h(
+      'header',
+      { class: 'explore-top' },
+      h(
+        'div',
+        { class: 'explore-left' },
+        h('button', { class: 'text-btn back-link interactive', 'aria-label': '结束探索', onclick: () => handlers.onExploreExit() }, icon(ICONS.back), h('span', { text: '返回' })),
+        h('div', { class: 'explore-ident' }, this.exploreTitle, this.exploreBadge, this.exploreLandmark),
+      ),
+      h(
+        'div',
+        { class: 'explore-tools' },
+        this.exploreViewBtn,
+        this.exploreLightBtn,
+        h('button', { class: 'icon-btn interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => handlers.onPhoto() }, icon(ICONS.camera)),
+        h('button', { class: 'icon-btn interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => handlers.onTogglePureView() }, icon(ICONS.eye)),
+      ),
+    );
+    const exploreBottom = h(
+      'div',
+      { class: 'explore-bottom' },
+      h(
+        'div',
+        { class: 'explore-telemetry' },
+        h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '高度' }), this.exploreAlt),
+        h('span', { class: 'tele-sep' }),
+        h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '航速' }), h('span', { class: 'explore-speed' }, this.exploreSpeedFill)),
+      ),
+      h('div', { class: 'explore-keys', text: 'WASD / 方向键 航向与高度　Shift 加速　Space 缓行　V 视角　L 光照　Esc 返回' }),
+    );
+    this.exploreHud = h('div', { class: 'explore-hud region' }, exploreTop, exploreBottom);
+    this.pureRestoreBtn = h(
+      'button',
+      { class: 'icon-btn pure-restore interactive is-hidden', 'aria-label': '显示界面', title: '显示界面 (H)', onclick: () => handlers.onTogglePureView() },
+      icon(ICONS.eye),
+    );
 
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     this.hint = h('div', { class: 'hint is-hidden' });
@@ -298,11 +381,13 @@ export class UI {
       this.museumBar,
       this.museumActions,
       this.museumEmpty,
+      this.exploreHud,
+      this.pureRestoreBtn,
       this.hint,
       this.skip,
       this.toasts,
     );
-    for (const el of [this.top, this.settingsBtn, this.picker, this.cornerLeft, this.cornerRight, this.label, this.pinsLayer, this.museumBar, this.plaquesLayer, this.museumActions, this.museumEmpty, this.skip]) {
+    for (const el of [this.top, this.settingsBtn, this.picker, this.cornerLeft, this.cornerRight, this.label, this.pinsLayer, this.museumBar, this.plaquesLayer, this.museumActions, this.museumEmpty, this.exploreHud, this.skip]) {
       this.setShown(el, false);
     }
     this.setMode('boot');
@@ -335,17 +420,19 @@ export class UI {
   setMode(mode: UIMode): void {
     // Hints belong to the screen they were shown on.
     if (mode !== this.mode) this.showHint(null);
+    if (mode !== 'explore' && mode !== 'appraisal' && mode !== 'inspect') this.setPureView(false);
     this.mode = mode;
     this.root.dataset.mode = mode;
-    // One header per place: the HUD (with the balance) everywhere but the museum ring.
-    this.setShown(this.top, mode !== 'boot' && mode !== 'museum');
-    this.setShown(this.settingsBtn, !CINEMATIC.has(mode));
+    // One header per place: the HUD (with the balance) everywhere but the museum ring and active flight.
+    this.setShown(this.top, mode !== 'boot' && mode !== 'museum' && mode !== 'explore');
+    this.setShown(this.settingsBtn, !CINEMATIC.has(mode) && mode !== 'explore');
     this.setShown(this.picker, mode === 'observatory');
     this.setShown(this.cornerLeft, mode === 'observatory');
     this.setShown(this.cornerRight, mode === 'observatory');
     this.setShown(this.label, mode === 'appraisal' || mode === 'inspect');
     this.setShown(this.pinsLayer, mode === 'appraisal' || mode === 'inspect');
     this.setShown(this.museumBar, mode === 'museum');
+    this.setShown(this.exploreHud, mode === 'explore');
     if (this.saveSessionNote) {
       const header = mode === 'museum' ? this.museumBar : this.top;
       if (this.saveSessionNote.parentElement !== header) header.append(this.saveSessionNote);
@@ -354,6 +441,47 @@ export class UI {
     this.syncMuseumChrome();
     if (mode !== 'birth') this.setSkipHint(false);
     if (mode !== 'appraisal' && mode !== 'inspect') this.clearPins();
+  }
+
+  setPureView(on: boolean): void {
+    this.pureView = on;
+    this.root.classList.toggle('is-pure-view', on);
+    this.pureRestoreBtn.classList.toggle('is-hidden', !on);
+    this.pureRestoreBtn.inert = !on;
+  }
+
+  get isPureView(): boolean {
+    return this.pureView;
+  }
+
+  setExploreMeta(name: string, badge: string): void {
+    this.exploreTitle.textContent = name;
+    this.exploreBadge.textContent = badge;
+  }
+
+  updateExploreHud(t: ExploreTelemetry): void {
+    const altText = t.altitudeKm >= 1000 ? `${(t.altitudeKm / 1000).toFixed(1)}k km` : `${t.altitudeKm} km`;
+    if (this.exploreAlt.textContent !== altText) this.exploreAlt.textContent = altText;
+    this.exploreSpeedFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, t.speedNorm)).toFixed(3)})`;
+    this.exploreSpeedFill.classList.toggle('is-boost', t.boost > 0.25);
+    const lm = t.nearestLandmark ?? (t.overLava ? '熔岩海面' : t.overWater ? '海域上空' : '');
+    const lmText = lm ? `· ${lm}` : '';
+    if (this.exploreLandmark.textContent !== lmText) {
+      this.exploreLandmark.textContent = lmText;
+      this.exploreLandmark.classList.toggle('is-empty', !lm);
+    }
+    const viewLabel = t.viewMode === 'chase' ? '追尾' : '舱外';
+    const vSpan = this.exploreViewBtn.querySelector('span');
+    if (vSpan && vSpan.textContent !== viewLabel) vSpan.textContent = viewLabel;
+    const lightLabel = t.lightMode === 'follow' ? '昼光' : '晨昏';
+    const lSpan = this.exploreLightBtn.querySelector('span');
+    if (lSpan && lSpan.textContent !== lightLabel) lSpan.textContent = lightLabel;
+  }
+
+  setMuseumExploreAvailable(available: boolean, label = '巡航'): void {
+    this.museumExploreBtn.hidden = !available;
+    const span = this.museumExploreBtn.querySelector('span');
+    if (span) span.textContent = label;
   }
 
   /** Actions or the empty state, depending on what the ring holds. */
@@ -505,7 +633,7 @@ export class UI {
   // ---------------------------------------------------------------- appraisal label
 
   /** Fill the label; everything starts hidden and is revealed by `revealStep`. */
-  showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string } = {}): void {
+  showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string; exploreLabel?: string | null } = {}): void {
     this.clearRevealTimers();
     const accent = `var(--g${v.grade}, var(--brass))`;
     this.label.style.setProperty('--accent', accent);
@@ -537,13 +665,50 @@ export class UI {
     );
     const amount = h('span', { class: 'num', text: '0' });
     const valueRow = h('div', { class: 'value-row reveal-item' }, h('span', { class: 'caption', text: '估值' }), h('span', { class: 'amount' }, icon(ICONS.dust, 'glyph'), amount));
+    const exploreRow = opts.exploreLabel
+      ? h(
+          'div',
+          { class: 'explore-row reveal-item' },
+          h(
+            'button',
+            { class: 'btn explore-cta interactive', onclick: () => this.handlers.onExplore() },
+            icon(ICONS.explore, 'btn-ico'),
+            h('span', { text: opts.exploreLabel }),
+          ),
+          h(
+            'button',
+            { class: 'icon-btn interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
+            icon(ICONS.camera),
+          ),
+          h(
+            'button',
+            { class: 'icon-btn interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
+            icon(ICONS.eye),
+          ),
+        )
+      : h(
+          'div',
+          { class: 'explore-row explore-row-tools reveal-item' },
+          h(
+            'button',
+            { class: 'text-btn interactive', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
+            icon(ICONS.camera, 'btn-ico'),
+            h('span', { text: '留影' }),
+          ),
+          h(
+            'button',
+            { class: 'text-btn interactive', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
+            icon(ICONS.eye, 'btn-ico'),
+            h('span', { text: '纯净观赏' }),
+          ),
+        );
     const actions = h(
       'div',
       { class: 'actions reveal-item' },
       h('button', { class: 'btn primary interactive', text: opts.collectLabel ?? '收藏', onclick: () => this.handlers.onCollect() }),
       h('button', { class: 'btn interactive', onclick: () => this.handlers.onSell() }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'price', text: `✦ ${formatNumber(v.value)}` })),
     );
-    this.label.replaceChildren(h('div', { class: 'details' }, head, dials, facts, valueRow), actions);
+    this.label.replaceChildren(h('div', { class: 'details' }, head, dials, facts, valueRow), exploreRow, actions);
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
     items.unshift(head);
