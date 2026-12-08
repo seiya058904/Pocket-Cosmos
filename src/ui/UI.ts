@@ -221,6 +221,8 @@ export class UI {
   private readonly exploreViewBtn: HTMLButtonElement;
   private readonly exploreLightBtn: HTMLButtonElement;
   private readonly pureRestoreBtn: HTMLButtonElement;
+  private readonly shutterEl: HTMLElement;
+  private shutterTimer = 0;
   private pureView = false;
 
   private readonly toasts: HTMLElement;
@@ -364,6 +366,7 @@ export class UI {
       { class: 'icon-btn pure-restore interactive is-hidden', 'aria-label': '显示界面', title: '显示界面 (H)', onclick: () => handlers.onTogglePureView() },
       icon(ICONS.eye),
     );
+    this.shutterEl = h('div', { class: 'shutter-flash', 'aria-hidden': 'true' });
 
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     this.hint = h('div', { class: 'hint is-hidden' });
@@ -385,6 +388,7 @@ export class UI {
       this.museumEmpty,
       this.exploreHud,
       this.pureRestoreBtn,
+      this.shutterEl,
       this.hint,
       this.skip,
       this.toasts,
@@ -454,6 +458,16 @@ export class UI {
 
   get isPureView(): boolean {
     return this.pureView;
+  }
+
+  /** Brief tactile ivory plate shutter glint on photo capture (skipped under reduced motion). */
+  flashShutter(): void {
+    if (reducedMotion()) return;
+    window.clearTimeout(this.shutterTimer);
+    this.shutterEl.classList.remove('is-flashing');
+    void this.shutterEl.offsetWidth;
+    this.shutterEl.classList.add('is-flashing');
+    this.shutterTimer = window.setTimeout(() => this.shutterEl.classList.remove('is-flashing'), 140);
   }
 
   setExploreMeta(name: string, badge: string): void {

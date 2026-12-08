@@ -478,6 +478,10 @@ const RES_PAD: PadStyle = {
   level: 0.12, lo: 57, hi: 79, attack: 4, release: 6, overlap: 1.5, cutoff: [800, 1200],
   waves: ['sawtooth', 'triangle', 'sawtooth'], spread: 8, drift: 5, send: 0.6, bass: 0.055, width: 0.9,
 };
+const EXPLORE_PAD: PadStyle = {
+  level: 0.11, lo: 57, hi: 81, attack: 4.5, release: 6.5, overlap: 1.8, cutoff: [580, 1080],
+  waves: ['triangle', 'sawtooth', 'triangle'], spread: 8, drift: 5, send: 0.72, bass: 0.048, width: 0.95,
+};
 
 export const MOODS: Partial<Record<Mood, MoodDef>> = {
   observatory: {
@@ -507,6 +511,15 @@ export const MOODS: Partial<Record<Mood, MoodDef>> = {
       ['chords', 0, appraisalChords],
       ['bells', 9, fragments({ every: [9, 16], lo: 76, hi: 90, level: 0.04, tau: 1.2, send: 0.7, notes: [2, 4], gap: [0.3, 0.6] })],
       ['wind', 0, wind(0.03, [500, 900], 26, 17)],
+    ],
+  },
+  explore: {
+    level: 0.76,
+    start: 'II',
+    tracks: [
+      ['chords', 0, chords(EXPLORE_PAD, [11, 17])],
+      ['bells', 2.5, fragments({ every: [6, 13], lo: 76, hi: 93, level: 0.036, tau: 1.5, send: 0.78, notes: [2, 4], gap: [0.3, 0.65] })],
+      ['sub', 9, sub([18, 32], 0.055)],
     ],
   },
   birth: {

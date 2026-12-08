@@ -22,6 +22,7 @@ export interface SynthAudioKit extends AudioKit {
   orbFocus(): void;
   milestone(): void;
   notify(): void;
+  setFlightSound(state: { speed: number; boost: number; altitude: number; atmospheric: number } | null): void;
 }
 
 export function createAudioKit(engine: AudioEngine = AudioEngine.shared()): SynthAudioKit {
@@ -67,5 +68,6 @@ export function createAudioKit(engine: AudioEngine = AudioEngine.shared()): Synt
     orbFocus: () => engine.orbFocus(),
     milestone: () => engine.milestone(),
     notify: () => engine.ui('notification'),
+    setFlightSound: (state) => engine.setFlightSound(state),
   };
 }

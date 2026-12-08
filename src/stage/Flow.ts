@@ -111,6 +111,7 @@ export class Flow {
         const { width, height } = this.stage.viewport;
         this.explore.update(time, dt, input, this.stage.camera, width, height);
         this.stage.camera.updateMatrixWorld();
+        this.audio.setFlightSound?.(this.exploreExiting ? null : this.explore.audioState());
         this.exploreHudAccum += dt;
         if (this.exploreHudAccum >= 0.08) {
           this.exploreHudAccum = 0;
@@ -290,6 +291,16 @@ export class Flow {
       if (next) this.stage.setViewInsets(0, 0);
       else this.appraisalInsets();
     }
+    if (next) {
+      try {
+        if (!localStorage.getItem('pocketcosmos.hint.pure')) {
+          localStorage.setItem('pocketcosmos.hint.pure', '1');
+          this.ui.toast('已进入纯净观赏，按 H 或点击右上角恢复界面');
+        }
+      } catch {
+        // storage unavailable
+      }
+    }
     this.audio.ui('toggle');
   }
 
@@ -298,7 +309,7 @@ export class Flow {
     const canvas = this.stage.renderer.domElement;
     // Render one fresh frame synchronously while preserving current camera & framing (zero camera jump).
     this.stage.renderOnce(0);
-    const name = (this.hero?.spec.name || 'specimen').replace(/[\\/:*?"<>|]+/g, '');
+    const name = (this.hero?.appraisal?.name || this.hero?.spec.name || 'specimen').replace(/[\\/:*?"<>|]+/g, '');
     const fileName = `pocket-cosmos-${name}.png`;
     canvas.toBlob((blob) => {
       if (!blob) {
@@ -313,11 +324,14 @@ export class Flow {
       this.audio.ui('confirm');
       this.ui.toast('已保存标本留影');
     }, 'image/png');
+    this.ui.flashShutter();
   }
 
   private onExploreAction(action: ExploreAction): void {
-    if (action === 'exit') this.exitExplore();
-    else if (action === 'toggleView') this.toggleExploreView();
+    if (action === 'exit') {
+      if (this.ui.isPureView) this.togglePureView();
+      else this.exitExplore();
+    } else if (action === 'toggleView') this.toggleExploreView();
     else if (action === 'toggleLight') this.toggleExploreLight();
     else if (action === 'togglePure') this.togglePureView();
     else if (action === 'photo') this.capturePhoto();
@@ -423,6 +437,7 @@ export class Flow {
 
   private enterObservatory(first: boolean): void {
     this.state = 'observatory';
+    this.stage.closeUpHorizonTilt = false;
     this.ui.setMode('observatory');
     this.refreshHud();
     this.audio.mood('observatory');
@@ -561,10 +576,12 @@ export class Flow {
     this.exploreInput.setActive(false);
     this.exploreInput.setPureView(false);
     this.ui.setPureView(false);
+    this.audio.setFlightSound?.(null);
     if (this.explore) {
       this.explore.dispose();
       this.explore = null;
     }
+    this.stage.closeUpHorizonTilt = false;
     this.stage.camera.near = 0.05;
     this.stage.fov = 35;
     this.stage.applyView();
@@ -825,10 +842,16 @@ export class Flow {
     }
     if (!(await this.run(tl))) return;
     this.scan.set(0, 1, 0);
-    this.director.release(Math.max(1.2, extent * 0.85), dist * 2.6);
+    const minDist = hero.view instanceof TerrestrialView
+      ? Math.max(1.26, 1 + Math.max(0, hero.view.planet.terrainInfo?.maxHeight ?? 0.7) * 0.16 + 0.16)
+      : hero.spec.archetype === 'nebula'
+        ? Math.max(1.05, extent * 0.65)
+        : Math.max(1.24, extent * 0.86);
+    this.director.release(minDist, dist * 2.6);
     this.firstTimeHint('hint.inspect', '拖动旋转，滚轮或双指缩放');
     this.stage.controls.subjectRadius = Math.max(1, Math.min(extent, 1.3));
     this.stage.controls.autoRotateDelay = 6;
+    this.stage.closeUpHorizonTilt = hero.spec.family === 'terrestrial' || hero.spec.family === 'giant';
   }
 
   /** Show a hint once per player (remembered locally). */
@@ -1057,6 +1080,7 @@ export class Flow {
     const reversing = this.state === 'travel' && this.travelDest === 'observatory';
     this.state = 'travel';
     this.travelDest = 'museum';
+    this.stage.closeUpHorizonTilt = false;
     this.ui.setMode('sealing');
     if (!reversing) {
       const items = this.filteredCollection();
@@ -1222,8 +1246,10 @@ export class Flow {
     this.exploreExiting = false;
     this.exploreDiving = true;
     this.state = 'explore';
+    this.stage.closeUpHorizonTilt = false;
     this.audio.unlock();
     this.audio.ui('confirm');
+    this.audio.mood('explore');
     this.ui.setPureView(false);
     this.ui.hideAppraisal();
     this.ui.setMode('sealing');
@@ -1237,7 +1263,7 @@ export class Flow {
     session.setDiveBlend(0);
     this.explore = session;
     this.exploreHudAccum = 0;
-    this.ui.setExploreMeta(hero.spec.name || '无名天体', session.modeLabel);
+    this.ui.setExploreMeta(hero.appraisal?.name || hero.spec.name || '无名天体', session.modeLabel);
     this.ui.updateExploreHud(session.telemetry);
 
     const dur = reducedMotion() ? 0.55 : 1.55;
@@ -1269,6 +1295,7 @@ export class Flow {
     this.exploreInput.setPureView(false);
     this.ui.setPureView(false);
     this.ui.setMode('sealing');
+    this.audio.setFlightSound?.(null);
     this.audio.ui('back');
 
     // Pull straight back out above the craft's current hemisphere into orbital framing.
@@ -1446,7 +1473,7 @@ export class Flow {
   private bindInput(): void {
     const canvas = this.stage.renderer.domElement;
     window.addEventListener('resize', () => {
-      if (this.state === 'appraisal' || this.state === 'inspect') this.appraisalInsets();
+      if ((this.state === 'appraisal' || this.state === 'inspect') && !this.ui.isPureView) this.appraisalInsets();
       if (this.state === 'observatory') this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
       if (this.state === 'museum') this.museumInsets();
     });
@@ -1515,9 +1542,9 @@ export class Flow {
       } else if (this.state === 'travel' && this.travelDest === 'museum' && e.key === 'Escape') {
         this.leaveMuseum();
       }
-      if (this.state === 'inspect' && e.key === 'Escape') {
+      if ((this.state === 'inspect' || this.state === 'appraisal') && e.key === 'Escape') {
         if (this.ui.isPureView) this.togglePureView();
-        else this.putBack();
+        else if (this.state === 'inspect') this.putBack();
       }
       if ((this.state === 'appraisal' || this.state === 'inspect') && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.code === 'KeyH') {

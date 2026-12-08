@@ -1910,6 +1910,21 @@ body.ready .stage-canvas {
   pointer-events: none;
 }
 
+.shutter-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: rgba(242, 236, 224, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-quick) var(--ease-standard);
+}
+
+.shutter-flash.is-flashing {
+  opacity: 1;
+  transition: none;
+}
+
 /* Touch flight layer (left floating engraved stick + right hold pads) */
 .explore-touch {
   position: absolute;

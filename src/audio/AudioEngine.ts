@@ -17,11 +17,18 @@ import { clamp, Voice, type Dest, type VoiceOpts } from './synth';
 const PREPARED_RATE = 48000;
 const REVERB_SECONDS = 5.2;
 
-export type Mood = 'observatory' | 'birth' | 'appraisal' | 'museum' | 'silence';
+export type Mood = 'observatory' | 'birth' | 'appraisal' | 'museum' | 'explore' | 'silence';
 export type BusName = 'music' | 'ambience' | 'sfx' | 'ui';
 export type UiSound = 'tap' | 'hover' | 'toggle' | 'back' | 'confirm' | 'error' | 'notification';
 export type VolumeKind = 'master' | 'music' | 'sfx';
 export type Grade = 0 | 1 | 2 | 3 | 4;
+
+export interface FlightAudioParams {
+  speed: number;
+  boost: number;
+  altitude: number;
+  atmospheric: number;
+}
 
 export interface AudioSettings {
   master: number;
@@ -66,10 +73,25 @@ interface Graph {
   noise: Record<NoiseColor, AudioBuffer>;
 }
 
+interface FlightRig {
+  nodes: AudioNode[];
+  sources: AudioScheduledSourceNode[];
+  oscA: OscillatorNode;
+  oscB: OscillatorNode;
+  engFilter: BiquadFilterNode;
+  engGain: GainNode;
+  windFilter: BiquadFilterNode;
+  windGain: GainNode;
+  out: GainNode;
+  lastUpdate: number;
+  disposeAt: number;
+  disposed: boolean;
+}
+
 const STORAGE_KEY = 'pocketcosmos.audio';
 /** How far ahead (s) the music is scheduled; covers timer jitter and background throttling. */
 const LOOKAHEAD = 1.5;
-const FADE: Record<Mood, number> = { observatory: 4, birth: 2.4, appraisal: 2.6, museum: 4, silence: 2.5 };
+const FADE: Record<Mood, number> = { observatory: 4, birth: 2.4, appraisal: 2.6, museum: 4, explore: 2.2, silence: 2.5 };
 /** Kinds whose length follows an animation; `hurry()` fades them out. */
 const TIMED = new Set(['riser', 'swirl', 'condense', 'cool', 'scan', 'grow', 'trace', 'dissolve', 'whoosh', 'count']);
 /** Chain gain compensation: cancels the compressor's automatic make-up gain (measured, see AUDIO.md). */
@@ -116,6 +138,8 @@ export class AudioEngine {
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private baseScale = 1;
   private staticNodes = 0;
+  private flight: FlightRig | null = null;
+  private dyingFlights: FlightRig[] = [];
   /** Reverb impulse and noise loops computed ahead of the first gesture (see prepare()). */
   private prepared: { ir: AudioBuffer; noise: Record<NoiseColor, AudioBuffer> } | null = null;
 
@@ -228,6 +252,10 @@ export class AudioEngine {
     this.timer = this.suspendTimer = null;
     for (const v of this.voices) v.dispose();
     this.voices = [];
+    if (this.flight) this.disposeFlightRig(this.flight, true);
+    for (const r of this.dyingFlights) this.disposeFlightRig(r, true);
+    this.flight = null;
+    this.dyingFlights = [];
     const ctx = this.ctx as AudioContext | null;
     if (this.realtime && ctx && ctx.state !== 'closed') void ctx.close().catch(() => {});
     this.graph = null;
@@ -560,6 +588,143 @@ export class AudioEngine {
     this.guard(() => fx.milestone(this));
   }
 
+  /** Smoothly drive the continuous scout-skiff engine hum & atmospheric slipstream (null fades out & disposes). */
+  setFlightSound(state: FlightAudioParams | null): void {
+    const g = this.graph;
+    const ctx = this.ctx;
+    if (!g || !ctx) return;
+    this.guard(() => {
+      const now = ctx.currentTime;
+      if (!state) {
+        const rig = this.flight;
+        if (!rig) return;
+        this.flight = null;
+        glide(rig.out.gain, 0, now, 0.09);
+        const stopAt = now + 0.45;
+        for (const s of rig.sources) {
+          try {
+            s.stop(stopAt);
+          } catch {
+            // already stopped
+          }
+        }
+        rig.disposeAt = now + 0.55;
+        this.dyingFlights.push(rig);
+        return;
+      }
+
+      let rig = this.flight;
+      if (!rig) {
+        const nodes: AudioNode[] = [];
+        const track = <T extends AudioNode>(n: T): T => {
+          nodes.push(n);
+          this.liveNodes++;
+          return n;
+        };
+        const out = track(ctx.createGain());
+        out.gain.value = 0;
+        const send = track(ctx.createGain());
+        send.gain.value = 0.24;
+        out.connect(g.buses.sfx.dry);
+        out.connect(send);
+        send.connect(g.buses.sfx.wet);
+
+        // Warm twin-harmonic ion drive hum.
+        const oscA = track(ctx.createOscillator());
+        oscA.type = 'triangle';
+        oscA.frequency.value = 76;
+        const oscB = track(ctx.createOscillator());
+        oscB.type = 'sine';
+        oscB.frequency.value = 114;
+        const engFilter = track(ctx.createBiquadFilter());
+        engFilter.type = 'lowpass';
+        engFilter.frequency.value = 260;
+        engFilter.Q.value = 1.4;
+        const engGain = track(ctx.createGain());
+        engGain.gain.value = 0.022;
+        oscA.connect(engFilter);
+        oscB.connect(engFilter);
+        engFilter.connect(engGain);
+        engGain.connect(out);
+
+        // Filtered pink-noise atmospheric slipstream wind.
+        const windSrc = track(ctx.createBufferSource());
+        windSrc.buffer = g.noise.pink;
+        windSrc.loop = true;
+        const windFilter = track(ctx.createBiquadFilter());
+        windFilter.type = 'bandpass';
+        windFilter.frequency.value = 460;
+        windFilter.Q.value = 1.15;
+        const windGain = track(ctx.createGain());
+        windGain.gain.value = 0;
+        windSrc.connect(windFilter);
+        windFilter.connect(windGain);
+        windGain.connect(out);
+
+        oscA.start(now);
+        oscB.start(now);
+        windSrc.start(now, this.rng() * Math.max(0.1, g.noise.pink.duration - 0.2));
+        glide(out.gain, 1, now, 0.24);
+
+        rig = {
+          nodes,
+          sources: [oscA, oscB, windSrc],
+          oscA,
+          oscB,
+          engFilter,
+          engGain,
+          windFilter,
+          windGain,
+          out,
+          lastUpdate: -1,
+          disposeAt: 0,
+          disposed: false,
+        };
+        this.flight = rig;
+      }
+
+      if (rig.lastUpdate >= 0 && now - rig.lastUpdate < 0.045) return;
+      rig.lastUpdate = now;
+      const spd = clamp(finite(state.speed, 0.4), 0, 1);
+      const bst = clamp(finite(state.boost, 0), 0, 1);
+      const alt = clamp(finite(state.altitude, 0.5), 0, 1);
+      const atm = clamp(finite(state.atmospheric, 0.1), 0, 1);
+
+      const baseHz = 66 + spd * 34 + bst * 36;
+      const tau = 0.08;
+      rig.oscA.frequency.setTargetAtTime(baseHz, now, tau);
+      rig.oscB.frequency.setTargetAtTime(baseHz * 1.498, now, tau);
+      rig.engFilter.frequency.setTargetAtTime(180 + spd * 250 + bst * 440, now, tau);
+      rig.engGain.gain.setTargetAtTime(0.015 + spd * 0.017 + bst * 0.022, now, tau);
+
+      const airDensity = atm * (1 - alt * 0.52);
+      rig.windFilter.frequency.setTargetAtTime(280 + spd * 580 + bst * 520, now, tau);
+      rig.windGain.gain.setTargetAtTime(0.048 * airDensity * (0.28 + spd * 0.72 + bst * 0.42), now, tau);
+    });
+  }
+
+  private disposeFlightRig(rig: FlightRig, stopSources: boolean): void {
+    if (rig.disposed) return;
+    rig.disposed = true;
+    if (stopSources) {
+      for (const s of rig.sources) {
+        try {
+          s.stop();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    for (const n of rig.nodes) {
+      try {
+        n.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.liveNodes = Math.max(0, this.liveNodes - rig.nodes.length);
+  }
+
   // ------------------------------------------------------------------ internals used by patches
 
   get context(): BaseAudioContext {
@@ -696,6 +861,13 @@ export class AudioEngine {
         }
       }
       this.dying.length = w;
+      w = 0;
+      for (let i = 0; i < this.dyingFlights.length; i++) {
+        const r = this.dyingFlights[i];
+        if (now >= r.disposeAt) this.disposeFlightRig(r, false);
+        else this.dyingFlights[w++] = r;
+      }
+      this.dyingFlights.length = w;
       for (const l of this.layers) l.pump(now + LOOKAHEAD);
     } catch (err) {
       this.warn(err);

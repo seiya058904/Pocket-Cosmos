@@ -10,6 +10,7 @@ import type { AtmosphereSource, BodyView } from '../bodies/BodyView';
 import { GLASS_LAYER, PostFX } from '../render/PostFX';
 import { qualitySettings, type QualityLevel, type QualitySettings } from '../render/quality';
 import { SpaceBackground } from '../render/SpaceBackground';
+import { reducedMotion } from '../ui/motion';
 
 /** Anything with per-frame animation that is not a body (pods, particles, orbs, UI anchors…). */
 export interface Animated {
@@ -48,9 +49,12 @@ export class Stage {
   hero: BodyView | null = null;
   /** When false, the stage leaves the camera alone (a director drives it). */
   freeCamera = true;
+  /** When true (inspecting spherical worlds), zooming close tilts gently toward the planetary horizon. */
+  closeUpHorizonTilt = false;
   quality: QualitySettings;
   /** Called after updates and before rendering each frame. */
   onBeforeRender: ((time: number, dt: number) => void) | null = null;
+  private horizonTilt = 0;
 
   private readonly container: HTMLElement;
   private pixelRatio = 1;
@@ -382,7 +386,27 @@ export class Stage {
     const time = this.time;
     this.timeUniform.value = time;
     for (const a of this.animated) a.update(time, dt);
-    if (this.freeCamera) this.controls.update(dt);
+    if (this.freeCamera) {
+      if (this.closeUpHorizonTilt) {
+        const dist = this.camera.position.distanceTo(this.controls.target);
+        const r = Math.max(1, this.controls.subjectRadius);
+        const nearD = Math.max(r * 1.16, this.controls.minDistance);
+        const farD = Math.max(nearD + 0.6, r * 2.25);
+        const raw = THREE.MathUtils.clamp((farD - dist) / (farD - nearD), 0, 1);
+        const t = raw * raw * (3 - 2 * raw);
+        this.controls.rotateSpeed = 1 - 0.32 * t;
+        const wantTilt = t * (reducedMotion() ? 0.22 : 0.52);
+        this.horizonTilt += (wantTilt - this.horizonTilt) * (1 - Math.exp(-dt * 9));
+      } else {
+        this.controls.rotateSpeed = 1;
+        this.horizonTilt *= Math.exp(-dt * 12);
+      }
+      this.controls.update(dt);
+      if (this.horizonTilt > 1e-4) this.camera.rotateX(this.horizonTilt);
+    } else {
+      this.horizonTilt = 0;
+      this.controls.rotateSpeed = 1;
+    }
     this.camera.updateMatrixWorld();
     for (const b of this.bodies) if (shownInScene(b.root)) b.update(time, dt, this.camera);
     this.onBeforeRender?.(time, dt);

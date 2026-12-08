@@ -61,7 +61,7 @@ export interface AudioKit {
   setMuted(muted: boolean): void;
   muted(): boolean;
   setVolumes(master: number, music: number, sfx: number): void;
-  mood(m: 'observatory' | 'birth' | 'appraisal' | 'museum' | 'silence'): void;
+  mood(m: 'observatory' | 'birth' | 'appraisal' | 'museum' | 'explore' | 'silence'): void;
   ui(kind: 'tap' | 'hover' | 'toggle' | 'back' | 'confirm' | 'error'): void;
   podCharge(seconds: number, grade: number): void;
   podUnlock(): void;
@@ -93,6 +93,8 @@ export interface AudioKit {
   milestone?(): void;
   /** Optional: a plain notice. */
   notify?(): void;
+  /** Optional: continuous exploration engine & slipstream ambience (pass null on exit). */
+  setFlightSound?(state: { speed: number; boost: number; altitude: number; atmospheric: number } | null): void;
 }
 
 export interface CollectionEntry extends MuseumItem {

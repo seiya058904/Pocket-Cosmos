@@ -92,7 +92,7 @@ row(mix, 'timing', [
 // ------------------------------------------------------------------ music
 
 const music = section('Music');
-row(music, 'mood', (['observatory', 'birth', 'appraisal', 'museum', 'silence'] as Mood[]).map((m) => [m, () => engine.setMood(m)]));
+row(music, 'mood', (['observatory', 'birth', 'appraisal', 'museum', 'explore', 'silence'] as Mood[]).map((m) => [m, () => engine.setMood(m)]));
 row(music, '', [['resolve()', () => engine.resolve()]]);
 
 const seq = section('Sequences (as the game calls them)');
