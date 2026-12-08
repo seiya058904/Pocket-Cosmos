@@ -60,12 +60,17 @@ uniform float uRise;
 uniform highp sampler2DArray uMicroTerrain;
 
 float materialGrain(vec3 dir, float layer) {
-  vec3 p = dir * 32.0;
   vec3 w = pow(abs(dir), vec3(4.0));
   w /= dot(w, vec3(1.0));
-  return dot(w, vec3(texture(uMicroTerrain, vec3(p.yz, layer)).r,
-                     texture(uMicroTerrain, vec3(p.xz, layer)).r,
-                     texture(uMicroTerrain, vec3(p.xy, layer)).r)) - 0.5;
+  vec3 p1 = dir * 34.0;
+  float g1 = dot(w, vec3(texture(uMicroTerrain, vec3(p1.yz, layer)).r,
+                         texture(uMicroTerrain, vec3(p1.xz, layer)).r,
+                         texture(uMicroTerrain, vec3(p1.xy, layer)).r)) - 0.5;
+  vec3 p2 = dir * 112.0;
+  float g2 = dot(w, vec3(texture(uMicroTerrain, vec3(p2.yz, layer)).r,
+                         texture(uMicroTerrain, vec3(p2.xz, layer)).r,
+                         texture(uMicroTerrain, vec3(p2.xy, layer)).r)) - 0.5;
+  return g1 * 0.68 + g2 * 0.32;
 }
 #endif
 uniform float uLapse;
@@ -263,20 +268,19 @@ void main() {
 #endif
   float n1 = snoise(np);
   float n2 = snoise(np * 2.9 + 13.0);
-  // Extra micro detail fades in as the camera gets close.
+  // Extra micro detail fades in as the camera gets close (also active on smooth height-field worlds).
   float boost = clamp(uDetailBoost, 0.0, 1.0);
-#ifndef HEIGHT_FIELD
-  if (boost > 0.0) n2 = mix(n2, n2 * 0.7 + snoise(np * 8.1 - 3.0) * 0.45, boost);
-#endif
+  if (boost > 0.0) n2 = mix(n2, n2 * 0.72 + snoise(np * 6.8 - 3.0) * 0.42, boost);
 #endif
   float nd = n1 * 0.65 + n2 * 0.35;
   vec2 relief = vData.xw;
 #ifdef HEIGHT_FIELD
   relief = sampleHeightField(dir);
-  // Correct only the residual from the coarse mesh so the silhouette and depth
-  // still belong to the real geometry. Fade the residual with the rising crust.
+  // Correct only the residual from the coarse mesh, and attenuate its screen-space derivative when
+  // flying very close so bilinear 512^2 cubemap texels never staircase into square facets.
   float reliefError = clamp(relief.x - vData.x, -0.16, 0.16);
-  N = perturbNormal(P, N, reliefError * uHeightFieldRelief * uRise);
+  float texelSmooth = smoothstep(0.00055, 0.0024, length(fwidth(dir)));
+  N = perturbNormal(P, N, reliefError * uHeightFieldRelief * uRise * texelSmooth);
 #endif
   float slope = 1.0 - max(dot(N, up), 0.0);
 
@@ -313,10 +317,10 @@ void main() {
   if (uTidalLock > 0.001) {
     // Tidally locked eyeball climate: scorching substellar eye -> lush emerald twilight ring -> frozen night hemisphere.
     float sub = dot(up, uSunDir);
-    float eyeTemp = clamp(0.56 + sub * 0.64, -0.25, 1.18) + uTempOffset - max(landElev, 0.0) * uLapse;
+    float eyeTemp = clamp(0.62 + sub * 0.66, -0.28, 1.22) + uTempOffset - max(landElev, 0.0) * uLapse;
     temp = mix(temp, eyeTemp, uTidalLock);
     // Moisture concentrates along the temperate twilight ring; substellar centre dries into an arid/scorched eye.
-    float twilightWet = exp(-pow((sub - 0.16) / 0.32, 2.0)) * 0.48 - smoothstep(0.60, 0.94, sub) * 0.44;
+    float twilightWet = exp(-pow((sub - 0.20) / 0.34, 2.0)) * 0.54 - smoothstep(0.62, 0.94, sub) * 0.48;
     moist = clamp(moist + twilightWet * uTidalLock, 0.0, 1.0);
   }
 
@@ -338,12 +342,13 @@ void main() {
     }
     albedo = mix(albedo, uRockColor * (0.85 + 0.3 * (n1 * 0.5 + 0.5)), rockAmt);
     if (uMareBasins > 0.001) {
-      // The dry regolith follows the relief, from dark level maria to bright ejecta.
+      // Dry regolith from dark basaltic maria to bright ejecta, tempered against chalky close-up clipping.
       float lowland = (1.0 - smoothstep(-0.38, -0.18, h)) * (1.0 - smoothstep(0.012, 0.07, slope));
-      float ejecta = smoothstep(0.1, 0.58, relief.y) * (0.58 + 0.28 * n1);
-      vec3 regolith = mix(uSandColor * 0.82, uRockColor * 0.54, lowland);
-      regolith = mix(regolith, uSandColor * 1.13, ejecta);
-      albedo = mix(albedo, regolith * (0.91 + 0.17 * n2), uMareBasins);
+      float ejecta = smoothstep(0.1, 0.58, relief.y) * (0.55 + 0.25 * n1);
+      vec3 regolith = mix(uSandColor * 0.76, uRockColor * 0.48, lowland);
+      regolith = mix(regolith, uSandColor * 0.96, ejecta);
+      regolith /= (vec3(1.0) + max(regolith - vec3(0.62), vec3(0.0)) * 0.55);
+      albedo = mix(albedo, regolith * (0.90 + 0.18 * n2), uMareBasins);
     }
 
     if (uHasOcean > 0.5) {
@@ -436,15 +441,15 @@ void main() {
         float coastHub = (1.0 - smoothstep(0.01, 0.16, landElev)) * uHasOcean;
         float density = clamp(0.28 + 0.72 * metro + 0.35 * coastHub, 0.0, 1.15);
         float park = 1.0 - smoothstep(0.07, 0.22 + 0.18 * moist + 0.12 * (1.0 - metro), hb);
-        vec3 roof = mix(vec3(0.16, 0.18, 0.21), vec3(0.38, 0.37, 0.35), hb);
-        roof = mix(roof, uSandColor * 0.46, 0.15);
-        vec3 ground = mix(roof, albedo * 0.88, park);
-        ground = mix(ground, vec3(0.08, 0.085, 0.115), street);
+        vec3 roof = mix(vec3(0.11, 0.13, 0.17), vec3(0.28, 0.29, 0.32), hb);
+        roof = mix(roof, uSandColor * 0.36, 0.16);
+        vec3 ground = mix(roof, albedo * 0.78, park);
+        ground = mix(ground, vec3(0.045, 0.055, 0.082), street);
         albedo = mix(albedo, ground, cityMask);
-        featBump += cityMask * (1.0 - street) * (1.0 - park) * (0.00035 + 0.00085 * hb * density);
-        float lit = (0.22 + 0.72 * hb * hb) * (1.0 - park) * density;
+        featBump += cityMask * (1.0 - street) * (1.0 - park) * (0.00045 + 0.00095 * hb * density);
+        float lit = (0.24 + 0.76 * hb * hb) * (1.0 - park) * density;
         vec3 warmHub = mix(uCityColor, vec3(1.0, 0.90, 0.72), 0.35 * metro);
-        cityLight = (warmHub * lit * (1.0 - street * 0.85) + mix(vec3(1.0, 0.84, 0.58), uCityColor, 0.32) * arterial * (0.75 + 0.95 * density)) * cityMask;
+        cityLight = (warmHub * lit * (1.0 - street * 0.82) + mix(vec3(1.0, 0.84, 0.58), uCityColor, 0.32) * arterial * (0.85 + 1.05 * density)) * cityMask;
       }
     }
     if (uAlienFlora > 0.0) {
@@ -571,8 +576,8 @@ void main() {
     else strength = smoothstep(0.27, 0.34, moist) * (1.0 - smoothstep(0.32, 0.5, rockAmt));
     strength *= (snow > 0.5) ? 1.0 : 1.0 - smoothstep(0.32, 0.5, snow);
     float micro = materialGrain(dir, layer) * strength * boost * uRise;
-    bump += micro * 0.00012;
-    albedo *= 1.0 + micro * 0.18;
+    bump += micro * 0.00036;
+    albedo *= 1.0 + micro * 0.22;
   }
 #endif
 #endif
@@ -693,10 +698,12 @@ void main() {
       col += uCityColor * near * near * dots * night * uCivLights * 7.0 * (1.0 - snow * 0.8) * lightsOn(dir);
     }
   }
-  if (cityMask > 0.0 && night > 0.001) {
+  if (cityMask > 0.0) {
     float cPeak = max(cityLight.r, max(cityLight.g, cityLight.b));
     vec3 softCity = cityLight / (1.0 + cPeak * 0.42);
-    col += softCity * night * 2.15 * lightsOn(dir);
+    // Keep subtle arterial/beacon shimmer even in twilight shadows so ecumenopolis skylines read alive.
+    float cityGlow = max(night * 2.15, (1.0 - smoothstep(-0.08, 0.42, sunDot)) * 0.28);
+    col += softCity * cityGlow * lightsOn(dir);
   }
   col += featEmit;
   if (uLava > 0.001) {

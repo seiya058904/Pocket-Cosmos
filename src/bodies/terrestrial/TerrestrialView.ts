@@ -71,6 +71,8 @@ export class TerrestrialView implements BodyView {
   private compiled: 'no' | 'pending' | 'done' = 'no';
   private built = false;
   private camera: THREE.Camera | null = null;
+  /** Optional explicit near-cloud fade override (planet units) while flying near the surface. */
+  private flightCloudFade = 0;
 
   constructor(params: PlanetParams, opts: TerrestrialOptions) {
     this.params = sanitizeParams(params);
@@ -166,6 +168,10 @@ export class TerrestrialView implements BodyView {
     return this.planet.createQualityProbe(qualitySettings(level).defines);
   }
 
+  setFlightCloudFade(distance: number): void {
+    this.flightCloudFade = Math.max(0, distance);
+  }
+
   update(time: number, dt: number, camera: THREE.PerspectiveCamera): void {
     this.camera = camera;
     if (sharedRenderer) this.warmUp(sharedRenderer);
@@ -174,6 +180,10 @@ export class TerrestrialView implements BodyView {
     this.root.getWorldPosition(this.tmp);
     const dist = camera.position.distanceTo(this.tmp) / Math.max(this.scale, 1e-4);
     this.planet.uniforms.uDetailBoost.value = THREE.MathUtils.clamp((3.9 - dist) / 0.9, 0, 2);
+    // Dissolve nearby clouds smoothly during low-orbit inspection or surface flight so they never block the lens.
+    const cloudR = this.planet.uniforms.uCloudRadius.value;
+    const autoFade = dist < cloudR + 0.42 ? THREE.MathUtils.clamp((cloudR + 0.42 - dist) / 0.42, 0, 1) * 0.16 : 0;
+    this.planet.setCloudNearFade(Math.max(this.flightCloudFade, autoFade));
   }
 
   prerender(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {

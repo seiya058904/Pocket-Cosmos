@@ -39,6 +39,7 @@ uniform float uWarp;
 uniform float uStretch;
 uniform float uNoiseScale;
 uniform float uDetail;
+uniform float uDetailBoost;
 uniform vec3 uSeedOff;
 uniform float uBandAmt;
 uniform float uFlowOffset;
@@ -281,7 +282,12 @@ void main() {
   float khEddy = shear * sin(lonP * 11.0 + latL * 18.0 + n * 4.5 + uTime * 0.04) * 0.014 * uBandAmt * (1.0 - pol);
   float v = (latL + n * amp + khEddy) / PI + 0.5;
   vec4 band = texture(uBandTex, vec2(v, 0.5), (1.0 - uBandAmt) * 6.0 + 0.7 * iceLimb);
-  vec3 albedo = band.rgb * (1.0 + uDetail * n * 0.26 * uBandAmt);
+  float fineWisp = 0.0;
+  if (uDetailBoost > 0.01) {
+    fineWisp = snoise(pt * vec3(11.0, 26.0 * max(1.0, uStretch * 0.45), 11.0) + vec3(n * 2.2, 0.0, uTime * 0.025) + uSeedOff)
+      * uDetailBoost * (1.0 - iceLimb) * (1.0 - smoothstep(0.015, 0.055, fp));
+  }
+  vec3 albedo = band.rgb * (1.0 + uDetail * (n * 0.26 + fineWisp * 0.12) * uBandAmt);
 
   if (uFestoon > 0.0) {
     float dl = (latT - uFestoonLat) / 0.05;
@@ -697,7 +703,7 @@ float tailDensity(vec3 q) {
   // Swept limb-sheared bow sheath gives the escaping atmosphere crisp hydrodynamic structure.
   float sheath = exp(-pow((rho - 0.62) / 0.24, 2.0)) * 0.55;
   float env = core + sheath;
-  float along = smoothstep(0.55, 1.12, y) * (1.0 - smoothstep(0.22, 1.0, s));
+  float along = smoothstep(0.72, 1.16, y) * (1.0 - smoothstep(0.20, 1.0, s));
   // Most samples miss the plume: skip the noise there.
   if (env * along < 0.003) return 0.0;
   float n = snoise(vec3(xz / w * 1.35, y * 0.85 - uTime * 0.34));

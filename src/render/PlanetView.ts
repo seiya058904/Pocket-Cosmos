@@ -814,11 +814,13 @@ export class PlanetView {
   }
 
   /**
-   * Puffy clouds closer to the camera than `distance` (planet units) dissolve, so a camera flying
-   * among them can see past them (0 = off, the default).
+   * Clouds (puffs, layer and cirrus) closer to the camera than `distance` (planet units) fade
+   * out softly, so a camera flying or inspecting near the surface never clips through opaque clouds.
    */
   setCloudNearFade(distance: number): void {
     this.puffMat.uniforms.uNearFade.value = distance;
+    this.cloudMat.uniforms.uNearFade.value = distance;
+    this.cirrusMat.uniforms.uNearFade.value = distance * 0.85;
   }
 
   /** Oceans sit at this radius (also the reference "ground" for the atmosphere). */

@@ -28,10 +28,12 @@ const FRAG = /* glsl */ `
 ${NOISE_GLSL}
 ${COMMON_GLSL}
 
+uniform float uRadius;
 uniform vec3 uCloudColor;
 uniform float uCirrus;
 uniform float uLayerOpacity;
 uniform float uIridescence;
+uniform float uNearFade;
 
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
@@ -105,21 +107,35 @@ void main() {
   vec3 ambient = uAmbient * (0.15 + 0.85 * smoothstep(-0.3, 0.5, sunDot));
   vec3 col = uCloudColor * 0.82 * (sunLight * diff * thick + ambient * 0.6);
 
-  // Bright edges when the clouds are backlit by the sun.
   vec3 V = normalize(camP - P);
+  float camDist = distance(camP, P);
+  float nearAlpha = 1.0;
+  if (uNearFade > 0.0) {
+    nearAlpha = smoothstep(uNearFade * 0.28, uNearFade, camDist);
+    // Soften grazing intersections when skimming near or through the cloud shell altitude.
+    float altGap = abs(length(camP - toPlanetUnits(uPlanetCenter)) - uRadius);
+    float shellSoft = smoothstep(0.004, 0.055, altGap + abs(dot(up, V)) * 0.08);
+    nearAlpha *= mix(0.22, 1.0, shellSoft);
+    if (nearAlpha < 0.004) discard;
+  }
+  if (!gl_FrontFacing) {
+    // Underside of clouds seen from low altitude: soft sky bounce and warm sun transmission.
+    col = mix(col, uCloudColor * (sunLight * (0.28 + 0.34 * max(sunDot, 0.0)) + ambient * 0.95), 0.55);
+  }
   if (dayMask > 0.001) {
     float fwd = pow(max(dot(-V, L), 0.0), 6.0) * (1.0 - d * 0.7);
-    col += sunLight * fwd * 0.8;
+    col += sunLight * fwd * 0.68;
   }
 
   if (uIridescence > 0.0) {
-    // Iridescent cloud edges: thin parts shimmer through the spectrum.
-    float ndv = max(dot(N, V), 0.0);
-    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + d * 2.2 + ndv * 1.4 + uCloudTime * 2.0));
-    float edge = (1.0 - smoothstep(0.25, 0.8, d)) * dayMask;
-    col = mix(col, col * irid * 1.8, uIridescence * edge * 0.85);
+    // Subtle stratospheric nacreous sheen (tamed at grazing angles to prevent neon rainbow blowout).
+    float ndv = abs(dot(N, V));
+    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + d * 1.9 + ndv * 1.2 + uCloudTime * 1.6));
+    float edge = (1.0 - smoothstep(0.22, 0.78, d)) * dayMask * smoothstep(0.08, 0.45, ndv);
+    col = mix(col, col * mix(vec3(1.0), irid * 1.24, 0.65), uIridescence * edge * 0.68);
   }
-  gl_FragColor = vec4(col, clamp(d * uCloudOpacity * uLayerOpacity, 0.0, 1.0));
+  col = min(col, vec3(1.85));
+  gl_FragColor = vec4(col, clamp(d * uCloudOpacity * uLayerOpacity * nearAlpha, 0.0, 1.0));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -141,11 +157,13 @@ export function createCloudMaterial(
       uCirrus: { value: 0.3 },
       uLayerOpacity: { value: 1 },
       uIridescence: { value: 0 },
+      uNearFade: { value: 0 },
     },
     defines,
     vertexShader: VERT,
     fragmentShader: FRAG,
     transparent: true,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
 }

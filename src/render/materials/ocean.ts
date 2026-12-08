@@ -167,6 +167,12 @@ void main() {
     deepT = 1.0 - exp(-dz * 7.0);
 #endif
     vec3 water = mix(uShallow, uDeep, deepT);
+    if (uGlow > 0.001) {
+      // Temper candy-bright alien sea hues into deeper jewel-toned oceans while keeping night bioluminescence vivid.
+      float lumW = dot(water, vec3(0.2126, 0.7152, 0.0722));
+      float satW = max(water.r, max(water.g, water.b)) - min(water.r, min(water.g, water.b));
+      water = mix(water, mix(vec3(lumW * 0.86), water * 0.76, 0.72), smoothstep(0.22, 0.62, satW) * clamp(uGlow * 2.4, 0.0, 0.65));
+    }
     if (uOpenOceanFlow > 0.0) {
       // Pelagic currents carry narrow blue-green plankton blooms into the deep.
       float phase = dir.y * 13.0 + snoise(dir * 2.3 + uSeedOffset * 0.07) * 3.7;

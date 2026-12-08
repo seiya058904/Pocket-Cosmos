@@ -137,7 +137,7 @@ void main() {
   // Stay below the bloom threshold: thin, bright cloud edges would otherwise glow and flicker.
   col = min(col, vec3(1.7));
   if (uNearFade > 0.0) {
-    float keep = smoothstep(uNearFade * 0.35, uNearFade, distance(camP, P));
+    float keep = smoothstep(uNearFade * 0.52, uNearFade, distance(camP, P));
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     if (dither >= keep) discard;
   }
@@ -186,12 +186,14 @@ void main() {
     float pulse = 0.85 + 0.15 * sin(uTime * 1.6 + vHeight * 7.0 + vTint.r * 13.0);
     col += vTint2 * (1.2 + 2.0 * glowNight) * pulse;
   } else if (part == 9) {
-    // Crystal: iridescent facets, sharp glints and a light inside.
+    // Crystal: deep faceted gemstone refraction, subtle spectral dispersion and glowing heart.
     float ndv = max(dot(N, V), 0.0);
-    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + ndv * 1.3 + vHeight * 0.8));
-    col = mix(col, col * irid * 1.7, 0.45);
-    col += sunLight * pow(max(dot(N, H), 0.0), 90.0) * 1.2;
-    col += vTint2 * (0.15 + 0.7 * glowNight) * (0.35 + 0.65 * pow(1.0 - ndv, 2.0)) * (0.5 + 0.5 * smoothstep(0.0, 1.2, vHeight));
+    float fres = pow(1.0 - ndv, 2.6);
+    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + ndv * 1.45 + vHeight * 0.9));
+    vec3 deepCore = base * base * 0.75;
+    col = mix(deepCore * (sunLight * (0.35 + 0.65 * diff) + (sky + ambient) * 0.8), col * mix(vec3(1.0), irid * 1.45, 0.55), 0.42 + 0.58 * fres);
+    col += sunLight * pow(max(dot(N, H), 0.0), 110.0) * 1.45;
+    col += vTint2 * (0.18 + 0.76 * glowNight) * (0.32 + 0.68 * fres) * (0.45 + 0.55 * smoothstep(0.0, 1.15, vHeight));
   } else if (part == 10) {
     // Ice: bright rims, light shining through thin edges, a crisp glint.
     float ndv = max(dot(N, V), 0.0);
@@ -203,20 +205,23 @@ void main() {
     col = base * (sunLight * (0.3 + 0.7 * smoothstep(-0.4, 0.9, NdotL)) + (sky + ambient) * 1.3) * ao;
     col += vec3(1.0, 0.36, 0.08) * (1.0 - smoothstep(0.75, 1.15, vHeight)) * 0.25 * (0.4 + glowNight);
   } else if (part == 12) {
-    col += sunLight * pow(max(dot(N, H), 0.0), 50.0) * 0.45;
+    // Architectural & orbital steel: darker podium base, cool specular crown.
+    col *= mix(0.74, 1.06, smoothstep(0.0, 0.85, vHeight));
+    col += sunLight * pow(max(dot(N, H), 0.0), 64.0) * 0.55;
   }
   if (part == 0 || part == 2 || part == 6) {
-    // Walls catch a little warm light from the windows at night.
-    float dusk = 1.0 - smoothstep(-0.18, 0.04, sunDot);
-    col += base * vec3(1.0, 0.58, 0.26) * dusk * 0.06 * vLight;
+    // Grounded architectural podium shadow & warm dusk window spill on facades.
+    if (part == 2) col *= mix(0.78, 1.04, smoothstep(0.0, 0.75, vHeight));
+    float dusk = 1.0 - smoothstep(-0.18, 0.12, sunDot);
+    col += base * vec3(1.0, 0.58, 0.26) * dusk * 0.08 * vLight;
   }
   if (part == 3) {
-    // Glass reflects the sky and catches the sun; it glows warm at night.
+    // Glass reflects the sky and catches the sun; lights warm up gracefully at twilight.
     float fres = 0.06 + 0.94 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    col = mix(col, sky * 1.3 + ambient, fres * 0.8);
-    col += sunLight * pow(max(dot(N, H), 0.0), 140.0) * 0.9;
-    float night = 1.0 - smoothstep(-0.18, 0.04, sunDot);
-    col = mix(col, uWindowGlow * 2.6, night * vLight);
+    col = mix(col, sky * 1.35 + ambient, fres * 0.82);
+    col += sunLight * pow(max(dot(N, H), 0.0), 140.0) * 0.95;
+    float night = 1.0 - smoothstep(-0.16, 0.14, sunDot);
+    col = mix(col, uWindowGlow * 2.55, night * vLight);
   }
 #endif
 

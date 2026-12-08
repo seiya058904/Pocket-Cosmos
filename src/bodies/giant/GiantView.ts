@@ -199,6 +199,7 @@ export class GiantView implements BodyView {
         uStretch: { value: render.stretch },
         uNoiseScale: { value: render.scale },
         uDetail: { value: render.detail },
+        uDetailBoost: { value: 0 },
         uSeedOff: { value: new THREE.Vector3(((render.seed % 997) / 997) * 40 - 20, ((render.seed % 389) / 389) * 40 - 20, ((render.seed % 151) / 151) * 40 - 20) },
         uBandAmt: { value: 1 },
         uFlowOffset: { value: 0 },
@@ -549,7 +550,7 @@ export class GiantView implements BodyView {
     };
   }
 
-  update(time: number, _dt: number, _camera: THREE.PerspectiveCamera): void {
+  update(time: number, _dt: number, camera: THREE.PerspectiveCamera): void {
     const r = this.render;
     this.uTime.value = time;
     if (this.t0 < 0) this.t0 = time;
@@ -569,6 +570,8 @@ export class GiantView implements BodyView {
     const e = this.body.matrixWorld.elements;
     this.uScale.value = Math.hypot(e[0], e[1], e[2]);
     this.center.setFromMatrixPosition(this.body.matrixWorld);
+    const camDist = camera.position.distanceTo(this.center) / Math.max(this.uScale.value, 1e-4);
+    u.uDetailBoost.value = THREE.MathUtils.clamp((2.9 - camDist) / 1.4, 0, 1);
     (u.uRingNormal.value as THREE.Vector3).set(0, 1, 0).transformDirection(this.tilt.matrixWorld);
 
     // Hot spot: east of the substellar point, about the spin axis.
