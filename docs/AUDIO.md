@@ -37,7 +37,7 @@ caught and logged as `[audio]` warnings in development builds.
 - `mood('museum')` from another mood also plays `museumEnter` (soft rising glass). Going from
   `museum` to `observatory` plays `museumExit`.
 - Optional extras on the returned object (not in `AudioKit`): `hurry()`, `setTimeScale(speed)`,
-  `orbFocus()`, `milestone()`, `notify()`, `engine`.
+  `orbFocus()`, `milestone()`, `notify()`, `setFlightSound(state)`, `engine`.
 
 ## Engine API
 
@@ -49,7 +49,7 @@ advances. In real time, `pump()` runs every 100 ms with 1.5 s of music lookahead
 |---|---|
 | Lifecycle | `prepare()`, `unlock()`, `unlocked`, `dispose()`, `stats()` |
 | Settings | `setMuted(b)`, `isMuted()`, `setVolume('master'\|'music'\|'sfx', v)`, `getVolume(k)`, `setVolumes(m, mu, s)`, `getSettings()`, persisted in `localStorage['pocketcosmos.audio']`. Volumes map through v², so the slider feels even. |
-| Music | `setMood('observatory'\|'birth'\|'appraisal'\|'museum'\|'silence', fadeSeconds?)`, `resolve()`, `mood` |
+| Music | `setMood('observatory'\|'birth'\|'appraisal'\|'museum'\|'explore'\|'silence', fadeSeconds?)`, `resolve()`, `mood` |
 | Timing | `setTimeScale(speed)` divides every duration (2 for 简洁演出). `hurry(speed = 3.2)` fades the running timed sounds and speeds up later cues. |
 | UI | `ui('tap'\|'hover'\|'toggle'\|'back'\|'confirm'\|'error'\|'notification')` |
 | Pod | `podCharge(seconds, grade)`, `podUnlock()`, `podBloom()` (uses the grade of the last charge) |
@@ -59,6 +59,7 @@ advances. In real time, `pump()` runs every 100 ms with 1.5 s of music lookahead
 | Glass | `glassTrace(seconds)`, `glassGrow(seconds)`, `glassChime()`, `orbPlace()` |
 | Sell | `dissolve(seconds)`, `coin(index)` (up to ~40/s), `payoutEnd()` |
 | Camera / museum | `whoosh(intensity 0..1, seconds)`, `museumEnter()`, `museumExit()`, `orbFocus()` |
+| Flight | `setFlightSound({ speed, boost, altitude, atmospheric } \| null)` — continuous twin-harmonic ion-drive hum + atmospheric pink-noise slipstream routed through `sfx`, rate-limited (~45 ms) and cleanly faded/disposed on `null`. |
 | Progress | `unlockFanfare()`, `milestone()` |
 
 Grades are 0 凡品 … 4 孤品 and are clamped and rounded. Durations are clamped to sane ranges.
@@ -115,10 +116,13 @@ ignition, not on a fixed clock.
   - `appraisal`: a suspended, brighter Esus4/D pad with a faint high E glass halo, re-voiced
     every 8 s. `resolve()` (called by `seal`), the next mood change, or 9 s without a seal
     blooms it into Dmaj9. After that it walks gently.
+  - `explore`: an open D-lydian pad starting on `II` (11–17 s chords), sparse celesta fragments
+    (6–13 s), and gentle sub swells (18–32 s), leaving headroom for the ion-drive and slipstream
+    flight rig.
   - `birth`: a low D–A–D drone (triangle and saw through a breathing ~300–540 Hz low-pass)
     with an occasional faint glass halo high above. The sequence sounds layer on top.
   - `silence`: every layer fades out.
-  - Crossfades (default, s): observatory 4, birth 2.4, appraisal 2.6, museum 4, silence 2.5.
+  - Crossfades (default, s): observatory 4, birth 2.4, appraisal 2.6, museum 4, explore 2.2, silence 2.5.
 - **Grade escalation of the payoff (`stinger`)**: 0 is one glass chime (A5). 1 is a rising
   fifth (D5 → A5). 2 is a D major chord in bells and a vibrato string swell. 3 is a
   formant-filtered choir (D4 "o", A4 "a", F#5 "a") with pad, bells, shimmer grains and a low

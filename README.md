@@ -33,11 +33,12 @@ A cinematic, real-time 3D collecting game — playable in your browser.
   <a href="#celestial-collection">Celestial collection</a> ·
   <a href="#exploration-pods">Exploration pods</a> ·
   <a href="#your-museum">Your museum</a> ·
+  <a href="#fly-your-discoveries">Flight &amp; recon</a> ·
   <a href="#play--controls">Controls</a> ·
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC DISCOVERY &nbsp;·&nbsp; APPRAISAL &nbsp;·&nbsp; PERSONAL MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
+<p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC DISCOVERY &nbsp;·&nbsp; SURFACE &amp; ORBITAL FLIGHT &nbsp;·&nbsp; PERSONAL MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
 
 ---
 
@@ -127,6 +128,28 @@ Your collection lives in an observatory of glass orbs and brass stands. Move thr
 
 > [!IMPORTANT]
 > Saves belong to the browser profile and site address you used. Export a backup before clearing browser data or switching devices.
+
+## 🧭 Fly your discoveries
+
+**Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or from your museum — skimming low over coastlines, villages, ridges, and cloud decks on terrestrial worlds, or banking past planetary rings, Dyson shells, and relativistic horizons across all 28 archetypes.
+
+<p align="center">
+  <a href="https://seiya058904.github.io/Pocket-Cosmos/">
+    <img src="docs/media/explore-flight.webp" width="100%" alt="In-game flight reel: low-altitude terrestrial cruise, ringed gas giant close orbit, and black hole event-horizon recon." />
+  </a><br />
+  <sub>7 seconds of real-time flight · Surface cruise, gas giant rings &amp; black hole recon · Click to play</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/media/explore-surface.webp" width="100%" alt="Scout skiff cruising low over a coastal village, turquoise ocean, and sunlit cloud bands on a terrestrial world." /><br /><strong>Surface cruise · Terrestrial worlds</strong><br /><sub>Skim above coastlines, villages, and sunlit cloud decks with terrain-following physics and real-time shadows.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/explore-giant.webp" width="100%" alt="Scout skiff sweeping along golden planetary rings and a shepherd moon above a marbled gas giant." /><br /><strong>Close orbit · Gas giants</strong><br /><sub>Sweep past marbled storm bands, shepherd moons, and grand rings along family-tuned orbital envelopes.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/media/explore-dyson.webp" width="100%" alt="Scout skiff banking over a gilded hexagonal Dyson sphere enclosing a glowing star." /><br /><strong>Megastructure recon · Dyson spheres</strong><br /><sub>Glide above gilded geodesic shells, lattice filigree, and stellar engines built around living stars.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/explore-blackhole.webp" width="100%" alt="Scout skiff arcing past a black hole photon ring, luminous accretion disc, and violet polar jet." /><br /><strong>Horizon recon · Black holes &amp; anomalies</strong><br /><sub>Trace relativistic accretion discs and polar jets — switch chase/cockpit views, pure viewing (<code>H</code>), or save PNG snapshots (<code>P</code>).</sub></td>
+  </tr>
+</table>
 
 ## 🎮 Play & controls
 

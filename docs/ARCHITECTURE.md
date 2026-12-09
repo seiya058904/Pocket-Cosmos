@@ -8,8 +8,10 @@ TypeScript (strict) + Three.js r186 + Vite 8, pure front end, WebGL2, local save
 dependencies. Node 24 runs `.ts` directly (type stripping) for scripts and simulations.
 
 ```
-npm run dev        # Vite dev server (the lab is at /lab.html)
-npm run typecheck  # tsc --noEmit — must stay clean
+npm run dev                                                    # Vite dev server (the lab is at /lab.html)
+npm run typecheck                                              # tsc --noEmit — must stay clean
+npx tsc --noEmit -p tests/tsconfig.json                        # test suite typecheck
+node --import ./scripts/register-ts.mjs --test "tests/*.test.ts"
 npm run build
 ```
 
@@ -27,6 +29,7 @@ npm run build
 | `src/fx/` | pod, stardust particles, glass orb, other effect objects | effects |
 | `src/audio/` | audio engine, synth patches, music | audio |
 | `src/stage/` | renderer/loop (`Stage.ts`), camera director, sequences, museum | lead |
+| `src/explore/` | surface flight, orbital recon, scout craft, flight input (original Pocket Cosmos code; reuses only existing upstream hooks such as `sampleSurface` and `PlanetView.setCloudNearFade` / `terrainInfo` / `spin` — do not copy upstream `src/game/*` or `src/ui/*`) | lead |
 | `src/ui/` | HUD and screens | lead |
 | `src/lab/`, `lab.html` | dev harness | lead (others may add query options) |
 
@@ -46,12 +49,15 @@ chrome) and the `Flow` (the controller), and plugs three kits into the flow
 | `AudioKit` | `src/audio/` (until then `SilentAudio` in `src/stage/interim.ts`) | synthesized music and sound |
 
 `Flow` (`src/stage/Flow.ts`) owns the states (observatory → birth → appraisal → seal/sell →
-museum → inspect) and builds every transition as a scrubbable `Timeline`
+museum → inspect → explore) and builds every transition as a scrubbable `Timeline`
 (`src/stage/Timeline.ts`: tweens, one-shot events, per-frame callbacks and gates that wait for a
-body to finish generating). The camera is either free (`GlobeControls`) or scripted through the
-`CameraDirector` (`src/stage/CameraDirector.ts`: orbit/fly blends, follow shots, idle drift,
-shake). The museum ring lives in `src/stage/Museum.ts` (layout, browsing with inertia, live
-bodies only near the focus). `ScanRing.ts` draws the appraisal scanner.
+body to finish generating). The camera is either free (`GlobeControls`, with non-accumulating
+close-up horizon tilt via `Stage.closeUpHorizonTilt` and terrain-safe `minDistance`), scripted
+through the `CameraDirector` (`src/stage/CameraDirector.ts`: orbit/fly blends, follow shots, idle
+drift, shake), or driven by an active `ExploreSession`. Pure viewing (`H`, `Esc`-first exit
+hierarchy) and zero-jump PNG snapshots (`P`) work across `appraisal`, `inspect`, and `explore`.
+The museum ring lives in `src/stage/Museum.ts` (layout, browsing with inertia, live bodies only
+near the focus). `ScanRing.ts` draws the appraisal scanner.
 
 Testing tips: the dev server reloads whenever a file changes, which breaks long automated runs.
 Use `node scripts/qa/serve.mjs --port 5173` for a frozen loopback server, and restart it
@@ -119,6 +125,23 @@ Scene materials output linear HDR (bloom picks up values > ~1). Materials that i
 - UI copy is Simplified Chinese, short (labels 2–4 characters).
 - Comments explain intent, not mechanics. Files that adapt upstream code say so at the top.
 
+## Exploration flight (`src/explore/`)
+
+Exploration adapts across all 28 archetypes / 5 families using two flight controllers sharing
+`ScoutCraft.ts` (ivory-ceramic & brushed-brass skiff with pooled, distance-interpolated HDR ion
+contrails) and `ExploreInput.ts` (keyboard, mouse, floating touch thumbstick, and gamepad):
+
+- **Terrestrial surface flight (`SurfaceFlight.ts`, `SurfaceSampler.ts`)**: great-circle spherical
+  physics (`advanceGreatCircle`) with 4-point terrain lookahead, a `6×24×24` cube-map prop ceiling
+  grid, landmark spawn/proximity callouts, chase/cockpit cameras, log-space orbital dive, and
+  `昼光/晨昏` lighting toggle. `Flow` tracks `exploreDiveProgress` so mid-dive `Esc` cancellation
+  reverses cleanly back to orbit.
+- **Non-terrestrial orbital recon (`OrbitalFlight.ts`)**: bespoke `orbitalEnvelopeFor()` safety
+  envelopes for all 18 giants, stars, megastructures, and anomalies, equatorial ring/disc plane
+  guards, geometrically invariant `limbDip` chase/cockpit framing, `BodyView.anchors()` proximity
+  callouts, astronomical distance units (`km` / `万 km` / `AU` / `ly`), and a `lightSupported`
+  guard that disables key-light toggling on self-luminous bodies.
+
 ## Verifying visual work (lab)
 
 Start the dev server (`npx vite --port <your port> --strictPort --host 127.0.0.1`) and open
@@ -130,12 +153,28 @@ Start the dev server (`npx vite --port <your port> --strictPort --host 127.0.0.1
 The checked-in QA scripts resolve Playwright through `PLAYWRIGHT_CORE` or a local runtime.
 `frames=manual` stops the lab before its first scripted frame, and `role=museum` constructs a
 single specimen in low quality with containment enabled. Capture several seeds and grades,
-including a side-lit close-up and a mixed museum grid, with `scripts/qa/shoot-lab.mjs`.
+including a side-lit close-up and a mixed museum grid, with `scripts/qa/shoot-lab.mjs`. For
+production bundle checks (frame timing, offline PWA, and GPU resource flatness across repeated
+`museum ↔ explore ↔ inspect` cycles), serve `dist/` with `node scripts/qa/serve.mjs --mode preview`.
 
-Terrestrial rendering samples the same seeded height field that builds the mesh. Optional relief
-parameters default to zero, preserving legacy geometry and appraisal. `TerrainService` transfers
-RG16F faces at 512² for ordinary heroes, 256² for low-quality heroes and 128² for museum specimens.
-Boundary texel centers share the physical cube edges and corners. The shader maps projected face
-coordinates inward by `(N-1)/N`. A view owns and disposes its cube texture. The tiled material
-array is shared for the session and supports prewarming and lazy creation. Flat-shaded specimens
-keep their mesh-normal and shoreline path.
+### Near-ground rendering & regression guards
+
+- **Height field & micro-relief**: terrestrial rendering samples the same seeded height field that
+  builds the mesh. Optional relief parameters default to zero, preserving legacy geometry and
+  appraisal. `TerrainService` transfers RG16F faces at 512² for ordinary heroes, 256² for
+  low-quality heroes and 128² for museum specimens; boundary texel centers share physical cube
+  edges and corners, mapped inward by `(N-1)/N`. Views own and dispose their cube texture. Close-up
+  grain uses the session-wide `256² × 5` tileable `uMicroTerrain` array (`acquireTerrainMicroTexture`).
+  Keep the high-frequency tap in `terrain.ts` (`materialGrain`) gated behind `boost > 0.32` and
+  avoid extra `snoise` evaluations under `HEIGHT_FIELD`, which otherwise trigger heavy shader
+  compile stalls on quality switches. Flat-shaded specimens keep their mesh-normal and shoreline
+  path.
+- **Close-up clouds & giants**: `clouds.ts` renders `DoubleSide` with underside illumination,
+  restrained grazing `uIridescence`, and dynamic `uNearFade` driven by
+  `PlanetView.setCloudNearFade` during surface flight so low-altitude clouds mist away smoothly
+  instead of clipping. `GiantView` boosts close-up zonal micro-detail via `uDetailBoost`.
+- **Mechanical test guards**: keep all unit suites green (`tests/*.test.ts`), especially
+  `tests/body-spec.test.ts` (bit-for-bit `tests/fixtures/legacy-bodies.json` parity for 23 legacy
+  specs + mesh SHA-256), `tests/explore.test.ts` (1,000-step geodesic orthonormality,
+  `SurfaceSampler`, and all 18 `orbitalEnvelopeFor` envelopes), `tests/motion-tokens.test.ts`,
+  `tests/variant-structure.test.ts`, `tests/terrain.test.ts`, and `tests/save.test.ts`.
