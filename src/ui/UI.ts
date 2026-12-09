@@ -344,8 +344,8 @@ export class UI {
         { class: 'explore-tools' },
         this.exploreViewBtn,
         this.exploreLightBtn,
-        h('button', { class: 'icon-btn interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => handlers.onPhoto() }, icon(ICONS.camera)),
-        h('button', { class: 'icon-btn interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => handlers.onTogglePureView() }, icon(ICONS.eye)),
+        h('button', { class: 'icon-btn explore-tool-icon interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => handlers.onPhoto() }, icon(ICONS.camera)),
+        h('button', { class: 'icon-btn explore-tool-icon interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => handlers.onTogglePureView() }, icon(ICONS.eye)),
       ),
     );
     const exploreBottom = h(
@@ -703,13 +703,13 @@ export class UI {
           ),
           h(
             'button',
-            { class: 'icon-btn interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
-            icon(ICONS.camera),
+            { class: 'btn btn-icon interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
+            icon(ICONS.camera, 'btn-ico'),
           ),
           h(
             'button',
-            { class: 'icon-btn interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
-            icon(ICONS.eye),
+            { class: 'btn btn-icon interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
+            icon(ICONS.eye, 'btn-ico'),
           ),
         )
       : h(
@@ -717,13 +717,13 @@ export class UI {
           { class: 'explore-row explore-row-tools reveal-item' },
           h(
             'button',
-            { class: 'text-btn interactive', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
+            { class: 'btn btn-tool interactive', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
             icon(ICONS.camera, 'btn-ico'),
             h('span', { text: '留影' }),
           ),
           h(
             'button',
-            { class: 'text-btn interactive', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
+            { class: 'btn btn-tool interactive', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
             icon(ICONS.eye, 'btn-ico'),
             h('span', { text: '纯净观赏' }),
           ),
@@ -734,7 +734,8 @@ export class UI {
       h('button', { class: 'btn primary interactive', text: opts.collectLabel ?? '收藏', onclick: () => this.handlers.onCollect() }),
       h('button', { class: 'btn interactive', onclick: () => this.handlers.onSell() }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'price', text: `✦ ${formatNumber(v.value)}` })),
     );
-    this.label.replaceChildren(h('div', { class: 'details' }, head, dials, facts, valueRow), exploreRow, actions);
+    const footer = h('div', { class: 'label-footer' }, valueRow, exploreRow, actions);
+    this.label.replaceChildren(h('div', { class: 'details' }, head, dials, facts), footer);
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
     items.unshift(head);
