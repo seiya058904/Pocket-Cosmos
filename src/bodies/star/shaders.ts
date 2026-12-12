@@ -687,6 +687,53 @@ void main() {
 }
 `;
 
+/** A pair of unequal tidal wakes, stationary in the binary's rotating frame. */
+export const BINARY_RING_FRAG = /* glsl */ `
+${NOISE_GLSL}
+uniform vec3 uOrbit; // primary's orbital radius / separation, angular speed, initial phase
+uniform vec3 uColor;
+uniform vec3 uCompanion;
+uniform float uAmt;
+uniform float uTime;
+uniform float uMaxR;
+uniform float uInner;
+uniform float uOuter;
+centroid varying vec2 vLocal;
+void main() {
+  float r = length(vLocal);
+  float t = clamp((r - uInner) / (uOuter - uInner), 0.0, 1.0);
+  vec2 dir = vLocal / max(0.001, r);
+  // The less massive star carves a larger cavity. Wind a two-lobed front
+  // through a slightly eccentric ring without an angular seam at the meridian.
+  float bias = 0.5 - uOrbit.x;
+  float d = t + dir.x * bias * 0.33;
+  float a = 0.3 + d * (4.1 + uOrbit.z) + d * d * 1.6;
+  vec2 wave = mat2(cos(a), -sin(a), sin(a), cos(a)) * dir;
+  float tick = uTime * uOrbit.y;
+  float kink = snoise(vec3(wave * 2.3, 5.0 * d + uOrbit.z - tick * 0.15));
+  float crest = wave.y + 0.09 * kink;
+  float arm = exp(-abs(crest) * 5.4);
+  float lane = d + 0.034 * kink - 0.022 * wave.x;
+  float motion = tick * 0.41 + 8.0 * lane;
+  vec2 drift = mat2(cos(motion), -sin(motion), sin(motion), cos(motion)) * dir;
+  float cloud = snoise(vec3(drift * 4.0, lane * 15.0));
+  float vein = lane + 0.009 * cloud;
+  float strands = 1.0 - smoothstep(0.003, 0.024, fwidth(vein));
+  float fine = 0.5 + 0.5 * sin(vein * 224.0 + 3.3 * cloud);
+  float filaments = mix(0.62, 0.28 + 1.3 * fine * fine, strands);
+  float dust = exp(-abs(lane - 0.54) * 4.6) * (0.43 + 0.41 * cloud);
+  float rim = exp(-abs(lane - 0.27) * 42.0) * (0.58 + 0.42 * dir.x);
+  float stream = (0.34 + 1.22 * arm) * filaments * (0.74 + 0.5 * cloud);
+  float edge = smoothstep(0.0, 0.24, t) * (1.0 - smoothstep(0.63, 1.0, t));
+  float cap = 1.0 - smoothstep(uMaxR * 0.8, uMaxR, r);
+  vec3 tint = mix(uColor, uCompanion, smoothstep(0.21, 0.98, -dir.x) * 0.82);
+  vec3 lit = mix(tint, vec3(1.0, 0.94, 0.87), arm * 0.53);
+  gl_FragColor = vec4((tint * dust + lit * (stream + rim)) * edge * cap * uAmt, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
 /** Coriolis-curved Roche-lobe mass-transfer plasma stream connecting a binary star pair. */
 export const STREAM_VERT = /* glsl */ `
 attribute float aS;
@@ -707,12 +754,15 @@ vec3 bezier(float t) {
 void main() {
   float s = aS * uGrow;
   vec3 p = bezier(s);
-  vec3 p2 = bezier(min(s + 0.015, 1.0));
-  vec3 T = normalize(p2 - p + vec3(1e-5));
-  vec3 spreadDir = normalize(cross(T, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 1e-4, 0.0));
+  vec3 T = normalize(mix(uP1 - uP0, uP2 - uP1, s) + vec3(1e-5));
+  vec3 across = normalize(cross(T, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 1e-4, 0.0));
+  // An elliptical bundle pinches at the saddle, then fans open before impact.
   float arch = sin(3.14159265 * aS);
-  float flutter = sin(uTime * 1.4 - aS * 9.0 + aStrand * 5.0) * 0.016 * arch;
-  p += spreadDir * (aStrand * uWidth * 0.72 * arch + flutter) + vec3(0.0, sin(aS * 6.283 + aStrand * 4.0) * uWidth * 0.25 * arch, 0.0);
+  float spread = uWidth * arch * (0.94 - 0.52 * exp(-60.0 * (s - 0.32) * (s - 0.32)));
+  float ripple = sin(aStrand * 24.0 + 9.0 * s - 1.3 * uTime);
+  spread *= 0.68 + 0.21 * sin(aStrand * 17.32) + 0.13 * ripple;
+  float twist = aStrand * 2.63 + s * 3.7 + 0.29 * sin(5.0 * s - 0.67 * uTime) + 0.18 * ripple;
+  p += spread * (across * cos(twist) + cross(across, T) * sin(twist) * 0.71);
   vec4 wp = modelMatrix * vec4(p, 1.0);
   vec3 Tw = normalize(mat3(modelMatrix) * T + vec3(1e-6));
   vec3 V = normalize(cameraPosition - wp.xyz);
@@ -738,18 +788,15 @@ void main() {
   if (uAmt <= 0.001) discard;
   float s = clamp(vUv.x, 0.0, 1.0);
   float v = clamp(vUv.y, -1.0, 1.0);
-  float prof = exp(-v * v * 2.6);
-  float core = exp(-v * v * 9.5);
-  // Plasma packets accelerate as they fall down the gravitational well toward the accretor.
-  float flow = s * 4.5 - uTime * 0.95;
-  float n1 = 0.5 + 0.5 * snoise(vec3(flow, v * 2.2, vStrand * 9.3));
-  float n2 = 0.5 + 0.5 * snoise(vec3(flow * 2.8, vStrand * 4.1, v * 1.4));
-  float streak = smoothstep(0.18, 0.92, n1 * 0.65 + n2 * 0.55);
-  float ends = smoothstep(0.0, 0.08, s) * smoothstep(0.0, 0.06, 1.0 - s);
-  float hotSpot = exp(-pow((1.0 - s) / 0.14, 2.0)) * 1.65;
-  vec3 col = mix(uColA, uColB, smoothstep(0.15, 0.95, s));
-  col = mix(col, vec3(1.0, 0.97, 0.92), clamp(core * 0.55 + hotSpot * 0.45, 0.0, 1.0));
-  float a = prof * (0.28 + 0.92 * streak + hotSpot) * ends * uAmt;
+  float beam = v - 0.075 * sin(16.0 * s - 2.4 * uTime + vStrand * 4.0);
+  float width = 0.082 + min(0.46, 0.46 * fwidth(beam));
+  float core = exp(-beam * beam / (width * width)) * (0.105 / width);
+  float veil = exp(-v * v * 4.5);
+  float flow = s * (6.4 - 2.2 * s) - uTime * 0.69;
+  float packet = snoise(vec3(flow, v * 1.4, vStrand * 8.0));
+  float ends = smoothstep(0.0, 0.1, s) * smoothstep(0.0, 0.045, 1.0 - s);
+  vec3 col = mix(uColA, uColB, smoothstep(0.21, 0.86, s));
+  float a = (0.037 * veil + 0.56 * core) * (0.91 + 0.79 * packet) * ends * uAmt;
   gl_FragColor = vec4(col * a, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

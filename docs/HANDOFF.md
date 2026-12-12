@@ -223,3 +223,5 @@ S6b 接 0966fb4。依据 Game.openBlocker 纠正已有高阶舱按钮，零探�
 - 2026-12-13 接 ebb8fbe。V2 和首版 V3 均在收藏馆低画质丢失上下文、恢复后升画质触发 25 个旧句柄释放警告。PostFX 在丢失时一并解除目标监听，新增 context 回归，contextRed/ 的 1282 → contextGreen/ 的 0，实际 12 件馆藏 cleanedTargetsLoss.json 也无警告。正常退出重进另发现铭牌重叠（reentry.log），下一步修正后复核生产流程。
 
 - 接 6eb930b。12 件馆藏从第 5 件正常返回观星台再进馆，原先有 3 张旧铭牌压住新标本。跳出展示范围时最后投影一次以撤走旧牌，reentryTest.png、reentryAfter.log 和 fixedLabelsLoss.json 验证按键、重进、低画质丢失恢复再升高均正常。下一步总测后按 main 流程发布。
+
+- 接 1586e5f。边界种子 4294967295 暴露双星共用脉冲星雾环，另有流束过曝。保留原有环的存在性、半径、双星轨道与热点，用两星轨道及色温驱动潮弧和明暗，改成有收束的物质流。均匀编织稿过于规整，淘汰。braid2/、tideMovie.mp4、tideSweep/ 的 13 种子 × 5 等级 × 3 揭示点通过，typecheck 通过。下一步终包测试、补拍玻璃球与双星飞行、同步 main。

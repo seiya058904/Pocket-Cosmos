@@ -14,6 +14,7 @@ import {
   WIND_VERT,
   WIND_FRAG,
   DISC_VERT,
+  BINARY_RING_FRAG,
   FLARE_ARC,
   FAN_COUNT,
   GLOW_FRAG,
@@ -723,7 +724,7 @@ export class StarView implements BodyView {
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
         });
-        this.binStream = new THREE.Mesh(streamGeometry(this.hero ? 5 : 3, this.hero ? 44 : 24), this.binStreamMat);
+        this.binStream = new THREE.Mesh(streamGeometry(this.hero ? 11 : 5, this.hero ? 44 : 24), this.binStreamMat);
         this.binStream.name = 'BinaryRocheStream';
         this.binStream.frustumCulled = false;
         this.binStream.renderOrder = 4;
@@ -732,11 +733,11 @@ export class StarView implements BodyView {
         this.binHotspotMat = new THREE.ShaderMaterial({
           name: 'BinaryHotspot',
           uniforms: {
-            uSize: { value: this.R * 0.85 },
+            uSize: { value: this.R * 0.48 },
             uStarR: { value: this.R * 0.35 },
             uColor: { value: new THREE.Color('#fff0d8') },
             uIntensity: { value: bin.stream * 1.4 },
-            uProfile: { value: new THREE.Vector4(2.4, 0.9, 4.5, 0.5) },
+            uProfile: { value: new THREE.Vector4(4.8, 0.72, 6.4, 0.4) },
             uMaxR: { value: 2.5 },
           },
           vertexShader: BILLBOARD_VERT,
@@ -759,14 +760,14 @@ export class StarView implements BodyView {
             uTime: this.uTime,
             uInner: { value: bin.sep * 0.62 },
             uOuter: { value: bin.sep * 1.24 },
-            uR1: { value: bin.sep * 0.82 },
-            uR2: { value: bin.sep * 1.05 },
+            uOrbit: { value: new THREE.Vector3(d1 / bin.sep, bin.speed, bin.phase) },
+            uCompanion: { value: new THREE.Color(bin.coronaColor2) },
             uColor: { value: new THREE.Color(bin.haloColor).multiplyScalar(0.82) },
             uAmt: { value: bin.haloRing * 0.85 },
             uMaxR: { value: 1e3 },
           },
           vertexShader: DISC_VERT,
-          fragmentShader: TORUS_FRAG,
+          fragmentShader: BINARY_RING_FRAG,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
