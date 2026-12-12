@@ -475,6 +475,12 @@ export class UI {
     this.exploreBadge.textContent = badge;
   }
 
+  focusExplore(): void {
+    if (document.activeElement === document.body && !this.modalOpen) {
+      this.label.querySelector<HTMLButtonElement>('.explore-cta')?.focus({ preventScroll: true });
+    }
+  }
+
   updateExploreHud(t: ExploreTelemetry): void {
     const altLabel = t.kind === 'orbital' ? '轨距' : '高度';
     if (this.exploreAltLabel.textContent !== altLabel) this.exploreAltLabel.textContent = altLabel;

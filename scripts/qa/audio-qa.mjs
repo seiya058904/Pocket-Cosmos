@@ -17,6 +17,26 @@ await run('audio-qa', opts, async ({ browser, url, report }) => {
       report.issues.push({ kind: 'audio-metric', text: `${row.name}: NaN=${row.nan}, clips=${row.clip}, clicks=${row.clicks}` });
     }
   }
+  // Exercise the same continuous rig as the flight HUD, including a new
+  // launch while the old voice is still fading. Keep the original suite intact.
+  const flight = await page.evaluate(async () => {
+    const { render, analyze } = await import('/src/audio/qa.ts');
+    const track = await render(7, (engine, at) => {
+      for (const [start, atmospheric] of [[0.1, 1], [2.2, 0.08]]) {
+        for (let i = 0; i < 40; i++) {
+          at(start + i / 20, () => engine.setFlightSound({
+            atmospheric, altitude: i / 40, boost: i < 20 ? 1 : 0, speed: i < 20 ? 1 : 0.04,
+          }));
+        }
+        at(start + 2, () => engine.setFlightSound(null));
+      }
+    });
+    return analyze('flight.relaunch', 'flight', track);
+  });
+  report.result.flight = flight;
+  if (!flight.nodesPeak || flight.nodesEnd || flight.clip || flight.nan || flight.clicks || flight.activeS < 3) {
+    report.issues.push({ kind: 'flight-audio', text: JSON.stringify(flight) });
+  }
   if (opts.session) {
     const session = await page.evaluate(() => window.audioLab.runSession());
     report.result.session = session;

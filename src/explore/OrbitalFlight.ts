@@ -194,7 +194,8 @@ export class OrbitalFlight implements ExploreSession {
   private readonly bodyRadiusKm: number;
   private readonly originalSun = new THREE.Vector3();
   private readonly planeNormal = new THREE.Vector3(0, 1, 0);
-  private ringEdge: number;
+  private readonly ringEdge: number;
+  private readonly cloudDeck: boolean;
   private nextObservation = 0;
   private readonly anchorDir = new THREE.Vector3();
 
@@ -250,6 +251,7 @@ export class OrbitalFlight implements ExploreSession {
     this.dir.set(Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)).normalize();
     this.fwd.set(Math.cos(lon), 0.14, -Math.sin(lon));
     this.fwd.addScaledVector(this.dir, -this.fwd.dot(this.dir)).normalize();
+    this.cloudDeck = spec.family === 'giant';
     this.ringEdge = body.extent;
     const giant = spec.render.giant as import('../bodies/giant/params').GiantRender | undefined;
     if (giant?.rings) {
@@ -391,7 +393,7 @@ export class OrbitalFlight implements ExploreSession {
     this.audioOut.speed = this.telemetry.speedNorm;
     this.audioOut.boost = this.boostSmooth;
     this.audioOut.altitude = 0.55 + 0.45 * this.telemetry.altitudeNorm;
-    this.audioOut.atmospheric = 0.08;
+    this.audioOut.atmospheric = this.cloudDeck ? 0.35 : 0.08;
   }
 
   audioState(): FlightAudioState {
@@ -404,7 +406,7 @@ export class OrbitalFlight implements ExploreSession {
     this.boostSmooth += (boostWant - this.boostSmooth) * (1 - Math.exp(-dt * 5.8));
     this.brakeSmooth += (brakeWant - this.brakeSmooth) * (1 - Math.exp(-dt * 6.8));
 
-    const targetSpeed = this.env.cruiseSpeed * (1 + this.boostSmooth * 0.9 - this.brakeSmooth * 0.74);
+    const targetSpeed = this.env.cruiseSpeed * (1 + this.boostSmooth * 0.9 - this.brakeSmooth * 0.88);
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * 4.6));
 
     // Smooth geodesic orbital course steering.
@@ -518,14 +520,14 @@ export class OrbitalFlight implements ExploreSession {
     const minV = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(minH * 0.5) / Math.max(aspect, 0.35)));
     const chaseFov = Math.min(78, Math.max(baseFov + boostFov, minV));
 
-    const bodyRefR = Math.min(this.radius * 0.88, Math.max(0.88, this.body.extent * 0.56));
+    const bodyRefR = this.cloudDeck ? 1 : Math.min(this.radius * 0.88, Math.max(0.88, this.body.extent * 0.56));
     const limbDip = Math.acos(THREE.MathUtils.clamp(bodyRefR / Math.max(this.radius, 0.5), 0.15, 0.95));
 
     if (this.viewMode === 'cockpit') {
       _camPos.copy(this.dir).multiplyScalar(this.radius + u * 0.2).addScaledVector(this.fwd, u * 0.6);
       const radial = _v4.copy(_camPos).normalize();
       const fwdHoriz = _v5.copy(_v1).addScaledVector(radial, -_v1.dot(radial)).normalize();
-      const camPitch = THREE.MathUtils.clamp(limbDip * 0.90 - input.lookPitch * 0.34, 0.30, 1.04);
+      const camPitch = THREE.MathUtils.clamp(limbDip * 0.96 + this.brakeSmooth * 0.22 - input.lookPitch * 0.34, 0.30, 1.36);
       const lookDir = _v2
         .copy(fwdHoriz)
         .multiplyScalar(Math.cos(camPitch))
@@ -541,7 +543,7 @@ export class OrbitalFlight implements ExploreSession {
       // at the current orbital radius, place the camera behind & above along that sightline so the
       // Scout Skiff ALWAYS sits ~7° above screen center while the colossal body fills the lower 60%.
       const backDist = u * (4.1 + this.boostSmooth * 0.85);
-      const camPitch = THREE.MathUtils.clamp(limbDip * 0.96 - input.lookPitch * 0.28, 0.34, 1.08);
+      const camPitch = THREE.MathUtils.clamp(limbDip + this.brakeSmooth * 0.14 - input.lookPitch * 0.28, 0.34, 1.32);
       // Place camera slightly above the craft's sightline so the skiff sits ~6° above center.
       const craftPitch = Math.max(0.12, camPitch - 0.13);
       const backHoriz = Math.cos(craftPitch) * backDist;

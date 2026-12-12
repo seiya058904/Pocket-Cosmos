@@ -681,8 +681,17 @@ export class Flow {
     const coreDist = Math.min(formDist, this.stage.fitDistance(Math.min(extent, 1.2), 0.66));
     // The dust disc has the same size whatever it becomes: frame the disc, not the final body.
     const discShot = orbitShot(ORIGIN, Math.min(Math.max(formDist * 1.15, 6.2), 7.6), 0.5, 0.42, 35);
-    const formShot = orbitShot(ORIGIN, coreDist * 1.06, 0.62, 0.26, 35);
-    const endShot = orbitShot(ORIGIN, formDist, 1.1, 0.2, 35);
+    // Reveal discs from above their plane, rise over belts, and keep
+    // binary pairs broadside. Preserve timing and the title's safe area.
+    const [az, startEl, endEl] = {
+      terrestrial: [1.1, 0.26, 0.2],
+      giant: [0.48, 0.08, 0.31],
+      star: [0.86, 0.23, 0.14],
+      structure: [1.18, 0.54, 0.33],
+      anomaly: [0.94, 0.46, 0.18],
+    }[spec.family];
+    const formShot = orbitShot(ORIGIN, coreDist * 1.06, reducedMotion() ? az : 0.62, startEl, 35);
+    const endShot = orbitShot(ORIGIN, formDist, az, reducedMotion() ? startEl : endEl, 35);
     // Leave room above the body for the title card.
     const titleLift = formDist * Math.tan((35 * Math.PI) / 360) * 0.12;
     endShot.position.y += titleLift;
@@ -1340,6 +1349,7 @@ export class Flow {
     this.stage.controls.enabled = true;
     this.director.take();
     await this.appraisal(true, this.exploreReturnState === 'inspect');
+    if (!this.explore && this.hero === hero) this.ui.focusExplore();
   }
 
   private async putBackSequence(): Promise<void> {

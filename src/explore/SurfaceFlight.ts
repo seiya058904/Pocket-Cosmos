@@ -363,7 +363,7 @@ export class SurfaceFlight implements ExploreSession {
     this.brakeSmooth += (brakeWant - this.brakeSmooth) * (1 - Math.exp(-dt * 7.5));
 
     const cruiseSpeed = u * this.tuning.cruiseMul;
-    const targetSpeed = cruiseSpeed * (1 + this.boostSmooth * 0.85 - this.brakeSmooth * 0.56);
+    const targetSpeed = cruiseSpeed * (1 + this.boostSmooth * 0.85 - this.brakeSmooth * 0.94);
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * 5.2));
 
     // Responsive yaw with aerodynamic bank-into-turn feel.
@@ -514,7 +514,7 @@ export class SurfaceFlight implements ExploreSession {
       const nose = _v2.copy(_camPosL).normalize();
       const floor = this.sampler.sample(nose.x, nose.y, nose.z, this.camSample).ceilingRadius;
       _camPosL.setLength(Math.max(_camPosL.length(), floor + u * 0.35));
-      const lookPitch = -0.14 + input.lookPitch * 0.35;
+      const lookPitch = -0.14 - this.brakeSmooth * 0.18 + input.lookPitch * 0.35;
       _camTargetL
         .copy(_camPosL)
         .addScaledVector(_v1, u * 5.0)
@@ -557,7 +557,7 @@ export class SurfaceFlight implements ExploreSession {
       const refR = Math.min(rCam - 1e-3, this.sampler.oceanRadius);
       const horizonDip = Math.acos(THREE.MathUtils.clamp(refR / rCam, 0.1, 1));
       const halfV = THREE.MathUtils.degToRad(chaseFov * 0.5);
-      const wantPitch = THREE.MathUtils.clamp(horizonDip - halfV * 0.44 - input.lookPitch * 0.28, 0.06, 0.68);
+      const wantPitch = THREE.MathUtils.clamp(horizonDip - halfV * (0.32 - this.brakeSmooth * 0.26) - input.lookPitch * 0.28, 0.06, 0.68);
       this.camLookPitch.value += (wantPitch - this.camLookPitch.value) * (1 - Math.exp(-dt * 7.0));
 
       const radial = _v4.copy(_camPosL).normalize();

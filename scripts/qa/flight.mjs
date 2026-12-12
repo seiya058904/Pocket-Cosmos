@@ -11,6 +11,25 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 720 };
     const { page, context, renderer } = await newGame(browser, url, report, { seed, quick: true, viewport, touch, quality: 'high' });
     const shoot = label => page.screenshot({ path: join(out, seed + '-' + label + '.png') });
+    if (Number(opts.tier)) {
+      const tier = Number(opts.tier);
+      await import('../register-ts.mjs');
+      const { newSave } = await import('../../src/save/schema.ts');
+      const { exportSaveText } = await import('../../src/save/store.ts');
+      const backup = exportSaveText({ ...newSave(seed, 1, [3, 1, 1, 1], 0), discovered: 40, unlockedSeen: 3 });
+      assert.equal(await page.evaluate(text => window.__pc.game.importSave(text), backup), 'ok');
+      await page.reload();
+      await state(page, 'observatory');
+      for (let i = 1; i <= tier; i++) {
+        await page.getByRole('button', { name: '下一个探索舱', exact: true }).click();
+        await page.waitForFunction(n => window.__pc.flow.fx.pod.pod.tier === n, i);
+      }
+    }
+    await page.evaluate(() => {
+      window.__long = [];
+      new PerformanceObserver(list => window.__long.push(...list.getEntries().map(x => x.duration)))
+        .observe({ type: 'longtask' });
+    });
     await openButton(page).click();
     await waitAppraisal(page);
     const { pending } = await snapshot(page);
@@ -19,6 +38,25 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     await state(page, 'explore');
     await page.waitForFunction(() => window.__pc.flow.exploreDiving === false);
     await shoot('chase');
+    const costs = await page.evaluate(() => {
+      const { stage, flow } = window.__pc;
+      const info = stage.renderer.info;
+      const previous = info.autoReset;
+      info.autoReset = false;
+      info.reset();
+      const before = flow.explore.dir.clone();
+      stage.renderOnce(0);
+      const counts = { ...info.render, ...info.memory, programs: info.programs.length,
+        drift: before.distanceTo(flow.explore.dir), parts: flow.explore.craft.body.children.length };
+      info.autoReset = previous;
+      return counts;
+    });
+    assert.ok(costs.drift < 1e-8, 'Photo frame advanced the simulation');
+    if (touch) {
+      const pad = page.locator('.explore-pad.boost');
+      await pad.tap();
+      assert.equal(await pad.evaluate(el => el.classList.contains('is-down')), false);
+    }
     const trace = await page.evaluate(async () => {
       const gaps = [];
       let last, start;
@@ -46,9 +84,15 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     if (touch) await page.setViewportSize({ width: 844, height: 390 });
     await page.waitForTimeout(650);
     await shoot('clean');
+    const download = page.waitForEvent('download');
+    await page.keyboard.press('p');
+    const photo = await download;
+    assert.match(photo.suggestedFilename(), /\.png$/);
+    assert.equal(await photo.failure(), null);
     const flight = await page.evaluate(() => window.__pc.flow.debugState().explore);
     assert.equal(flight.viewMode, 'cockpit');
-    report.result.push({ seed, renderer, pending, flight, frames: summarize(trace) });
+    const longTasks = await page.evaluate(() => window.__long);
+    report.result.push({ seed, renderer, pending, flight, costs, longTasks, frames: summarize(trace) });
     await page.keyboard.press('h');
     await page.keyboard.press('Escape');
     await waitAppraisal(page);
@@ -59,6 +103,10 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     await state(page, 'explore');
     await page.keyboard.press('Escape');
     await state(page, 'inspect');
+    await page.waitForFunction(() => !window.__pc.flow.timeline);
+    await page.locator('.label .actions').getByRole('button', { name: '放回', exact: true }).click();
+    await state(page, 'museum');
+    assert.equal((await snapshot(page)).count, 1);
     await context.close();
   }
 });

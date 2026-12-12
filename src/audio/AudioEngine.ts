@@ -690,15 +690,18 @@ export class AudioEngine {
       const alt = clamp(finite(state.altitude, 0.5), 0, 1);
       const atm = clamp(finite(state.atmospheric, 0.1), 0, 1);
 
-      const baseHz = 66 + spd * 34 + bst * 36;
+      // Pull the engine back during slow observation. A denser
+      // atmosphere leaves a lower, softer slipstream at the same speed.
+      const idle = clamp(1 - spd * 3, 0, 1);
+      const baseHz = 66 + spd * 34 + bst * 36 - idle * 8;
       const tau = 0.08;
       rig.oscA.frequency.setTargetAtTime(baseHz, now, tau);
       rig.oscB.frequency.setTargetAtTime(baseHz * 1.498, now, tau);
       rig.engFilter.frequency.setTargetAtTime(180 + spd * 250 + bst * 440, now, tau);
-      rig.engGain.gain.setTargetAtTime(0.015 + spd * 0.017 + bst * 0.022, now, tau);
+      rig.engGain.gain.setTargetAtTime(0.015 - idle * 0.009 + spd * 0.017 + bst * 0.022, now, tau);
 
       const airDensity = atm * (1 - alt * 0.52);
-      rig.windFilter.frequency.setTargetAtTime(280 + spd * 580 + bst * 520, now, tau);
+      rig.windFilter.frequency.setTargetAtTime(280 - atm * 90 + spd * 580 + bst * 520, now, tau);
       rig.windGain.gain.setTargetAtTime(0.048 * airDensity * (0.28 + spd * 0.72 + bst * 0.42), now, tau);
     });
   }

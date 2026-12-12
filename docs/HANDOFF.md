@@ -198,3 +198,5 @@ S1 接 03dc343。near0/near1 同视角核对 4074、4058，导数起伏造成条
 S2 接 0f16f4c。near2 复验高画质水深浅滩、浪峰，typecheck 通过。baseline 复现馆内起飞第一段 Esc 失效。下一步 node scripts/qa/flight.mjs。
 
 S3 接 d7f6a56。flight1 主种子 28/25 完成鉴定起飞、俯冲加速、失焦、舱外纯净、返回收藏、馆内起飞立即 Esc，compare.png 见风暴入镜。首次脚本误以为收藏后回观星台，已修正。下一步 node scripts/qa/flight.mjs --profile phone。
+
+S4 接 ae34047。分家族运镜、缓行取景、引擎与风声、返回焦点。families 使用 40 次探索隔离档及第四舱 61/28/29；首份零探索档无法点击锁定舱，未改经济。phone 为模拟触屏。audio 68 项与长会话、rig 重启测试通过，未真人试听。pre 为合批前生产对照。下一步 npm run build 并运行 flight 对照。
