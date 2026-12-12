@@ -43,9 +43,11 @@ test('every archetype builds a finite, deterministic, serializable specification
   const families = await loadAllFamilies();
   assert.deepEqual(families.map((family) => family.family), FAMILIES);
   assert.equal(families.flatMap((family) => family.archetypes).length, 28);
+  const fingerprint = createHash('sha256');
   for (const family of families) for (const archetype of family.archetypes) for (const grade of GRADES) {
     for (const seed of [7, 101]) {
       const spec = buildSpec(archetype, seed, grade);
+      fingerprint.update(JSON.stringify(spec));
       const copy = JSON.parse(JSON.stringify(spec)) as BodySpec;
       assert.deepEqual(copy, spec, spec.id);
       assert.deepEqual(copy, buildSpec(archetype, seed, grade), spec.id);
@@ -57,6 +59,7 @@ test('every archetype builds a finite, deterministic, serializable specification
       assert.deepEqual(await family.measure(copy), features, spec.id);
     }
   }
+  assert.equal(fingerprint.digest('hex'), '459bc850b404b86deaf01e050c692cfd340b89ddd87cfbf3f3baad709d5dbd7d');
 });
 
 test('imports recover missing non-terrestrial renders while retaining identity and appraisal', async () => {

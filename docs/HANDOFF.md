@@ -188,3 +188,7 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 - 规模大：预计 5–6 个 sub-agent、3 轮，token/时长消耗高；每轮结束我给出检查点摘要。
 - 逐像素高度贴图是最大技术改动（worker、内存：6×512² 单通道 half ≈ 3 MB/hero），失败可回退到仅着色升级。
 - 本项目仅限本地私用（NOTICE.md），不涉及推送/部署。
+
+## V2 · main · 111965d 起点（2026-12-12）
+仅主模型，保护旧档、经济与生成，不改依赖。恢复先 git status -sb、git log -8 --oneline、git ls-remote origin HEAD。各阶段 HEAD 见该节对应提交，证据在 evidence.local/。
+S0 npm ci 通过。base 为 4049 起的盲排 28 类（low museum，t=24），old 为 high 近照对照（close 参数无效，近景用 zoom），before 为 perf-lab 1280×720 jovian,icegiant,ocean 默认 7。保留 23 旧样本及地形指纹，新增 280 规格摘要。问题为风暴核平涂、冰巨星纬向重复、海岸泡沫在远处欠采样、飞行最小步长及锚点每帧重建且仅显示泛称。优先比较风暴局部流线与原版，再做水深驱动的岸带。下一步 node scripts/qa/shoot-lab.mjs --blind。
