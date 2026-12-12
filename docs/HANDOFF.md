@@ -217,3 +217,5 @@ S6b 接 0966fb4。依据 Game.openBlocker 纠正已有高阶舱按钮，零探�
 - 异常接 fbb2450。cloud1 随机采样有颗粒，cloud2 过软，采用等距切片和遮光尘褶。veils.mp4 是提亮外缘前的运动抽样。原行星盘沿已有间隙添加沉降层与尾迹，黑洞保留原光路、调整辐射与透镜像。anomaly-review.png、jitter-see.png；typecheck 通过。下一步戴森群、同条件复拍和生产回归。
 
 - 巨构接 56fb286。戴森群镜翼、壳层内嵌表盘、奥尔德森盘刻度。复拍发现环世界外壳和负端盖绕序错误，改正并加入双角色顶点测试。rack3-test.png、caseReview.png、ringreview.png。测试 TS、变体和几何检查通过。下一步看 new/ 与 after.json，跑生产包和上线验收。
+
+- 二审接 df0a945。碎裂星首稿像拼图，淘汰无分区发光裂纹，最终沿断口局部显露岩脉，增加岩层浮雕与流动核心，网格不变。fracture-review.png、strata3-review.png。测试 TS、66 项、candidate/ 生产构建通过。首批 504 帧、finalflight、phone、regress、offline（双包）、tabs 通过。下一步看 jobs.log 和分场景报告，确认收藏实测、碎裂补测、Pages。

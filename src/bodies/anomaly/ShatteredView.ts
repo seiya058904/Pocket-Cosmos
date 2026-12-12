@@ -91,6 +91,16 @@ void main() {
   vec3 albedo;
   vec3 emis = vec3(0.0);
   float shine = 0.0;
+  float relief = 0.0;
+  // A continuous fault field in the unbroken planet. Exposed seams
+  // on the crust meet their counterparts down the fracture walls.
+  vec4 fold = tnoise4(vOrig * 0.64 + uNoiseOff);
+  vec3 warped = vOrig * 1.75 + 0.095 * (fold.xyz - 0.5);
+  vec4 grain = tnoise4(warped * 1.8 + uNoiseOff.zxy);
+  float fault = abs(tnoise(d * 0.85 + uNoiseOff + r * 0.11) - 0.5 + 0.35 * (grain.b - 0.5));
+  float aa = min(0.16, fwidth(fault) * 0.65);
+  float fissure = (1.0 - smoothstep(0.0, 0.021 + aa, fault)) * 0.021 / (0.021 + aa);
+  float activity = smoothstep(0.27, 0.68, fold.g + (grain.r - 0.5) * 0.42);
   if (kind < 0.5) {
     // --- crust: dried seas, continents, ice caps; fracture lines glowing
     float n1 = tnoise(d * 1.4 + uNoiseOff);
@@ -98,7 +108,8 @@ void main() {
     float n3 = tnoise(d * 12.0 + uNoiseOff.zxy);
     float e = vInfo.w + (n2 - 0.5) * 0.28 + (n3 - 0.5) * 0.1;
     float sl = uSeaLevel;
-    float land = smoothstep(sl - 0.005, sl + 0.02, e);
+    float coastAA = min(0.055, fwidth(e) * 0.65);
+    float land = smoothstep(sl - 0.005 - coastAA, sl + 0.02 + coastAA, e);
     // Lowlands, highlands, bare rock, snowy peaks.
     vec3 lc = mix(uCrustLow, uCrustHigh, smoothstep(sl + 0.05, sl + 0.5, e));
     lc = mix(lc, uRock, smoothstep(0.38, 0.6, e));
@@ -107,7 +118,7 @@ void main() {
     // Dried sea floor: darker deep basins, a pale old shoreline, polygonal mud cracks and salt.
     vec3 sc = uSeabed * mix(0.5, 1.0, smoothstep(sl - 0.55, sl - 0.04, e)) * (0.85 + 0.3 * n1);
     float mud = abs(tnoise(d * 15.0 + 3.1) - 0.5);
-    float mudCrack = 1.0 - smoothstep(0.0, 0.035, mud);
+    float mudCrack = (1.0 - smoothstep(0.0, 0.055, mud)) * (1.0 - smoothstep(0.002, 0.009, length(fwidth(d))));
     sc = mix(sc, sc * 0.35, mudCrack * 0.9);
     sc = mix(sc, vec3(0.92, 0.91, 0.87), uFossil * smoothstep(0.6, 0.8, n2) * 0.6);
     sc = mix(sc, uSeabed * 1.35 + 0.03, smoothstep(sl - 0.05, sl, e) * 0.7);
@@ -118,13 +129,22 @@ void main() {
     float edge = max(vInfo.z, 0.0);
     float wig = (n3 - 0.5) * 0.014;
     float crackG = exp(-max(edge + wig, 0.0) / 0.008) * uCrack * 5.0 + exp(-edge / 0.02) * uHeat * 0.6;
-    emis += uGlow * crackG;
+    float charred = 1.0 - smoothstep(0.028, 0.14, edge + (grain.g - 0.5) * 0.13 + (fold.a - 0.5) * 0.24);
+    float intrusion = exp(-edge * 12.0) * smoothstep(0.27, 0.74, fold.b);
+    float ash = 0.83 * charred + 0.17 * intrusion;
+    albedo = mix(albedo, uRock * (0.05 + grain.a * 0.26), ash * uCool);
+    float reliefField = tfbm(d * 0.66 + 0.12 * (fold.xyz - 0.5) + uNoiseOff, 3);
+    relief = e * 0.044 + (reliefField - 0.5) * 0.078 + (grain.r - 0.5) * 0.01 - 0.022 * ash;
+    albedo *= 0.52 + 0.78 * reliefField;
+    albedo *= 0.68 + grain.r * 0.45;
+    emis += uGlow * (crackG * activity + uHeat * fissure * activity * (intrusion * 5.0));
     emis += uGlow * uVolcanic * (1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5))) * smoothstep(0.35, 0.7, n1) * 1.6 * (0.3 + uHeat);
     // The newborn planet glows like magma before it cools.
     emis += mix(uGlow, uCoreCol, 0.5) * (1.0 - uCool) * (0.5 + 1.0 * n2) * 2.2;
   } else {
     // --- fracture walls and the inner face: strata glowing hotter towards the core
-    float w = (tnoise(vOrig * 2.1 + uNoiseOff) - 0.5) * 0.08 + (tnoise(vOrig * 7.3) - 0.5) * 0.025;
+    float w = (fold.r - 0.5) * 0.064 + (grain.g - 0.5) * 0.018;
+    w += 0.026 * smoothstep(0.45, 0.55, fold.b);
     float rr = r + w;
     vec3 c = uRock;
     c = mix(c, uStrataA, 1.0 - smoothstep(0.925, 0.94, rr));
@@ -133,14 +153,18 @@ void main() {
     // Pale seams between the layers and crisp geological bedding inside them.
     vec3 layerDepth = (vec3(rr) - vec3(0.93, 0.79, 0.63)) / 0.0055;
     float seam = dot(exp(-layerDepth * layerDepth), vec3(1.0));
-    float bed = 0.74 + 0.26 * sin(rr * 175.0 + w * 55.0);
+    float bands = rr * 121.0 + 2.6 * sin(rr * 36.0 + fold.r);
+    float bed = 0.67 + 0.26 * sin(bands);
+    relief = 0.008 * bed + 0.017 * grain.g - 0.007 * seam;
+    c *= 0.44 + 0.83 * fold.g;
     c *= bed * (0.72 + 0.52 * tnoise(vOrig * 10.5));
-    c = mix(c, c * 2.05 + 0.045, seam * 0.65);
+    c = mix(c, uStrataA * 1.4 + 0.16, seam * 0.8);
     albedo = c;
     float hot = 1.0 - smoothstep(0.42, 0.74, rr);
-    float vein = 1.0 - smoothstep(0.0, 0.025, abs(tnoise(vOrig * 3.2 + 1.7) - 0.5));
-    emis += mix(uGlow, uCoreCol, 0.35 * hot) * (hot * hot * 2.1 + vein * (1.0 - smoothstep(0.58, 0.88, rr)) * 2.75) * uHeat;
-    if (kind > 1.5) emis += mix(uGlow, uCoreCol, 0.45) * (1.1 + 1.5 * tnoise(vOrig * 5.0 + vec3(0.0, uTime * 0.04, 0.0))) * uHeat;
+    float vein = fissure * (0.06 + 1.08 * activity);
+    float contact = hot * hot * (0.12 + 0.67 * activity) + seam * activity * 0.16;
+    emis += mix(uGlow, uCoreCol, 0.35 * hot) * (contact + vein * (1.0 - smoothstep(0.68, 1.1, rr)) * 4.0) * uHeat;
+    if (kind > 1.5) emis += mix(uGlow, uCoreCol, 0.45) * (0.14 + 1.7 * activity * grain.g) * uHeat;
     if (uWallStyle == 1) {
       // Cross-bedded sandstone slopes across the deeper radial strata.
       float sediment = sin(rr * 260.0 + 13.0 * dot(d, vec3(0.57, 0.72, 0.39)));
@@ -170,6 +194,16 @@ void main() {
       emis += uGlow * vein * 1.5 * uHeat;
     }
   }
+  // Reconstruct a relief normal in screen derivatives, compensating
+  // for the scale of the display case. No change to the piece geometry.
+  vec3 u = dFdx(vW), v = dFdy(vW);
+  vec3 tx = cross(v, N), ty = cross(N, u);
+  float det = dot(u, tx);
+  float scale = length(u) / max(length(dFdx(vOrig)), 1e-6);
+  vec3 gradient = (tx * dFdx(relief) + ty * dFdy(relief)) * scale;
+  vec3 slope = sign(det) * gradient / max(abs(det), 1e-10);
+  float resolved = 1.0 - smoothstep(0.005, 0.035, length(fwidth(vOrig)));
+  N = normalize(N - slope * (0.59 * resolved / (1.0 + length(slope))));
   vec3 col = lightAt(vW, N, albedo, kind > 0.5 ? 0.45 : 0.0) + emis;
   if (shine > 0.0) {
     vec3 H = normalize(uSunDir + V);
@@ -224,15 +258,20 @@ void main() {
   col *= 0.35 + 0.65 * uHeat;
 #else
   // Churning molten rock: dark crust plates drifting over white-hot convection.
-  float n = tfbm(d * 0.75 + vec3(0.0, uTime * 0.02, 0.0) + uNoiseOff, 4);
-  float m = tfbm(d * 2.2 - vec3(uTime * 0.03) + uNoiseOff.zxy, 3);
+  float turn = d.y * 1.7 + sin(uTime * 0.13 + d.x * 3.0) * 0.28;
+  vec3 q = d;
+  q.xz = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * q.xz;
+  vec3 flow = q * 0.47 + uNoiseOff + vec3(0.0, uTime * 0.017, 0.0);
+  flow += 0.21 * (tnoise4(flow * 0.84).xyz - 0.5);
+  float n = tfbm(flow, 3);
+  float m = tfbm(flow * 1.85 + uNoiseOff.zxy, 3);
   float veins = 1.0 - smoothstep(0.0, 0.05, abs(m - 0.5));
-  float plates = smoothstep(0.6, 0.7, n + (m - 0.5) * 0.25);
-  vec3 hot = mix(uCoreCol, uCoreHot, smoothstep(0.4, 0.75, m) * (1.0 - plates));
-  col = hot * (1.0 - 0.75 * plates) * (1.0 + 0.6 * veins * (1.0 - plates));
+  float plates = smoothstep(0.42, 0.61, n + (m - 0.5) * 0.25);
+  vec3 hot = mix(uCoreCol * vec3(1.0, 0.52, 0.38), uCoreHot, smoothstep(0.46, 0.76, m) * (1.0 - plates));
+  col = hot * (1.0 - 0.97 * plates) * (1.0 + 0.6 * veins * (1.0 - plates));
   // Brighter towards the centre of the disc, a deep red rim.
   col = mix(col, uCoreCol * vec3(0.9, 0.35, 0.25), fr * fr * 0.6);
-  col *= uCoreBright * 0.8 * (0.25 + 0.75 * uHeat);
+  col *= uCoreBright * 0.57 * (0.25 + 0.75 * uHeat);
 #endif
   gl_FragColor = vec4(col, 1.0);
 }
