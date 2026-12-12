@@ -558,11 +558,24 @@ export class PostFX {
     au.uAtmoCount.value = items.length;
   }
 
-  dispose(): void {
+  private releaseFrameTargets(): void {
     this.sceneRT.depthTexture?.dispose();
     this.sceneRT.dispose();
     this.hdrA.dispose();
     this.hdrB.dispose();
+  }
+
+  releaseForContextLoss(): void {
+    // Unregister the old renderer's dispose handlers before Three rebuilds its GL state.
+    // The same target descriptors are allocated again on first use after restoration.
+    this.releaseFrameTargets();
+    this.bloom.renderTargetBright.dispose();
+    for (const target of this.bloom.renderTargetsHorizontal) target.dispose();
+    for (const target of this.bloom.renderTargetsVertical) target.dispose();
+  }
+
+  dispose(): void {
+    this.releaseFrameTargets();
     this.atmoMat.dispose();
     this.copyMat.dispose();
     this.finalMat.dispose();

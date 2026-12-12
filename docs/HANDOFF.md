@@ -219,3 +219,5 @@ S6b 接 0966fb4。依据 Game.openBlocker 纠正已有高阶舱按钮，零探�
 - 巨构接 56fb286。戴森群镜翼、壳层内嵌表盘、奥尔德森盘刻度。复拍发现环世界外壳和负端盖绕序错误，改正并加入双角色顶点测试。rack3-test.png、caseReview.png、ringreview.png。测试 TS、变体和几何检查通过。下一步看 new/ 与 after.json，跑生产包和上线验收。
 
 - 二审接 df0a945。碎裂星首稿像拼图，淘汰无分区发光裂纹，最终沿断口局部显露岩脉，增加岩层浮雕与流动核心，网格不变。fracture-review.png、strata3-review.png。测试 TS、66 项、candidate/ 生产构建通过。首批 504 帧、finalflight、phone、regress、offline（双包）、tabs 通过。下一步看 jobs.log 和分场景报告，确认收藏实测、碎裂补测、Pages。
+
+- 2026-12-13 接 ebb8fbe。V2 和首版 V3 均在收藏馆低画质丢失上下文、恢复后升画质触发 25 个旧句柄释放警告。PostFX 在丢失时一并解除目标监听，新增 context 回归，contextRed/ 的 1282 → contextGreen/ 的 0，实际 12 件馆藏 cleanedTargetsLoss.json 也无警告。正常退出重进另发现铭牌重叠（reentry.log），下一步修正后复核生产流程。

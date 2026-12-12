@@ -91,6 +91,8 @@ const scenarios = {
 
   async context(page, result) {
     await page.waitForFunction(() => window.__pc.flow.debugState().seq === null);
+    await page.evaluate(() => window.__pc.stage.setQuality('low'));
+    await page.waitForFunction(() => window.__pc.stage.quality.level === 'low');
     await page.evaluate(() => {
       const { stage } = window.__pc;
       const gl = stage.renderer.getContext();
@@ -119,6 +121,11 @@ const scenarios = {
     assert.equal(frozen.afterAnimation, frozen.before, 'Visibility cannot resume the clock while context is lost');
     assert.equal(frozen.afterManual, frozen.before, 'Manual drawing cannot step the clock while context is lost');
     assert.equal(result.environmentRebuilt, true, 'Reflection lighting is baked again after restore');
+    // Reallocate the depth, multisample and bloom targets. Stale listeners only fire on resize.
+    await page.evaluate(() => window.__pc.stage.setQuality('high'));
+    await page.waitForFunction(() => window.__pc.stage.quality.level === 'high');
+    result.restoredGlError = await page.evaluate(() => window.__pc.stage.renderer.getContext().getError());
+    assert.equal(result.restoredGlError, 0, 'Restored buffers can change quality without invalid GL handles');
   },
 
   async experience(page, result) {

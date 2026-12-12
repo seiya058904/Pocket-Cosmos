@@ -161,6 +161,7 @@ export class Stage {
     this.scene.environment = null;
     this.environmentTarget?.dispose();
     this.environmentTarget = null;
+    this.post.releaseForContextLoss();
     this.space.releaseForContextLoss(this.scene);
   };
 
