@@ -11,8 +11,11 @@ import {
   BEAM_VERT,
   BILLBOARD_VERT,
   CORONA_FRAG,
+  WIND_VERT,
+  WIND_FRAG,
   DISC_VERT,
   FLARE_ARC,
+  FAN_COUNT,
   GLOW_FRAG,
   LINE_FRAG,
   LINE_VERT,
@@ -86,27 +89,37 @@ function tinted(T: number, s: number, out: THREE.Color): THREE.Color {
  * The photosphere's heat ramp: cool (limb, lanes, penumbrae) → mid → hot (granule centres).
  * Blue giants get an art-directed electric blue (a plain blackbody ramp reads pale lilac after ACES).
  */
-function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sat: number): { uColHot: { value: THREE.Color }; uColMid: { value: THREE.Color }; uColCool: { value: THREE.Color } } {
+function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sat: number) {
   const hot = new THREE.Color();
   const mid = new THREE.Color();
   const cool = new THREE.Color();
   if (kind === 'bluegiant' || (kind === 'binary' && colorTemp >= 10000)) {
     const k = clamp01((colorTemp - 15000) / 17000);
-    cool.setRGB(0.04, 0.14, 0.95);
-    mid.setRGB(0.15 + 0.08 * k, 0.44 + 0.09 * k, 1.0);
+    cool.setRGB(0.023, 0.034, 0.38);
+    mid.setRGB(0.072 + 0.06 * k, 0.38 + 0.08 * k, 1.0);
     hot.setRGB(0.68, 0.86, 1.0);
   } else if (kind === 'reddwarf' || (kind === 'binary' && colorTemp <= 3600)) {
     // Deep brooding crimson-ember palette calibrated for ACES so red dwarfs stay ruby-red, not orange.
     const k = clamp01((colorTemp - 2000) / 1200);
-    cool.setRGB(0.32, 0.015, 0.008);
-    mid.setRGB(0.88, 0.085 + 0.055 * k, 0.015);
-    hot.setRGB(1.0, 0.42 + 0.10 * k, 0.11 + 0.05 * k);
+    cool.setRGB(0.19, 0.002, 0.013);
+    mid.setRGB(0.88, 0.039 + 0.042 * k, 0.012);
+    hot.setRGB(1.0, 0.56 + 0.14 * k, 0.18 + 0.08 * k);
+  } else if (kind === 'yellowdwarf' || kind === 'binary') {
+    const k = clamp01((colorTemp - 3300) / 900);
+    cool.setRGB(0.41, 0.024, 0.004);
+    mid.setRGB(1, 0.25 + 0.16 * k, 0.026 + 0.04 * k);
+    hot.setRGB(1, 0.88, 0.57 + 0.19 * k);
   } else {
     tinted(colorTemp * 0.72, sat * 1.15, cool);
     tinted(colorTemp, sat, mid);
     tinted(colorTemp * 1.12, sat * 0.85, hot).lerp(WHITE, 0.14);
   }
-  return { uColHot: { value: hot }, uColMid: { value: mid }, uColCool: { value: cool } };
+  return {
+    uFlow: { value: new THREE.Vector2(kind === 'reddwarf' ? 1 : 0, kind === 'bluegiant' || (kind === 'binary' && colorTemp >= 10000) ? 1 : 0) },
+    uRoots: { value: Array.from({ length: FAN_COUNT }, () => new THREE.Vector4()) },
+    uFanCount: { value: 0 },
+    uColHot: { value: hot }, uColMid: { value: mid }, uColCool: { value: cool },
+  };
 }
 
 /** Photosphere exposure per kind (blue giants & red dwarfs sit lower so hue survives ACES tone mapping). */
@@ -264,7 +277,7 @@ export class StarView implements BodyView {
     });
     this.photoMat = new THREE.ShaderMaterial({
       name: 'StarPhotosphere',
-      defines: { GRAN: this.hero && ordinary ? 1 : 0 },
+      defines: { COMPACT: ordinary ? 0 : 1, GRAN: this.hero && ordinary ? 1 : 0 },
       uniforms: {
         uTime: this.uTime,
         uRadius: { value: this.R },
@@ -307,17 +320,18 @@ export class StarView implements BodyView {
         uStreamerBend: { value: render.streamerBend ?? 0 },
         uWindShells: { value: render.windShells ?? 0 },
       },
-      vertexShader: BILLBOARD_VERT,
-      fragmentShader: CORONA_FRAG,
+      vertexShader: ordinary ? WIND_VERT : BILLBOARD_VERT,
+      fragmentShader: ordinary ? WIND_FRAG : CORONA_FRAG,
+      side: ordinary ? THREE.BackSide : THREE.FrontSide,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    this.corona = new THREE.Mesh(this.quad, this.coronaMat);
+    this.corona = new THREE.Mesh(ordinary ? this.photo.geometry : this.quad, this.coronaMat);
     this.corona.name = 'StarCorona';
     this.corona.frustumCulled = false;
     this.corona.renderOrder = 3;
-    this.body.add(this.corona);
+    (ordinary ? this.spin : this.body).add(this.corona);
 
     // Birth: collapsing dust glow and the ignition flash.
     this.birthMat = new THREE.ShaderMaterial({
@@ -362,9 +376,26 @@ export class StarView implements BodyView {
         arcB[i].set(B.x, B.y, B.z, a.width);
         arcC[i].set(a.kind === 1 ? 0.55 : 0.8, a.kind, 0, 0);
       });
-      // Loop arcades read as a few broad glowing arches (many thin strands looked like a coil).
-      const strands = render.arcs.slice(0, FLARE_ARC).map((a) => (a.kind === 1 ? Math.min(a.strands, 4) : a.strands));
-      strands[FLARE_ARC] = 3;
+      const strands = render.arcs.slice(0, FLARE_ARC).map(a => this.hero ? a.strands * 3 : a.strands);
+      strands[FLARE_ARC] = this.hero ? 8 : 3;
+      // Small quiet-Sun fans are distinct from the taller, catalogued prominences.
+      // Place one per longitude sector with its footprint in the rotating photosphere.
+      const rng = new Rng(mixSeed(render.seed, 0xc083));
+      const count = render.binary ? 0 : FAN_COUNT;
+      this.photoMat.uniforms.uFanCount.value = count;
+      for (let j = 0; j < count; ++j) {
+        const i = FLARE_ARC + 1 + j;
+        dirOf(rng.range(-54, 54), (j + rng.range(-0.3, 0.3)) * 360 / count, c);
+        e.set(-c.z, 0, c.x).normalize().applyAxisAngle(c, rng.range(0, Math.PI));
+        const radius = rng.range(0.064, 0.155);
+        this.photoMat.uniforms.uRoots.value[j].set(c.x, c.y, c.z, radius);
+        n.copy(c).addScaledVector(e, -radius).normalize();
+        arcA[i].set(n.x, n.y, n.z, radius * rng.range(0.55, 0.92));
+        n.copy(c).addScaledVector(e, radius).normalize();
+        arcB[i].set(n.x, n.y, n.z, this.hero ? 0.009 : 0.018);
+        arcC[i].set(this.hero ? 0.76 : 0.62, 3, 0, 0);
+        strands[i] = this.hero ? 13 : 4;
+      }
       this.arcMat = new THREE.ShaderMaterial({
         name: 'StarArcs',
         uniforms: {
@@ -384,7 +415,7 @@ export class StarView implements BodyView {
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
       });
-      this.arcs = new THREE.Mesh(arcGeometry(strands, render.seed, this.hero ? 40 : 20), this.arcMat);
+      this.arcs = new THREE.Mesh(arcGeometry(strands, render.seed, this.hero ? 32 : 16), this.arcMat);
       this.arcs.name = 'StarArcs';
       this.arcs.frustumCulled = false;
       this.arcs.renderOrder = 4;
@@ -398,7 +429,7 @@ export class StarView implements BodyView {
       this.compGroup.rotation.set(cm.incl, 0, 0);
       this.compMat = new THREE.ShaderMaterial({
         name: 'StarCompanion',
-        defines: { GRAN: 0 },
+        defines: { COMPACT: 0, GRAN: 0 },
         uniforms: {
           uTime: this.uTime,
           uRadius: { value: 1 },
@@ -608,14 +639,13 @@ export class StarView implements BodyView {
       this.binOrbit.add(this.binPrimary, this.binSecondary);
       // Reparent primary photosphere, arcs and corona onto the primary barycentric node.
       this.binPrimary.add(this.spin);
-      this.binPrimary.add(this.corona);
       this.binReach = Math.max(d1 + this.R * 1.25, d2 + bin.r2 * 1.25, bin.haloRing > 0 ? bin.sep * 1.18 : 0);
 
       // Secondary star photosphere & corona.
       const secExp = bin.kind2 === 'reddwarf' ? 0.74 : 0.88;
       this.binPhotoMat = new THREE.ShaderMaterial({
         name: 'BinarySecondaryPhoto',
-        defines: { GRAN: this.hero ? 1 : 0 },
+        defines: { COMPACT: 0, GRAN: this.hero ? 1 : 0 },
         uniforms: {
           uTime: this.uTime,
           uRadius: { value: bin.r2 },
@@ -655,13 +685,14 @@ export class StarView implements BodyView {
           uStreamerBend: { value: 0.45 },
           uWindShells: { value: 0 },
         },
-        vertexShader: BILLBOARD_VERT,
-        fragmentShader: CORONA_FRAG,
+        vertexShader: WIND_VERT,
+        fragmentShader: WIND_FRAG,
+        side: THREE.BackSide,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      this.binCorona = new THREE.Mesh(this.quad, this.binCoronaMat);
+      this.binCorona = new THREE.Mesh(this.binPhoto.geometry, this.binCoronaMat);
       this.binCorona.name = 'BinarySecondaryCorona';
       this.binCorona.frustumCulled = false;
       this.binCorona.renderOrder = 3;
@@ -890,7 +921,9 @@ export class StarView implements BodyView {
     this.spin.rotation.y = (r.seed % 628) / 100 + time * r.spin;
     if (r.binary) {
       this.binOrbit.rotation.y = r.binary.phase + time * r.binary.speed;
-      if (this.binPhoto) this.binPhoto.rotation.y = -time * r.binary.speed * 1.4;
+      if (this.binPhoto && this.binCorona) {
+        this.binPhoto.rotation.y = this.binCorona.rotation.y = -time * r.binary.speed * 1.4;
+      }
     }
     this.root.updateMatrixWorld(true);
     this.center.setFromMatrixPosition(this.body.matrixWorld);

@@ -1,13 +1,14 @@
 /**
- * GLSL for stars: convecting photosphere (granules, supergranulation, spots, faculae), a camera-facing corona with
+ * GLSL for stars: sheared plasma, magnetic footprints, co-rotating wind envelopes with
  * streamers, plasma arcs (prominences, loop arcades, flare loops), planetary-nebula shells,
  * pulsar beams, magnetic field lines and the wind-nebula torus. Object-space throughout.
  */
 import { NOISE_GLSL } from '../../render/shaders/noise';
 
 export const MAX_SPOTS = 8;
-export const MAX_ARCS = 8;
-export const FLARE_ARC = MAX_ARCS - 1;
+export const FLARE_ARC = 7;
+export const FAN_COUNT = 9;
+export const MAX_ARCS = FLARE_ARC + 1 + FAN_COUNT;
 
 export const PHOTO_VERT = /* glsl */ `
 uniform float uRadius;
@@ -35,6 +36,9 @@ uniform float uBright;
 uniform vec3 uColHot;
 uniform vec3 uColMid;
 uniform vec3 uColCool;
+uniform vec2 uFlow;
+uniform vec4 uRoots[${FAN_COUNT}];
+uniform int uFanCount;
 uniform float uGranScale;
 uniform float uGranAmt;
 uniform float uLimbDark;
@@ -49,36 +53,6 @@ varying vec3 vLocal;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 
-vec3 hash33(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yxz + 33.33);
-  return fract((p.xxy + p.yxx) * p.zyx);
-}
-
-// Distances to the nearest and second-nearest moving cell centres.
-vec2 voronoi(vec3 x, float t) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  float d1 = 8.0;
-  float d2 = 8.0;
-  for (int k = -1; k <= 1; k++)
-  for (int j = -1; j <= 1; j++)
-  for (int l = -1; l <= 1; l++) {
-    vec3 g = vec3(float(l), float(j), float(k));
-    vec3 h = hash33(i + g);
-    vec3 o = 0.5 + 0.42 * sin(t * (0.6 + h.zxy * 0.8) + 6.2831 * h);
-    vec3 r = g + o - f;
-    float d = dot(r, r);
-    if (d < d1) {
-      d2 = d1;
-      d1 = d;
-    } else if (d < d2) {
-      d2 = d;
-    }
-  }
-  return vec2(sqrt(d1), sqrt(d2));
-}
-
 vec3 heatRamp(float h) {
   return h < 0.5 ? mix(uColCool, uColMid, h * 2.0) : mix(uColMid, uColHot, min(h * 2.0 - 1.0, 1.0));
 }
@@ -91,48 +65,47 @@ void main() {
   float fp = length(fwidth(vLocal));
   float cellK = clamp(uGranAmt / 0.26, 0.0, 1.3);
 
-  // A slow, large-scale churning flow warps where the cells sit.
-  vec3 q = p + 0.075 * vec3(
-    snoise(p * 1.9 + uSeedOff + uTime * 0.012),
-    snoise(p * 1.9 + uSeedOff.yzx + 17.0 - uTime * 0.010),
-    snoise(p * 1.9 + uSeedOff.zxy - 9.0 + uTime * 0.011));
-  // Fine secondary shear breaks regular Voronoi honeycomb periodicity on solar/red photospheres.
-  vec3 qFine = q + 0.022 * vec3(
-    snoise(q * 6.5 - uSeedOff.zxy + uTime * 0.025),
-    snoise(q * 6.5 + uSeedOff.yxz - uTime * 0.022),
-    snoise(q * 6.5 + uSeedOff.xzy + 5.0));
-  // Mottling: cheap, and carries the texture at museum size.
-  float mott = snoise(q * 5.0 + uSeedOff) * 0.6 + snoise(q * 11.0 - uSeedOff) * 0.3;
-
-  // Granules (~0.1 in the dark lanes … ~1.1 at the bright centres) inside a coarser
-  // supergranulation network whose magnetic lanes host the faculae.
-  float gran = 0.55;
-  float net;
-  float sgc = 0.5;
-#if GRAN > 0
-  vec2 vs = voronoi(q * uGranScale * 0.19 + uSeedOff * 0.7, uTime * 0.04);
-  net = 1.0 - smoothstep(0.0, 0.3, vs.y - vs.x);
-  sgc = 1.0 - vs.x;
-  float gAA = 1.0 - smoothstep(0.12, 0.42, fp * uGranScale);
-  if (gAA > 0.0) {
-    vec2 v = voronoi(qFine * uGranScale + uSeedOff, uTime * 0.3);
-    float lanes = smoothstep(0.02, 0.46, v.y - v.x);
-    float micro = snoise(qFine * uGranScale * 1.85 - uSeedOff.yzx + uTime * 0.06) * 0.14;
-    gran = mix(0.55, (0.22 + 0.78 * lanes) * (1.14 - 0.78 * v.x) + micro, gAA);
-  }
+#if COMPACT
+  // Degenerate stars keep the smooth core under their shells or beams.
+  vec3 q = p;
+  float mott = 0.6 * snoise(p * 5.0 + uSeedOff) + 0.3 * snoise(p * 11.0 - uSeedOff);
+  float net = 0.0;
+  float I = 1.0 + 0.06 * mott;
+  float heat = 0.60 + 0.08 * mott;
 #else
-  // A single coarse noise evaluation survives minification without the hero Voronoi loop.
-  float museumCells = snoise(p * clamp(uGranScale * 0.36, 5.0, 12.0) + uSeedOff * 2.0);
-  net = smoothstep(0.62, 0.9, museumCells * 0.5 + 0.5);
-  float museumAA = 1.0 - smoothstep(0.025, 0.12, fp);
-  gran += 0.22 * museumCells * museumAA;
-  sgc = 0.5 + 0.18 * museumCells * museumAA;
+  float red = uFlow.x;
+  float blue = uFlow.y;
+  float t = uTime * (0.028 + 0.009 * red);
+  vec3 q = p;
+  float a = p.y * (0.12 + 1.25 * blue) + 0.09 * sin(p.y * 6.0 + uSeedOff.z);
+  q.xz = mat2(cos(a), sin(a), -sin(a), cos(a)) * q.xz;
+  vec3 x = q * (5.6 - 1.2 * red) + uSeedOff;
+  float mott = snoise(p * 1.5 + uSeedOff);
+  vec3 phase = sin(uSeedOff + t * vec3(0.6, -0.4, 0.7));
+  // Cascade of alternating shears. Each fold stretches all finer folds that follow it.
+  float veil = 0.0;
+  float net = 0.0;
+  float amp = 0.52;
+  for (int j = 0; j < 3 + 2 * GRAN; ++j) {
+    x += 0.72 * sin(x.yzx + phase) - 0.54 * cos(x.zxy - phase);
+    float h = snoise(x * 0.44);
+    float resolve = 1.0 - smoothstep(0.25, 1.2, length(fwidth(x)));
+    veil += amp * h * resolve;
+    net += amp * (exp(-abs(h) * 8.0) - 0.2) * resolve;
+    x = x.yzx * 1.78 + 7.31;
+    amp *= 0.73;
+  }
+  float grain = snoise(p * uGranScale * 1.4 + uSeedOff + phase) * (1.0 - smoothstep(0.14, 0.7, fp * uGranScale));
+  // Fine, hotter cells well up between the broad skeins. Faster rotators
+  // stretch them into zonal streaks. Fade them before they alias on the limb.
+#if GRAN
+  vec3 pores = mix(p, q, blue) * uGranScale * 3.6 + uSeedOff + phase;
+  float detail = 1.0 - smoothstep(0.28, 1.0, length(fwidth(pores)));
+  grain += detail * (0.5 - abs(snoise(pores))) * 1.36;
 #endif
-  float cell = (gran - 0.55) * cellK;
-  // Supergranules and mottling carry the structure at small sizes, where granules average out.
-  float I = 1.0 + 0.82 * cell + 0.12 * mott * (0.5 + 0.5 * cellK) + 0.24 * (sgc - 0.5) * cellK;
-  float heat = 0.60 + 0.62 * cell + 0.08 * mott + 0.16 * (sgc - 0.5) * cellK;
-
+  float fire = 0.52 + mott * 0.21 + veil * 0.38 + net * 0.43 + grain * 0.086;
+  float I = mix(1.0, 0.22 + 1.75 * fire * fire, min(1.0, cellK));
+  float heat = mix(0.6, fire, min(1.0, cellK));
   if (uActivityBelt > 0.0) {
     // Clumped plage and dark lanes track two active latitudes on the cooler red dwarf.
     float lat = abs(p.y + 0.09 * mott);
@@ -141,6 +114,19 @@ void main() {
     I *= 1.0 + (0.52 * activity - 0.21) * belt * uActivityBelt;
     heat += (0.3 * activity - 0.08) * belt * uActivityBelt;
   }
+  // The loops land on a broken ring of plage around a cool centre.
+  for (int i = 0; i < ${FAN_COUNT}; ++i) {
+    if (i >= uFanCount) break;
+    vec3 delta = p - uRoots[i].xyz;
+    float radius = uRoots[i].w;
+    float d2 = dot(delta, delta) / (radius * radius);
+    if (d2 > 5.0) continue;
+    float line = exp(-abs(d2 - 0.84 + veil * 0.78) * 3.0);
+    float plage = line * (0.65 + net + grain * 0.4);
+    I = I * (1.0 - 0.48 * exp(-d2 * 2.0)) + 0.98 * plage;
+    heat += 0.43 * plage - 0.23 * exp(-d2 * 2.0);
+  }
+#endif
   float fac = 0.0;
   for (int i = 0; i < ${MAX_SPOTS}; i++) {
     if (i >= uSpotCount) break;
@@ -165,18 +151,23 @@ void main() {
   }
   // Faculae: the network and the plage around active regions shine near the limb.
   // Network faculae are patchy (broken by the mottling), and only show close to the limb.
-  fac = fac * 0.9 + net * smoothstep(-0.15, 0.45, mott) * uFaculae * 0.9;
+  fac = fac * 0.9 + max(net, 0.0) * smoothstep(-0.15, 0.45, mott) * uFaculae * 0.9;
   float limbW = pow(1.0 - mu, 2.6) * smoothstep(0.0, 0.1, mu);
   I *= 1.0 + fac * limbW * 1.5;
   heat += fac * limbW * 0.5;
 
   // Limb darkening with a colour shift: a whiter, hotter centre and a deeper, redder limb.
+#if COMPACT
   float ld = 0.16 + 0.84 * pow(mu, 0.46 + 0.64 * uLimbDark);
   heat *= 0.40 + 0.60 * sqrt(mu);
+#else
+  float ld = 0.08 + 1.18 * pow(mu, 1.1 + uLimbDark);
+  heat *= 0.31 + 0.69 * mu;
+#endif
   vec3 col = heatRamp(clamp(heat, 0.0, 1.0)) * I * ld * uBright;
   // Thin chromospheric spicule rim right at the grazing horizon for active convective stars.
   float spicule = pow(1.0 - mu, 5.5) * smoothstep(0.0, 0.08, mu) * (0.65 + 0.35 * snoise(q * 18.0 + uTime * 0.08));
-  col += mix(uColCool, uColMid, 0.35) * spicule * 0.42 * cellK * uBright;
+  col += mix(uColCool, uColMid, 0.85) * spicule * 1.3 * cellK * uBright;
 
   vec3 fq = (p - uFlare.xyz) / 0.06;
   float fl = uFlare.w * exp(-dot(fq, fq));
@@ -209,6 +200,63 @@ void main() {
   vP = position.xy * uSize * s / rs;
   vEdge = uSize * s / rs;
   gl_Position = projectionMatrix * c;
+}
+`;
+
+// The back of the envelope bounds the rays even when flying inside the corona.
+// Work in rotating stellar coordinates, in units of the photosphere radius.
+export const WIND_VERT = /* glsl */ `
+uniform float uStarR;
+uniform float uSize;
+varying vec3 vRay;
+varying vec3 vEye;
+void main() {
+  vec3 local = position * uSize;
+  vEye = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz / uStarR;
+  vRay = local / uStarR - vEye;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(local, 1.0);
+}
+`;
+
+export const WIND_FRAG = /* glsl */ `
+${NOISE_GLSL}
+uniform vec3 uColor;
+uniform float uTime, uIntensity, uStreamers, uSeed, uMaxR, uSize, uStarR;
+uniform float uWindShells, uStreamerBend;
+varying vec3 vRay;
+varying vec3 vEye;
+void main() {
+  vec3 ray = normalize(vRay);
+  vec3 tangent = vEye - min(dot(vEye, ray), 0.0) * ray;
+  float r = length(tangent);
+  float x = max(0.0, r - 1.0);
+  float edge = min(uSize / uStarR, uMaxR);
+  float fade = 1.0 - smoothstep(edge * 0.66, edge, r);
+  vec3 d = tangent / max(0.001, r);
+  float clock = uSeed + uTime * 0.014;
+  // A twisted fan of rays narrows into radial hairlines at its base.
+  float fan = snoise(d * 2.2 + clock);
+  vec3 drift = cross(d, vec3(0.0, 1.0, 0.0)) * (0.12 + 0.26 * uStreamerBend);
+  vec3 q = d + x * drift + vec3(0.048 * fan);
+  float spray = snoise(q * 9.0 - clock + x * 0.23);
+  float hair = snoise(q * 32.0 + clock + x * 0.75);
+  float plume = smoothstep(-0.45, 0.72, fan + spray * 0.5);
+  float stream = (0.16 + plume) * (0.6 + 0.43 * spray + 0.26 * hair);
+  float f = exp(-x * 4.75) * stream * (uStreamers + 0.22);
+  float lip = exp(-x * 33.0) * (0.69 + 0.43 * hair + 0.46 * plume);
+  float glow = 0.22 * exp(-x * 5.0) + 0.06 * exp(-x * 1.8);
+  if (uWindShells > 0.0) {
+    float wave = snoise(q * 3.7 + x * 2.0 - uTime * 0.12);
+    f += uWindShells * exp(-abs(wave + 0.2 * spray) * 6.0 - x * 2.8) * plume * 0.8;
+  }
+  // Near the star the envelope spans the sky. Keep its dark lanes open.
+  float sky = smoothstep(1.1, 3.6, length(vEye));
+  glow *= mix(0.32, 1.0, sky);
+  f *= mix(0.64, 1.0, sky);
+  vec3 chroma = uColor * uColor;
+  gl_FragColor = vec4((uColor * glow + chroma * (f + lip)) * fade * uIntensity, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -316,16 +364,20 @@ vec3 arcPoint(int i, float s, float strand, float seed) {
   vec3 B = uArcB[i].xyz;
   float kind = uArcC[i].y;
   bool loops = kind > 0.5 && kind < 1.5;
-  float h = uArcA[i].w * (kind > 1.5 ? 1.0 : uGrow);
-  vec3 base = normalize(mix(A, B, s));
+  float h = uArcA[i].w * (kind == 2.0 ? 1.0 : uGrow);
+
   vec3 side = normalize(cross(A, B) + vec3(1e-5));
   float arch = max(sin(PI * s), 0.0);
-  float hs = loops ? (0.55 + 0.45 * (strand * 0.5 + 0.5)) : (1.0 + 0.14 * strand);
-  float sway = sin(uTime * 0.35 + seed * 6.28 + s * 4.0) * 0.012 * arch;
-  float spread = strand * uArcB[i].w * (loops ? 7.0 : 2.4) + sway;
-  vec3 lateral = side * spread * (loops ? 1.0 : arch);
-  vec3 twist = base * strand * 0.015 * sin(PI * s * 2.0 + seed * 3.0);
-  return (base * (1.0 + softCap(h * hs * pow(arch, 0.85), uMaxH)) + lateral + twist) * uRadius;
+  float family = 0.5 + 0.5 * strand;
+  float hs = mix(0.42, 1.0, family) + 0.18 * seed;
+  // Flared, skewed fans: the outer loops span both poles and the inner
+  // strands drain towards the neutral line. Adjacent loops twist in phase.
+  float span = 0.5 + 0.5 * (2.0 * s - 1.0) * (0.72 + 0.28 * hs);
+  float wave = sin(5.0 * s + uTime * 0.22 + float(i) + strand);
+  float spread = h * (strand * 0.38 * cos(PI * s) + arch * (0.28 * wave + 0.34 * (seed - 0.5)));
+  vec3 base = normalize(mix(A, B, span) + side * spread);
+  float apex = pow(arch, 0.59) * (1.0 + 0.11 * wave + 0.06 * sin(s * 15.0 + seed * 6.28 + uTime * 0.43));
+  return base * (1.0 + softCap(h * hs * apex, uMaxH)) * uRadius;
 }
 
 void main() {
@@ -338,11 +390,11 @@ void main() {
   vec3 sideW = normalize(cross(T, V) + vec3(1e-6));
   float scale = length(modelMatrix[0].xyz);
   // Prominences are broad soft sheets; loop arcades and flare loops are finer.
-  float kindW = uArcC[i].y < 0.5 ? 3.4 : uArcC[i].y < 1.5 ? 3.6 : 2.2;
+  float kindW = uArcC[i].y == 2.0 ? 1.7 : 1.15;
   float width = uArcB[i].w * kindW * uRadius * scale * (0.55 + 0.45 * sin(PI * aS));
   wp.xyz += sideW * aSide * width;
   vUv = vec2(aS, aSide);
-  vI = uArcC[i].x;
+  vI = uArcC[i].x * (uArcC[i].y == 2.0 ? 1.0 : uGrow);
   vSeed = aArc.z;
   vKind = uArcC[i].y;
   vec3 c = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -370,7 +422,7 @@ void main() {
   float v = clamp(vUv.y, -1.0, 1.0);
   float s = clamp(vUv.x, 0.0, 1.0);
   // Striated, sinuous magnetic plasma curtains: hotter white-gold core, deeper H-alpha rose fringes.
-  float prof = exp(-v * v * 2.1);
+  float prof = 0.46 * exp(-v * v * 4.0) + 0.7 * exp(-v * v * 21.0);
   float coreProf = exp(-v * v * 7.5);
   float thread = 0.5 + 0.5 * snoise(vec3(s * 3.4 - uTime * 0.075, v * 2.6, vSeed * 13.0));
   float knots = 0.5 + 0.5 * snoise(vec3(s * 12.5 - uTime * 0.34, vSeed * 7.0, 0.5 + v * 1.1));
@@ -379,8 +431,8 @@ void main() {
   float apexFade = 0.78 + 0.22 * sin(3.14159265 * s);
   vec3 col = mix(uColor * vec3(1.05, 0.72, 0.65), mix(uColor, vec3(1.0, 0.93, 0.80), 0.55), coreProf * (0.45 + 0.55 * knots));
   // Loops run a little hotter than prominences; flare loops are white-hot only at their feet.
-  if (vKind > 0.5) col = mix(col, vec3(1.0, 0.92, 0.85) * 1.45, vKind > 1.5 ? 0.25 + 0.55 * (exp(-s * 8.0) + exp(-(1.0 - s) * 8.0)) : 0.28);
-  float a = prof * (0.18 + 0.82 * drain) * foot * apexFade * vI * mix(1.0, 0.22, vDisk);
+  if (vKind > 0.5 && vKind < 2.5) col = mix(col, vec3(1.0, 0.92, 0.85) * 1.45, vKind > 1.5 ? 0.25 + 0.55 * (exp(-s * 8.0) + exp(-(1.0 - s) * 8.0)) : 0.28);
+  float a = prof * (0.08 + 0.92 * drain) * foot * apexFade * vI * mix(1.0, 0.49, vDisk);
   gl_FragColor = vec4(col * a, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
