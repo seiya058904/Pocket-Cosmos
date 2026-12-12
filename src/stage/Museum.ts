@@ -56,6 +56,7 @@ interface Slot {
   body: BodyView | null;
   loading: { cancelled: boolean } | null;
   failed: boolean;
+  plaqueInRange: boolean;
   /** Hidden while it travels (collect / take out animations own it). */
   detached: boolean;
 }
@@ -155,6 +156,7 @@ export class Museum {
         body: null,
         loading: null,
         failed: false,
+        plaqueInRange: false,
         detached: false,
       };
       slot.item = item;
@@ -324,7 +326,11 @@ export class Museum {
       const s = this.slots[i];
       if (s.detached) continue;
       const off = i - this.focusPos;
-      if (Math.abs(off) > LIVE_WINDOW + 0.5) continue;
+      // Re-entry and fast jumps can skip the entire fade. Project departing labels
+      // once more at zero opacity so the previous specimen's name never stays on glass.
+      const inRange = Math.abs(off) <= LIVE_WINDOW + 0.5;
+      if (!inRange && !s.plaqueInRange) continue;
+      s.plaqueInRange = inRange;
       if (s.orb.plaqueAnchor) {
         s.orb.plaqueAnchor(p);
       } else {
