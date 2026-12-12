@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { loadAllFamilies } from '../src/cosmos/archetypes';
 import { buildSpec } from '../src/cosmos/buildSpec';
 import { GRADES } from '../src/cosmos/spec';
+import { ScoutCraft } from '../src/explore/ScoutCraft';
+import { SHADOW_LAYER } from '../src/render/SunShadow';
 import { orbitalEnvelopeFor } from '../src/explore/OrbitalFlight';
 import { advanceGreatCircle } from '../src/explore/SurfaceFlight';
 import { SurfaceSampler, type GroundSample } from '../src/explore/SurfaceSampler';
@@ -122,4 +124,15 @@ test('orbitalEnvelopeFor defines safe, finite flight envelopes for all 18 non-te
     }
   }
   assert.equal(count, 18);
+});
+
+test('scout batches preserve the hull, shadow casters and independent gimbal', () => {
+  for (const shadows of [true, false]) {
+    const craft = new ScoutCraft(shadows);
+    const meshes = craft.body.children.filter((m): m is THREE.Mesh => m instanceof THREE.Mesh);
+    assert.equal(meshes.length, 7);
+    assert.equal(meshes.filter(m => m.layers.isEnabled(SHADOW_LAYER)).length, shadows ? 5 : 0);
+    assert.equal(meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0), 1852);
+    craft.dispose();
+  }
 });

@@ -148,14 +148,20 @@ void main() {
       vec3 wp = dir * 64.0;
       vec2 g = vec2(snoise(wp + vec3(t, 0.0, 0.0)), snoise(wp + vec3(0.0, t, 31.0)));
 #if CLOUD_OCTAVES > 4
-      vec3 wp2 = dir * 150.0;
-      g += 0.5 * vec2(snoise(wp2 - vec3(t, 0.0, 9.0)), snoise(wp2 + vec3(4.0, -t, 0.0)));
+      // Fade unresolved ripples into the wider lobe instead of letting
+      // subpixel glints crawl across the limb when the planet turns.
+      float ripple = 1.0 - smoothstep(0.36, 1.1, footprint * 150.0);
+      if (ripple > 0.0) {
+        vec3 wp2 = dir * 150.0;
+        g += 0.5 * ripple * vec2(snoise(wp2 - vec3(t, 0.0, 9.0)), snoise(wp2 + vec3(4.0, -t, 0.0)));
+      }
 #endif
       // Fine ripples when zoomed in.
-      if (uDetailBoost > 0.0) {
+      float fine = min(uDetailBoost, 1.0) * (1.0 - smoothstep(0.4, 1.1, footprint * 420.0));
+      if (fine > 0.0) {
         vec3 wp3 = dir * 420.0;
         float t3 = t * 1.6;
-        g += 0.3 * min(uDetailBoost, 1.0) * vec2(snoise(wp3 + vec3(t3, 3.0, 0.0)), snoise(wp3 + vec3(0.0, t3, -5.0)));
+        g += 0.3 * fine * vec2(snoise(wp3 + vec3(t3, 3.0, 0.0)), snoise(wp3 + vec3(0.0, t3, -5.0)));
       }
       N = normalize(up + (T * g.x + B * g.y) * 0.03 * uWaves * waveFade);
     }
@@ -219,7 +225,7 @@ void main() {
       float zone = 1.0 - smoothstep(0.0, 0.02, dz);
       if (zone > 0.0) {
         float resolved = 1.0 - smoothstep(0.003, 0.013, footprint);
-        float fn = snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0)) * resolved;
+        float fn = resolved > 0.0 ? snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0)) * resolved : 0.0;
         float bands = sin(dz * 260.0 + uTime * 1.8 + fn * 2.2) * 0.5 + 0.5;
         float lace = smoothstep(0.64, 0.96, bands * zone + fn * 0.2) * zone;
         float waterline = 1.0 - smoothstep(0.0, 0.008, dz);

@@ -149,6 +149,11 @@ float flowNoise(vec3 q, vec3 off, float fp, out float lo) {
   // The isotropic estimate misses the high frequencies at an oblique limb.
   if (uPolarCap > 0.0) freq = max(freq, length(fwidth(s)));
   for (int i = 0; i < OCTAVES; i++) {
+    // Higher octaves have exactly zero weight beyond the cutoff.
+    if (freq >= 0.6) {
+      if (i < 2) lo = sum;
+      break;
+    }
     sum += amp * (1.0 - smoothstep(0.25, 0.6, freq)) * snoise(s);
     if (i == 1) lo = sum;
     s = s * 2.03 + vec3(1.7, -3.1, 2.3);

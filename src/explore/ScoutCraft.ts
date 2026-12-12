@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SHADOW_LAYER } from '../render/SunShadow';
 
 const TRAIL_CAP = 360;
@@ -105,7 +106,7 @@ export class ScoutCraft {
     }));
 
     const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, shadow = castShadow): THREE.Mesh => {
-      this.geometries.push(geo);
+      // Static parts are baked together once the local transforms are set.
       const m = new THREE.Mesh(geo, mat);
       if (shadow) m.layers.enable(SHADOW_LAYER);
       this.body.add(m);
@@ -193,6 +194,36 @@ export class ScoutCraft {
     this.gyroRing = addPart(new THREE.TorusGeometry(0.32, 0.014, 8, 28), brass);
     this.gyroRing.position.set(0, 0.01, -0.24);
 
+    // Each material has a single shadow mask on this craft. The rotating
+    // gimbal keeps its own transform. No vertex welding or normal changes.
+    const batches = new Map<THREE.Material, THREE.Mesh[]>();
+    for (const child of this.body.children) {
+      if (!(child instanceof THREE.Mesh) || child === this.gyroRing) continue;
+      const group = batches.get(child.material) ?? [];
+      group.push(child);
+      batches.set(child.material, group);
+    }
+    for (const [material, parts] of batches) {
+      if (parts.length === 1) continue;
+      const geometry = mergeGeometries(parts.map(part => {
+        part.updateMatrix();
+        const g = part.geometry.applyMatrix4(part.matrix);
+        // Extruded wings are the only non-indexed parts.
+        if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
+        return g;
+      }));
+      const batch = new THREE.Mesh(geometry, material);
+      batch.layers.mask = parts[0].layers.mask;
+      this.body.add(batch);
+      for (const part of parts) {
+        part.removeFromParent();
+        part.geometry.dispose();
+      }
+    }
+    for (const child of this.body.children) {
+      if (child instanceof THREE.Mesh) this.geometries.push(child.geometry);
+    }
+
     // Pooled additive ion contrails (live in parent coordinate space, not attached to craft rotation).
     this.trailGeo = new THREE.BufferGeometry();
     const posAttr = new THREE.BufferAttribute(this.pPos, 3);
@@ -263,6 +294,7 @@ export class ScoutCraft {
     this.beaconMat.color.setRGB(2.4 * pulse, 1.75 * pulse, 0.72 * pulse);
 
     // Step existing trail sprites (swap-remove dead sprites, zero allocations).
+    const drag = Math.exp(-dt * 2.4);
     let i = 0;
     while (i < this.trailCount) {
       const age = this.pAge[i] + dt;
@@ -284,7 +316,6 @@ export class ScoutCraft {
         continue;
       }
       this.pAge[i] = age;
-      const drag = Math.exp(-dt * 2.4);
       this.pVel[i * 3] *= drag;
       this.pVel[i * 3 + 1] *= drag;
       this.pVel[i * 3 + 2] *= drag;

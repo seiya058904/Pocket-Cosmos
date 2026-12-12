@@ -312,7 +312,7 @@ export class SurfaceFlight implements ExploreSession {
     this.view.planet.shadowReach = Math.max(this.view.planet.shadowReach, this.radius + this.unit * 1.8);
 
     // Optional follow sunlight: keeps the landscape ahead warmly lit with crisp forward shadows.
-    this.view.planet.root.updateMatrixWorld(true);
+    // PlanetView.update has already resolved spin.matrixWorld this frame.
     if (this.lightMode === 'follow' && this.diveBlend > 0.01) {
       this.updateCarrySun();
     }
