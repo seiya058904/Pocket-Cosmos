@@ -206,3 +206,8 @@ S5 接 5425afc。pre/post 生产包（5184/5185）同轨迹海洋/类木：总�
 S6a 接 074a859。两条首帧测试先失败再通过：方向插值覆盖镜头四元数，改共用球面平移和局部转向。盘面法向来自各视图，加入航向提示。65 项测试通过，测试 TS、生产构建、flyFinal 海洋与风暴闭环、matrix 504 帧、extras 160 帧、regress、tabs、journey、pods、update 通过。下一步检查早期已拥有探索舱及最终 Pages。
 
 S6b 接 0966fb4。依据 Game.openBlocker 纠正已有高阶舱按钮，零探索 gift 6 开出双星并验证拥有量用尽且购买仍锁定。tier1/2、mobileFinal、subpath、dualFinal、stress 10 次通过。release 为 5190/Pocket-Cosmos/ 生产候选。单次荒星 37.5ms P99 有长尾，不能宣称提速。下一步 git ls-remote origin refs/heads/main，再核对 Pages 工作流。
+
+## V3 · The Art of Worlds · 当前交接（2026-12-12）
+
+仅本节跟踪 V3。main 起点 e1f7f09 与远端相同。NOTICE 许可范围不变。证据根目录 `evidence.local/v3/`，不进生产包。开发 lab 5271，原版生产预览 5270（base）。shoot.mjs 固定时间 6s、太阳 52°、37/良及保留复审组 82391/绝，V2-*.png 全 28 类，old/ 有近景、背面和 156px 馆藏角色。v2flight/ 用第四舱 23、3、25、8。
+- 诊断：三色主序光球近看像籽粒平铺，远看退化为斑点，星云像失焦，部分戴森群骨架太弱。保留海岸、巨行星和白矮星壳。下一步比较光球的对流网络与磁通束，核实缩小和飞行效果。
