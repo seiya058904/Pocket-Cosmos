@@ -826,6 +826,12 @@ export class BlackHoleView implements BodyView {
   }
 
   /** Anchors in root-local coordinates for the current frame (the companion moves). */
+  orbitalPlane(normal: THREE.Vector3): number {
+    this.frame.updateWorldMatrix(true, false);
+    normal.set(0, 1, 0).transformDirection(this.frame.matrixWorld);
+    return this.extent;
+  }
+
   anchors(): BodyAnchor[] {
     const q = this.frame.quaternion;
     for (let i = 0; i < this.anchorList.length; i++) {

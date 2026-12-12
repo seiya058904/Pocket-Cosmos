@@ -663,6 +663,12 @@ export class GiantView implements BodyView {
     for (const d of this.anchorDefs) this.anchorList.push(d.anchor);
   }
 
+  orbitalPlane(normal: THREE.Vector3): number {
+    this.tilt.updateWorldMatrix(true, false);
+    normal.set(0, 1, 0).transformDirection(this.tilt.matrixWorld);
+    return this.render.rings?.outer ?? this.extent;
+  }
+
   anchors(): BodyAnchor[] {
     this.root.updateMatrixWorld(true);
     for (const d of this.anchorDefs) {

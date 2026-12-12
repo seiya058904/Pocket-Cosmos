@@ -202,3 +202,5 @@ S3 接 d7f6a56。flight1 主种子 28/25 完成鉴定起飞、俯冲加速、失
 S4 接 ae34047。分家族运镜、缓行取景、引擎与风声、返回焦点。families 使用 40 次探索隔离档及第四舱 61/28/29；首份零探索档无法点击锁定舱，未改经济。phone 为模拟触屏。audio 68 项与长会话、rig 重启测试通过，未真人试听。pre 为合批前生产对照。下一步 npm run build 并运行 flight 对照。
 
 S5 接 5425afc。pre/post 生产包（5184/5185）同轨迹海洋/类木：总调用 110→87、43→30，三角形 811445/33747 不变。post 类木 P99 12.4ms 比 pre 6.4 高，未确认帧率提升。before/effects/opt 三组 GPU 计时见 report.json，冰巨星远景波动，待复验。已跑测试 TS、探索测试和构建。下一步 node scripts/qa/flight.mjs --port 5185，终审轨道、移动和离线。
+
+S6a 接 074a859。两条首帧测试先失败再通过：方向插值覆盖镜头四元数，改共用球面平移和局部转向。盘面法向来自各视图，加入航向提示。65 项测试通过，测试 TS、生产构建、flyFinal 海洋与风暴闭环、matrix 504 帧、extras 160 帧、regress、tabs、journey、pods、update 通过。下一步检查早期已拥有探索舱及最终 Pages。

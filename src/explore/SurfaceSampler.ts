@@ -1,3 +1,4 @@
+import { sighting } from './sighting';
 import * as THREE from 'three';
 import type { Landmark, LandmarkKind, Landmarks } from '../planet/landmarks';
 import type { PlanetParams } from '../planet/params';
@@ -255,7 +256,7 @@ export class SurfaceSampler {
   }
 
   /** Nearest notable landmark label within `maxAngleRad` (~14° default), or null. */
-  nearestLandmark(dir: THREE.Vector3, maxAngleRad = 0.26): string | null {
+  nearestLandmark(dir: THREE.Vector3, maxAngleRad = 0.26, forward?: THREE.Vector3): string | null {
     const minCos = Math.cos(maxAngleRad);
     let bestCos = minCos;
     let bestLabel: string | null = null;
@@ -264,7 +265,7 @@ export class SurfaceSampler {
       const c = dir.dot(lm.dir);
       if (c > bestCos) {
         bestCos = c;
-        bestLabel = lm.label;
+        bestLabel = forward ? sighting(lm.label, dir, forward, lm.dir) : lm.label;
       }
     }
     return bestLabel;

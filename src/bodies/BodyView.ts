@@ -56,6 +56,9 @@ export interface BodyView {
    */
   anchors(): BodyAnchor[];
 
+  /** At flight entry, write the world normal of the disc and return its clearance radius. */
+  orbitalPlane?(normal: THREE.Vector3): number;
+
   dispose(): void;
 }
 

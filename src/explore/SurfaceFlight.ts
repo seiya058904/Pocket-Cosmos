@@ -3,6 +3,7 @@ import type { TerrestrialView } from '../bodies/terrestrial/TerrestrialView';
 import type { BodySpec } from '../cosmos/spec';
 import { propScale } from '../planet/params';
 import { reducedMotion } from '../ui/motion';
+import { cameraArc } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
 import { SurfaceSampler, type GroundSample } from './SurfaceSampler';
 import type {
@@ -14,8 +15,8 @@ import type {
   FlightAudioState,
 } from './types';
 
-const LOOKAHEAD_STEPS = [0, 1.0, 2.2, 3.6] as const;
-const LOOKAHEAD_WEIGHTS = [1.0, 0.92, 0.72, 0.45] as const;
+const LOOKAHEAD_STEPS = [1.0, 2.2, 3.6] as const;
+const LOOKAHEAD_WEIGHTS = [0.92, 0.72, 0.45] as const;
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -125,6 +126,7 @@ export class SurfaceFlight implements ExploreSession {
   private readonly camPosSmooth = new THREE.Vector3();
   private readonly camLookPitch = { value: 0.35 };
   private camSettled = false;
+  private observationDelay = 0;
 
   // Orbit endpoint in planet-local `spin` frame for continuous dive/pull-out blends.
   private readonly orbitDir = new THREE.Vector3(0, 0.3, 1).normalize();
@@ -278,7 +280,7 @@ export class SurfaceFlight implements ExploreSession {
     _matInv.copy(this.view.planet.spin.matrixWorld).invert();
     _v1.copy(camPos).applyMatrix4(_matInv);
     this.orbitDist = Math.max(1.5, _v1.length());
-    this.orbitDir.copy(_v1).divideScalar(this.orbitDist);
+    this.orbitDir.copy(_v1).normalize();
     this.orbitUp.copy(camUp).transformDirection(_matInv);
     this.orbitUp.addScaledVector(this.orbitDir, -this.orbitUp.dot(this.orbitDir));
     if (this.orbitUp.lengthSq() < 1e-6) this.orbitUp.set(0, 1, 0);
@@ -343,7 +345,11 @@ export class SurfaceFlight implements ExploreSession {
     this.telemetry.boost = this.boostSmooth;
     this.telemetry.overWater = g.overWater;
     this.telemetry.overLava = g.overLava;
-    this.telemetry.nearestLandmark = this.sampler.nearestLandmark(this.dir);
+    this.observationDelay -= clampedDt;
+    if (this.observationDelay <= 0) {
+      this.telemetry.nearestLandmark = this.sampler.nearestLandmark(this.dir, 0.34, this.fwd);
+      this.observationDelay = 0.08;
+    }
 
     this.audioOut.speed = this.telemetry.speedNorm;
     this.audioOut.boost = this.boostSmooth;
@@ -387,7 +393,7 @@ export class SurfaceFlight implements ExploreSession {
       this.tuning.maxAltMul,
     );
 
-    // 4-point forward lookahead along the flight path for smooth terrain & skyscraper avoidance.
+    // The sample directly below is shared with the floor constraint and telemetry.
     let lookCeiling = 0;
     for (let i = 0; i < LOOKAHEAD_STEPS.length; i++) {
       const distAhead = LOOKAHEAD_STEPS[i] * u * (1 + this.boostSmooth * 0.35);
@@ -598,11 +604,12 @@ export class SurfaceFlight implements ExploreSession {
       _mat.lookAt(orbitPosL, _v3.set(0, 0, 0), this.orbitUp);
       const orbitQuat = _qB.setFromRotationMatrix(_mat);
 
-      const dirNow = slerpDirection(this.orbitDir, chaseDir, Math.min(1, b * 1.12), _v4);
+      const dirNow = _v4;
+      cameraArc(this.orbitDir, chaseDir, orbitQuat, chaseQuat,
+        Math.min(1, b * 1.12), easeInOutCubic(Math.min(1, b * 1.05)), dirNow, _qSlerp);
       const distNow = Math.exp(Math.log(this.orbitDist) + (Math.log(chaseDist) - Math.log(this.orbitDist)) * b);
       const posNowL = dirNow.multiplyScalar(distNow);
 
-      _qSlerp.copy(orbitQuat).slerp(chaseQuat, easeInOutCubic(Math.min(1, b * 1.05)));
       camera.position.copy(posNowL).applyMatrix4(planetMat);
       _qWorld.setFromRotationMatrix(planetMat);
       camera.quaternion.copy(_qWorld).multiply(_qSlerp);

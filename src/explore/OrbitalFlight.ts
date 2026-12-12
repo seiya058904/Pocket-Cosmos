@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { AnchorTopic, BodyView } from '../bodies/BodyView';
 import type { BodySpec } from '../cosmos/spec';
 import { reducedMotion } from '../ui/motion';
+import { sighting } from './sighting';
+import { cameraArc } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
 import { advanceGreatCircle } from './SurfaceFlight';
 import type {
@@ -231,7 +233,7 @@ export class OrbitalFlight implements ExploreSession {
   private disposed = false;
 
   constructor(
-    private readonly body: BodyView,
+    private readonly body: Pick<BodyView, 'root' | 'extent' | 'anchors' | 'orbitalPlane'>,
     private readonly scene: THREE.Scene,
     spec: BodySpec,
     radiusKm: number,
@@ -252,14 +254,7 @@ export class OrbitalFlight implements ExploreSession {
     this.fwd.set(Math.cos(lon), 0.14, -Math.sin(lon));
     this.fwd.addScaledVector(this.dir, -this.fwd.dot(this.dir)).normalize();
     this.cloudDeck = spec.family === 'giant';
-    this.ringEdge = body.extent;
-    const giant = spec.render.giant as import('../bodies/giant/params').GiantRender | undefined;
-    if (giant?.rings) {
-      this.ringEdge = giant.rings.outer;
-      this.planeNormal.applyEuler(new THREE.Euler(
-        THREE.MathUtils.degToRad(giant.tilt), THREE.MathUtils.degToRad(giant.tiltAz), 0, 'YXZ',
-      ));
-    }
+    this.ringEdge = body.orbitalPlane?.(this.planeNormal) ?? body.extent;
 
     // Approach a real moving feature along a tangent, leaving the pilot
     // full control from launch. Keep ringed approaches on the visible side.
@@ -271,14 +266,21 @@ export class OrbitalFlight implements ExploreSession {
       if (this.anchorDir.lengthSq() > 0.99) {
         this.dir.copy(this.anchorDir);
         this.fwd.crossVectors(this.planeNormal, this.dir);
-        if (this.fwd.lengthSq() < 0.01) this.fwd.crossVectors(_v1.set(1, 0, 0), this.dir);
+        if (this.fwd.lengthSq() < 0.01) {
+          const ref = Math.abs(this.dir.y) < 0.9 ? _v1.set(0, 1, 0) : _v1.set(1, 0, 0);
+          this.fwd.crossVectors(ref, this.dir);
+        }
         this.fwd.normalize();
+        // A great circle through a ring anchor otherwise stays edge-on forever.
+        if (this.env.equatorialGuard && Math.abs(this.dir.dot(this.planeNormal)) < 0.25) {
+          this.fwd.applyAxisAngle(this.dir, -0.52);
+        }
         advanceGreatCircle(this.dir, this.fwd, -0.74);
       }
     }
     this.camHeading.copy(this.fwd);
 
-    this.radius = this.env.startR;
+    this.radius = Math.max(this.env.startR, this.clearanceRadius());
     this.targetRadius = this.env.startR;
     this.speed = this.env.cruiseSpeed;
 
@@ -400,6 +402,16 @@ export class OrbitalFlight implements ExploreSession {
     return this.audioOut;
   }
 
+  private clearanceRadius(): number {
+    let safeMinR = this.env.minR;
+    if (this.env.equatorialGuard > 0) {
+      const latitude = Math.abs(this.dir.dot(this.planeNormal));
+      const lift = 1 - THREE.MathUtils.smoothstep(latitude, this.env.equatorialGuard * 0.35, this.env.equatorialGuard * 1.6);
+      safeMinR += Math.max(0, this.ringEdge * 1.08 - safeMinR) * lift;
+    }
+    return safeMinR;
+  }
+
   private stepOrbital(dt: number, input: ExploreInputState): void {
     const boostWant = input.boost && !input.brake ? 1 : 0;
     const brakeWant = input.brake ? 1 : 0;
@@ -429,12 +441,7 @@ export class OrbitalFlight implements ExploreSession {
     );
 
     // Soft equatorial guard for ringed/disc bodies when inside outer disc radius so craft glides gracefully past the plane.
-    let safeMinR = this.env.minR;
-    if (this.env.equatorialGuard > 0) {
-      const latitude = Math.abs(this.dir.dot(this.planeNormal));
-      const lift = 1 - THREE.MathUtils.smoothstep(latitude, this.env.equatorialGuard * 0.35, this.env.equatorialGuard * 1.6);
-      safeMinR += Math.max(0, this.ringEdge * 1.08 - safeMinR) * lift;
-    }
+    const safeMinR = this.clearanceRadius();
 
     const wantR = Math.max(safeMinR, this.targetRadius);
     const acc = (wantR - this.radius) * 16 - this.radialVel * 7.5;
@@ -592,11 +599,12 @@ export class OrbitalFlight implements ExploreSession {
       _mat.lookAt(orbitPos, _v3.set(0, 0, 0), this.orbitUp);
       const orbitQuat = _qB.setFromRotationMatrix(_mat);
 
-      const dirNow = slerpDir(this.orbitDir, chaseDir, Math.min(1, b * 1.12), _v4);
+      const dirNow = _v4;
+      cameraArc(this.orbitDir, chaseDir, orbitQuat, chaseQuat,
+        Math.min(1, b * 1.12), easeInOutCubic(Math.min(1, b * 1.05)), dirNow, _qSlerp);
       const distNow = Math.exp(Math.log(this.orbitDist) + (Math.log(chaseDist) - Math.log(this.orbitDist)) * b);
       camera.position.copy(dirNow).multiplyScalar(distNow);
 
-      _qSlerp.copy(orbitQuat).slerp(chaseQuat, easeInOutCubic(Math.min(1, b * 1.05)));
       camera.quaternion.copy(_qSlerp);
       camera.up.set(0, 1, 0).applyQuaternion(_qSlerp).normalize();
 
@@ -617,6 +625,7 @@ export class OrbitalFlight implements ExploreSession {
     const anchors = this.body.anchors();
     if (!anchors.length) return null;
     let bestDot = Math.cos(0.45);
+    let priority = false;
     let bestLabel: string | null = null;
     for (let i = 0; i < anchors.length; i++) {
       const a = anchors[i];
@@ -624,9 +633,16 @@ export class OrbitalFlight implements ExploreSession {
       if (this.anchorDir.lengthSq() < 1e-6) continue;
       this.anchorDir.transformDirection(this.body.root.matrixWorld);
       const d = this.dir.dot(this.anchorDir);
-      if (d > bestDot) {
+      const named = a.trait && this.traits.find(t => t.id === a.trait);
+      // Announce a named sight while approaching it, before passing overhead.
+      const ahead = d > 0.58 && this.fwd.dot(this.anchorDir) > 0.24;
+      if (named && (ahead || d > Math.cos(0.45)) && (!priority || d > bestDot)) {
         bestDot = d;
-        bestLabel = this.traits.find(t => t.id === a.trait)?.name ?? TOPIC_LABELS[a.topic] ?? null;
+        priority = true;
+        bestLabel = sighting(named.name, this.dir, this.fwd, this.anchorDir);
+      } else if (!priority && d > bestDot) {
+        bestDot = d;
+        bestLabel = TOPIC_LABELS[a.topic] ?? null;
       }
     }
     return bestLabel;

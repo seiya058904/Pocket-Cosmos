@@ -6,8 +6,9 @@ import { buildSpec } from '../src/cosmos/buildSpec';
 import { GRADES } from '../src/cosmos/spec';
 import { ScoutCraft } from '../src/explore/ScoutCraft';
 import { SHADOW_LAYER } from '../src/render/SunShadow';
-import { orbitalEnvelopeFor } from '../src/explore/OrbitalFlight';
-import { advanceGreatCircle } from '../src/explore/SurfaceFlight';
+import { sighting } from '../src/explore/sighting';
+import { OrbitalFlight, orbitalEnvelopeFor } from '../src/explore/OrbitalFlight';
+import { SurfaceFlight, advanceGreatCircle } from '../src/explore/SurfaceFlight';
 import { SurfaceSampler, type GroundSample } from '../src/explore/SurfaceSampler';
 import { generateTerrain } from '../src/planet/generator';
 import { findLandmarks } from '../src/planet/landmarks';
@@ -60,6 +61,30 @@ test('SurfaceSampler produces finite terrain, ocean/lava flags, prop ceilings, a
     const landmarks = findLandmarks(mesh, placement, p, maxHeight);
     const sampler = new SurfaceSampler(mesh, p, oceanRadius, heightScale, maxHeight, placement.sets, landmarks);
 
+    // Run the real flight integrator on generated geometry, without a WebGL renderer.
+    const spin = new THREE.Group();
+    const view = {
+      params: p, landmarks, setFlightCloudFade() {},
+      planet: { root: spin, spin, terrainInfo: { mesh, maxHeight }, heightScale, oceanRadius, propSets: placement.sets, shadowReach: 0 },
+    };
+    const flight = new SurfaceFlight(view as unknown as ConstructorParameters<typeof SurfaceFlight>[0], spec, 6371, new THREE.Vector3(1, 0, 0), () => {});
+    verifyDive(flight);
+    const camera = new THREE.PerspectiveCamera();
+    const ground = emptySample();
+    flight.dir.set(0, 0, 1);
+    flight.fwd.set(0, 1, 0);
+    flight.setDiveBlend(1);
+    for (let i = 0; i < 900; i++) {
+      if (i % 90 === 0) flight.setViewMode(i % 180 === 0 ? 'cockpit' : 'chase');
+      flight.update(i / 30, 1 / 30, { ...controls, climb: -1, boost: true }, camera, 1280, 720);
+      const d = flight.dir;
+      assert.ok(flight.radius > sampler.sample(d.x, d.y, d.z, ground).ceilingRadius, id);
+      const eye = camera.position;
+      const r = eye.length();
+      assert.ok(r > sampler.sample(eye.x / r, eye.y / r, eye.z / r, ground).radius, id);
+    }
+    flight.dispose();
+    assert.equal(spin.children.length, 0);
     assert.equal(sampler.ready, true, id);
     const spawn = sampler.pickSpawn();
     assert.ok(Math.abs(spawn.dir.length() - 1) < 1e-5, `${id} spawn dir unit`);
@@ -134,5 +159,56 @@ test('scout batches preserve the hull, shadow casters and independent gimbal', (
     assert.equal(meshes.filter(m => m.layers.isEnabled(SHADOW_LAYER)).length, shadows ? 5 : 0);
     assert.equal(meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0), 1852);
     craft.dispose();
+  }
+});
+
+const controls = { turn: 0, climb: 0, boost: false, brake: false, lookYaw: 0, lookPitch: 0 };
+
+function verifyDive(flight: OrbitalFlight | SurfaceFlight): void {
+  const camera = new THREE.PerspectiveCamera();
+  const start = new THREE.Vector3(3, 2, -4);
+  flight.syncOrbitPose(start, camera.up, 35);
+  const look = new THREE.Vector3();
+  for (let i = 0; i <= 100; i++) {
+    flight.setDiveBlend(i / 100);
+    const before = camera.quaternion.clone();
+    flight.update(0, 0, controls, camera, 1280, 720);
+    if (!i) assert.ok(camera.getWorldDirection(look).dot(start.clone().normalize()) < -0.9999, 'initial view aims at specimen');
+    else assert.ok(camera.quaternion.angleTo(before) < 0.22, 'continuous dive at ' + i);
+  }
+}
+
+test('inclined ring crossing respects the rendered plane and keeps the camera continuous', async () => {
+  const family = (await loadAllFamilies()).find(f => f.family === 'structure')!;
+  const spec = buildSpec(family.archetypes.find(a => a.id === 'ringworld')!, 7, 3);
+  const axis = new THREE.Vector3(0.6, 0.8, 0);
+  const scene = new THREE.Scene();
+  const body = {
+    root: new THREE.Group(), extent: 2,
+    orbitalPlane(normal: THREE.Vector3) { normal.copy(axis); return 2; },
+    anchors: () => [{ topic: 'trait' as const, trait: 'cities', position: [0, 0, 1] as [number, number, number] }],
+  };
+  const flight = new OrbitalFlight(body, scene, spec, 1000, axis, () => {}, [{ id: 'cities', name: '城市' }]);
+  verifyDive(flight);
+  const camera = new THREE.PerspectiveCamera();
+  let passes = 0;
+  for (let i = 0; i < 1200; i++) {
+    flight.update(i / 30, 1 / 30, { ...controls, climb: -1, boost: true }, camera, 1280, 720);
+    if (Math.abs(axis.dot(flight.dir)) < 0.05) {
+      assert.ok(flight.radius > 2);
+      passes++;
+    }
+  }
+  assert.ok(passes > 0 && passes < 600);
+  flight.dispose();
+  assert.equal(scene.children.length, 0);
+});
+
+test('sighting direction follows steering across a pole', () => {
+  const up = new THREE.Vector3(0, 1, 0);
+  const forward = new THREE.Vector3(0, 0, 1);
+  for (const [turn, label] of [[-1, '↖'], [0, '↑'], [1, '↗']] as const) {
+    const target = forward.clone().applyAxisAngle(up, -turn * 0.6);
+    assert.equal(sighting('峰', up, forward, target), label + ' 峰');
   }
 });

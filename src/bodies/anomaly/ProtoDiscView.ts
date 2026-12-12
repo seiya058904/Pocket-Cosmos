@@ -417,6 +417,12 @@ export class ProtoDiscView implements BodyView {
     if (this.traits.includes('hh_jets') && p.jetStrength > 0) add('trait', 0, p.jetLen * 0.65, 0, 'hh_jets');
   }
 
+  orbitalPlane(normal: THREE.Vector3): number {
+    this.body.updateWorldMatrix(true, false);
+    normal.set(0, 1, 0).transformDirection(this.body.matrixWorld);
+    return this.extent;
+  }
+
   anchors(): BodyAnchor[] {
     this.root.updateMatrixWorld(true);
     for (let i = 0; i < this.anchorDefs.length; i++) {
