@@ -289,6 +289,16 @@ void main() {
   }
   vec3 albedo = band.rgb * (1.0 + uDetail * (n * 0.26 + fineWisp * 0.12) * uBandAmt);
 
+  // Fold condensate along shear boundaries. Both the curl and its fine striae
+  // ride the advected deck, with no longitude seam or independent noise clock.
+  float front = nLo * 2.8 + n * 1.65 + shear * 0.7;
+  float veil = 1.0 - smoothstep(0.14, 0.68, fwidth(front));
+  float fold = smoothstep(0.24, 0.94, shear + abs(nLo) * 0.6);
+  float crest = 1.0 - smoothstep(0.06, 0.46, abs(front - 0.72));
+  float jet = fold * veil * uBandAmt * (1.0 - iceLimb);
+  albedo *= 1.0 + jet * (0.18 * nLo - 0.085 * sin(front * 4.0));
+  albedo = mix(albedo, vec3(0.92, 0.96, 1.0), jet * crest * (0.075 + 0.085 * uPolarCap));
+
   if (uFestoon > 0.0) {
     float dl = (latT - uFestoonLat) / 0.05;
     float wave = sin(lonOf(pt) * 13.0 + uFestoonShift + dl * 1.3 + n * 2.6);
@@ -367,6 +377,26 @@ void main() {
       albedo = mix(albedo, sc, core * a * 0.85);
       hgt += core * a * 0.8;
     }
+
+    // Differential rotation in the storm's moving east/north frame.
+    // Integral arm counts meet across atan's branch cut. Fade below pixel scale.
+    float resolved = 1.0 - smoothstep(0.045, 0.22, fp / st.w);
+    if (resolved > 0.0 && r < 1.65 && r > 0.001) {
+      float major = step(0.5, sb.z);
+      float spin = sign(sb.y);
+      float phase = atan(uv.y, uv.x) * (2.0 + major)
+        + spin * (log(1.0 + r * r * 5.0) * (3.8 + abs(sb.y)) - uTime * 0.65)
+        + n * 1.7;
+      float envelope = a * resolved * (1.0 - smoothstep(0.8, 1.65, r));
+      float arms = smoothstep(0.12, 0.9, sin(phase) + nLo * 0.45)
+        * smoothstep(0.14, 0.42, r);
+      float eye = 1.0 - smoothstep(0.09, 0.29, rr);
+      float wall = 1.0 - smoothstep(0.015, 0.145, abs(rr - 0.32));
+      float ridge = (arms * 0.65 + wall * 0.7) * envelope;
+      albedo *= 1.0 - envelope * (0.14 + eye * 0.56) * (0.4 + 0.6 * major);
+      albedo = mix(albedo, mix(sc, vec3(1.0, 0.94, 0.83), 0.62), ridge * (0.25 + 0.24 * major));
+      hgt += ridge * 0.68 - eye * envelope * 0.86;
+    }
   }
 
   // Lighting: soft wrapped terminator, warm twilight band, limb darkening and a thin bright haze.
@@ -377,6 +407,7 @@ void main() {
   float relief = uRelief * (1.0 - smoothstep(0.012, 0.04, fp));
   // Ice belts read as smooth haze. Strong derivative normals turn narrow veils into a comb.
   if (uPolarCap > 0.0) relief *= 0.22;
+  relief *= 1.0 - smoothstep(0.035, 0.16, fwidth(nLo));
   vec3 Nb = N;
   if (uRelief > 0.0) {
     vec3 dpx = dFdx(vWorldPos);
