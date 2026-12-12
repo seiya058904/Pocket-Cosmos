@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ShaderMaterial } from 'three';
+import { Mesh, Vector3, type ShaderMaterial } from 'three';
+import { buildRingworld } from '../src/bodies/structure/params';
+import { RingworldView } from '../src/bodies/structure/RingworldView';
 import { loadAllFamilies } from '../src/cosmos/archetypes';
 import { buildSpec } from '../src/cosmos/buildSpec';
 import { GRADES, type BodySpec } from '../src/cosmos/spec';
@@ -93,6 +95,32 @@ test('observable variants have structure or material evidence beyond their palet
       assert.doesNotMatch(key, /^c[A-Z]/);
       assert.ok(verify(samples.get(id)?.data[key]), `${archetype.id}/${id} uses ${key}`);
       assert.ok([...samples].some(([other, { data }]) => other !== id && !verify(data[key])), `${archetype.id}/${id} differs in ${key}`);
+    }
+  }
+});
+
+test('ringworld shell, caps and living floor face their declared normals', () => {
+  const { render, traits } = buildRingworld(37, 2);
+  for (const role of ['hero', 'museum'] as const) {
+    const view = new RingworldView(render, traits, { role, quality: 'high' });
+    const checked = new Set<string>();
+    try {
+      view.root.traverse(mesh => {
+        if (!(mesh instanceof Mesh) || !['RingHull', 'RingSurface'].includes(mesh.material.name)) return;
+        const { position, normal } = mesh.geometry.attributes;
+        const a = new Vector3(), b = new Vector3(), c = new Vector3(), n = new Vector3();
+        for (let i = 0; i < position.count; i += 3) {
+          a.fromBufferAttribute(position, i);
+          b.fromBufferAttribute(position, i + 1).sub(a);
+          c.fromBufferAttribute(position, i + 2).sub(a);
+          n.fromBufferAttribute(normal, i);
+          assert.ok(b.cross(c).dot(n) > 0, `${role} ${mesh.material.name} at vertex ${i}`);
+        }
+        checked.add(mesh.material.name);
+      });
+      assert.equal(checked.size, 2);
+    } finally {
+      view.dispose();
     }
   }
 });

@@ -215,3 +215,5 @@ S6b 接 0966fb4。依据 Game.openBlocker 纠正已有高阶舱按钮，零探�
 - 恒星接 4533b91。淘汰 A 蜂窝、B 全盘高亮。StarView 与 shaders 中的流向、磁弧、球壳日冕只用原规格。stars/ 三条真实飞行闭环（开发中间版），starReview.png、magnetic.mp4 为终稿抽查。typecheck、规格与变体 5 项通过。第四舱 40 次发现档以 baseflight/ 的 1、2、73、28 对照黄矮星、戴森、星云、黑洞。before.json 为 5272 的 e1f7f09 独立 lab 基准。下一步做星云与盘面。
 
 - 异常接 fbb2450。cloud1 随机采样有颗粒，cloud2 过软，采用等距切片和遮光尘褶。veils.mp4 是提亮外缘前的运动抽样。原行星盘沿已有间隙添加沉降层与尾迹，黑洞保留原光路、调整辐射与透镜像。anomaly-review.png、jitter-see.png；typecheck 通过。下一步戴森群、同条件复拍和生产回归。
+
+- 巨构接 56fb286。戴森群镜翼、壳层内嵌表盘、奥尔德森盘刻度。复拍发现环世界外壳和负端盖绕序错误，改正并加入双角色顶点测试。rack3-test.png、caseReview.png、ringreview.png。测试 TS、变体和几何检查通过。下一步看 new/ 与 after.json，跑生产包和上线验收。

@@ -92,8 +92,8 @@ export class RingworldView extends StructureBase {
       buf.seg.push(birth, centre, part, v);
       buf.ang.push(a);
     };
-    const quad = (buf: typeof surf, p: V3[], n: V3[], meta: [number, number, number], v: number[], a: number[]) => {
-      for (const i of [0, 1, 2, 0, 2, 3]) push(buf, p[i], n[i], meta[0], meta[1], meta[2], v[i], a[i]);
+    const quad = (buf: typeof surf, p: V3[], n: V3[], meta: [number, number, number], v: number[], a: number[], reverse = false) => {
+      for (const i of reverse ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) push(buf, p[i], n[i], meta[0], meta[1], meta[2], v[i], a[i]);
     };
 
     const blueprint = newLineSet();
@@ -115,17 +115,19 @@ export class RingworldView extends StructureBase {
         const b = a0 + ((i + 1) / sub) * dA;
         // Living floor: one strip across the width; the shader paints it.
         quad(surf, [at(R, -W, a), at(R, -W, b), at(R, W, b), at(R, W, a)], [nrm('in', a), nrm('in', b), nrm('in', b), nrm('in', a)], [birth, centre, 0], [-1, -1, 1, 1], [a, b, b, a]);
+        // The profile walks clockwise. Reverse its faces so the visible
+        // surface uses the outward normal and the hull material.
         for (const [r0, y0, r1, y1, kind, part] of profile) {
-          const v0 = y0 / W;
-          const v1 = y1 / W;
-          quad(hull, [at(r0, y0, a), at(r1, y1, a), at(r1, y1, b), at(r0, y0, b)], [nrm(kind, a), nrm(kind, a), nrm(kind, b), nrm(kind, b)], [birth, centre, part], [v0, v1, v1, v0], [a, a, b, b]);
+          const v0 = part === 3 ? 0 : y0 / W;
+          const v1 = part === 3 ? 1 : y1 / W;
+          quad(hull, [at(r0, y0, a), at(r1, y1, a), at(r1, y1, b), at(r0, y0, b)], [nrm(kind, a), nrm(kind, a), nrm(kind, b), nrm(kind, b)], [birth, centre, part], [v0, v1, v1, v0], [a, a, b, b], true);
         }
       }
       // End caps (seen while flying in and at the construction gap).
       for (const [ang, sgn] of [[a0, -1], [a0 + dA, 1]] as [number, number][]) {
         const t: V3 = [-Math.sin(ang) * sgn, 0, Math.cos(ang) * sgn];
         const cap = (r0: number, r1: number, y0: number, y1: number) =>
-          quad(hull, [at(r0, y0, ang), at(r1, y0, ang), at(r1, y1, ang), at(r0, y1, ang)], [t, t, t, t], [birth, centre, 3], [y0 / W, y0 / W, y1 / W, y1 / W], [ang, ang, ang, ang]);
+          quad(hull, [at(r0, y0, ang), at(r1, y0, ang), at(r1, y1, ang), at(r0, y1, ang)], [t, t, t, t], [birth, centre, 3], [y0 / W, y0 / W, y1 / W, y1 / W], [ang, ang, ang, ang], sgn < 0);
         cap(R, R + HULL_T, -W - LIP, W + LIP);
         cap(R - H, R, W, W + LIP);
         cap(R - H, R, -W - LIP, -W);

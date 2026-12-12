@@ -257,11 +257,13 @@ export const PANEL_VERT = /* glsl */ `
 ${COMMON}
 attribute vec4 aCell;
 attribute vec4 aPanel;
+attribute float aBorder;
 uniform float uRadius;
 uniform float uDur;
 varying vec3 vWorld;
 varying vec3 vN;
 varying vec4 vPanel;
+varying float vBorder;
 varying float vFlash;
 varying float vSeed;
 varying vec3 vT1;
@@ -291,6 +293,7 @@ void main() {
   float fq = (uReveal - aCell.w - uDur) / 0.012;
   vFlash = exp(-fq * fq);
   vPanel = aPanel;
+  vBorder = aBorder;
   vSeed = hash11(dot(c, vec3(17.0, 59.0, 113.0)));
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorld = wp.xyz;
@@ -312,6 +315,7 @@ uniform float uLights;
 varying vec3 vWorld;
 varying vec3 vN;
 varying vec4 vPanel;
+varying float vBorder;
 varying float vFlash;
 varying float vSeed;
 varying vec3 vT1;
@@ -402,7 +406,22 @@ void main() {
       col = mix(col, gold * (0.25 * d + 0.08 + sparkle * 0.6), dot1 * keep);
       col += gold * 0.03 * (1.0 - keep);
     }
-    col += uSheen * F * 0.35;
+    // Recessed enamel and a double inlaid perimeter. A few cells carry
+    // apertures with a stepped iris and fine radial teeth.
+    float border = vBorder;
+    float keep = aaKeep(fwidth(border) * 2.0);
+    float gutter = smoothstep(0.65, 1.0, border);
+    float inlay = aaLines((border - 0.84) * 1.06, 0.018);
+    float radial = aaLines(ang * 5.72958, 0.08);
+    col *= 1.15 - 0.86 * gutter;
+    col += uSheen * (F * 0.35 + 0.08 * (1.0 - gutter));
+    col += uFrame * keep * (inlay * 0.5 + radial * smoothstep(0.85, 0.97, border) * 0.28);
+    float dial = smoothstep(0.68, 0.74, vPanel.y) * keep;
+    float iris = 1.0 - smoothstep(0.34, 0.38, r);
+    float gear = aaLines(r * 6.0 + 0.16, 0.065);
+    vec3 socket = uPanel * 0.14 + uFrame * (gear * 0.46 + 0.12 * radial);
+    socket += uGlow * (1.0 - smoothstep(0.04, 0.11, r)) * uLights;
+    col = mix(col, socket, dial * iris);
     // Habitat lights on the night side (faded out once the light grid is finer than a pixel).
     float dark = sat(-ndl * 2.0 + 0.2);
     vec2 lg = uv * 7.0 + 9.0;
@@ -432,7 +451,13 @@ void main() {
       float rec = part == 3 ? 1.0 : 1.0 - smoothstep(0.5, 0.62, r);
       alb = mix(alb, vec3(0.16, 0.42, 0.36), rec * 0.75 * uMatF.w);
     }
-    col = frameLit(alb, n, v, Tc);
+    float keep = aaKeep(fwidth(vBorder) * 0.68);
+    float bevel = smoothstep(0.58, 0.99, vBorder) - (1.0 - smoothstep(0.0, 0.32, vBorder));
+    float groove = 1.0 - smoothstep(0.035, 0.14, abs(vBorder - 0.66));
+    vec3 radial = normalize(T1 * uv.x + T2 * uv.y + 1e-5);
+    vec3 face = normalize(n + (part == 0 ? 0.72 * keep * bevel : 0.0) * radial);
+    col = frameLit(alb, face, v, Tc);
+    if (part == 0) col *= mix(0.82, 0.42 + 0.7 * smoothstep(0.05, 0.39, vBorder) - 0.85 * groove, keep);
     col += alb * uStarColor * uStarPower * starIncidence(n, vWorld) * 0.78;
   }
   col += uGlow * vFlash * 2.2;
@@ -448,13 +473,12 @@ attribute float aPart;
 attribute vec3 aU;
 attribute vec3 aV;
 attribute vec4 aOrb; // phase, speed, birth, random
-uniform float uSize;
-uniform float uMinPx;
+attribute vec4 aRack; // slot half-pitch, span, hub, tracking tilt
 uniform float uDur;
 varying vec3 vWorld;
 varying vec3 vN;
 varying float vPart;
-varying float vDim;
+varying vec3 vPlate;
 varying float vFlash;
 varying float vRnd;
 varying float vPx;
@@ -465,20 +489,18 @@ void main() {
   vec3 c = cos(a) * aU + sin(a) * aV;
   vec3 nr = normalize(c);
   vec3 along = normalize(-sin(a) * aU + cos(a) * aV);
-  // A small random tilt makes the mirrors glint one by one.
-  float tilt = (aOrb.w - 0.5) * 0.55;
+  // Adjacent louvers track together. Keep the varying cant small enough
+  // for the concentric equatorial banks to clear one another.
+  float tilt = aRack.w * 0.19 + (aOrb.w - 0.5) * 0.04;
   nr = rotAxis(nr, along, tilt);
   vec3 t2 = cross(nr, along);
-  float s = uSize * (0.75 + 0.5 * fract(aOrb.w * 7.31)) * (1.0 + 0.4 * (1.0 - p) * (1.0 - p)) * smoothstep(0.0, 0.25, p);
-  vec4 wc = modelMatrix * vec4(c, 1.0);
-  float d = distance(cameraPosition, wc.xyz);
-  float px = 2.0 * d / (projectionMatrix[1][1] * uPxH);
-  float k = max(1.0, (uMinPx * px) / max(s * uScale, 1e-7));
-  vDim = 1.0 / (k * k);
-  vPx = s * uScale * k / px;
-  vec3 lp = position * s * k;
+  float grow = smoothstep(0.0, 0.32, p);
+  float d = distance(cameraPosition, (modelMatrix * vec4(c, 1.0)).xyz);
+  vPx = aRack.x * uScale * projectionMatrix[1][1] * uPxH / max(d, 1e-5);
+  vPlate = vec3(position.xy, aRack.z);
+  vec3 lp = position * vec3(aRack.x * 0.98, aRack.y, 0.014 + 0.008 * aRack.z) * grow;
   vec3 pos = c + along * lp.x + t2 * lp.y + nr * lp.z;
-  vec3 nl = along * normal.x + t2 * normal.y + nr * normal.z;
+  vec3 nl = along * (normal.x * aRack.y) + t2 * (normal.y * aRack.x) + nr * normal.z;
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorld = wp.xyz;
   vN = normalize(mat3(modelMatrix) * nl);
@@ -501,7 +523,7 @@ uniform vec3 uGlow;
 varying vec3 vWorld;
 varying vec3 vN;
 varying float vPart;
-varying float vDim;
+varying vec3 vPlate;
 varying float vFlash;
 varying float vRnd;
 varying float vPx;
@@ -510,21 +532,36 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorld);
   int part = int(vPart + 0.5);
   vec3 col;
-  // Collectors a few pixels wide keep a broad, dim glint: a thousand mirror-sharp backs sparkle.
-  float big = smoothstep(2.0, 10.0, vPx);
-  if (part == 1) {
-    // Mirror facing the star: it glows with the starlight it gathers.
-    float inc = starIncidence(n, vWorld);
-    col = uInner * uStarColor * uStarPower * (0.45 + 1.1 * inc);
-  } else if (part == 0) {
-    float fres = pow(1.0 - sat(dot(n, v)), 3.0);
-    col = keyLit(uPanel * (0.3 + 0.25 * vRnd), n, v, mix(40.0, 500.0, big), mix(0.6, 6.0, big));
-    col += uSheen * (0.06 + 0.5 * fres * mix(0.4, 1.0, big));
+  vec2 uv = abs(vPlate.xy);
+  float big = smoothstep(1.0, 5.0, vPx);
+  float ribs = aaLines(vPlate.y * 5.0, 0.064);
+  float rim = smoothstep(0.78, 0.91, uv.y);
+  float bus = 1.0 - smoothstep(0.11, 0.20, uv.y);
+  float seam = smoothstep(0.78, 0.95, uv.x) * big;
+  vec3 metal = frameLit(uFrame, n, v, normalize(cross(n, v) + 1e-4));
+  metal += uFrame * 0.12 + uStarColor * 0.23 * starIncidence(n, vWorld);
+  float hub = vPlate.z;
+  float inset = smoothstep(0.38, 0.5, uv.x) * (1.0 - smoothstep(0.62, 0.76, uv.x));
+  metal *= mix(0.83, 1.02 - 0.72 * inset - 0.37 * seam, big);
+  if (part < 2) {
+    vec3 enamel = keyLit(uPanel * (0.55 + 0.21 * vRnd), n, v, mix(24.0, 145.0, big), 0.42);
+    enamel += uSheen * (0.12 + 0.38 * pow(1.0 - sat(dot(n, v)), 3.0));
+    if (part == 1) enamel = mix(enamel, uInner * uStarColor * uStarPower, 0.43);
+    float well = smoothstep(0.14, 0.42, uv.y) * (1.0 - smoothstep(0.64, 0.91, uv.y));
+    enamel *= (0.36 + 0.82 * well) * (1.0 - 0.52 * uv.x * big);
+    enamel += uSheen * well * big * pow(1.0 - uv.x, 4.0) * 0.26;
+    float frame = max(max(rim, bus), max(seam, hub));
+    col = mix(enamel * (1.0 - 0.36 * ribs), metal, frame);
+    col += uGlow * (rim * 0.28 + hub * bus * 0.85);
   } else {
-    col = frameLit(uFrame, n, v, normalize(cross(n, v) + 1e-4));
+    col = metal;
+    if (part == 3) {
+      float fillet = 1.0 - smoothstep(0.025, 0.072, uv.y);
+      col = mix(metal, 0.09 * metal + uGlow * (0.08 + hub * 1.3), fillet * big);
+    }
   }
   col += uGlow * vFlash * 3.0;
-  gl_FragColor = vec4(col * vDim, 1.0);
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
@@ -1072,7 +1109,14 @@ void main() {
     vec3 alb = uFrame * plateTone * (1.0 - 0.24 * ribs - 0.08 * subRib) * (1.0 - 0.22 * spine);
     col = frameLit(alb * 1.12, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
     float lamp = aaLines(segU * 3.0 + 0.035, 0.035) * (1.0 - smoothstep(0.0, 0.3, abs(abs(vV) - 0.55)));
-    col += uGlow * lamp * uLights * 1.65;
+    // Recess the service track between two polished rails. At grazing
+    // angles the fasteners merge into the average colour of the metal.
+    float rail = aaLines(vV * 0.76 + 0.5, 0.032);
+    float track = 1.0 - smoothstep(0.32, 0.41, abs(vV));
+    float lock = aaLines(segU, 0.085);
+    col *= 0.73 - 0.54 * track + 0.30 * lock;
+    col += uFrame * (rail * (0.24 + 0.48 * lock) + spine * 0.11);
+    col += uGlow * (lamp * 1.25 + lock * track * 0.16) * uLights;
   } else if (part == 1) {
     // Inner wall face: catches the starlight raking across the floor.
     float dusk;
@@ -1088,8 +1132,15 @@ void main() {
     float port = aaLines(segU * 8.0 + 0.55, 0.05);
     col += uGlow * port * uLights * 2.2;
   } else {
-    float panel = aaLines(segU * 3.0, 0.05);
-    col = frameLit(uFrame * (0.82 - 0.16 * panel), n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
+    // Recessed sockets on both rims, closed off by the segment caps.
+    float channel = aaLines(vV + 0.5, 0.26);
+    float rail = aaLines(vV, 0.14);
+    float bridge = aaLines(segU, 0.085);
+    float marker = aaLines(segU * 3.0, 0.06);
+    col = frameLit(uFrame, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
+    col *= 0.76 - 0.62 * channel + 0.38 * bridge;
+    col += uFrame * (0.32 * rail + 0.16 * bridge);
+    col += uGlow * channel * marker * uLights * 0.66;
   }
   col *= 0.92 + 0.08 * aaLines(segU, 0.012);
   col += uGlow * vFlash * 1.2;
@@ -1241,6 +1292,14 @@ void main() {
     metalMask = max(metalMask, mirrorZone * (0.65 + 0.35 * mirrorGrid));
   }
 
+  // Graduated inner and outer rims. Broad sectors catch the light as
+  // a unit, while embedded marks keep their angular spacing on both faces.
+  float margin = min(rn, 1.0 - rn);
+  float band = 1.0 - smoothstep(0.065, 0.082, margin);
+  float ticks = aaLines(ribU * 8.0, 0.08) * (1.0 - smoothstep(0.03, 0.05, margin));
+  float raised = aaLines(ribU, 0.042);
+  float joint = aaLines(margin * 6.0 + 0.61, 0.043);
+  metalMask = max(metalMask, band);
   // Swirling zonal weather clouds across the habitable belt.
   vec3 C = vec3(cos(ang - uTime * 0.018) * r, 0.0, sin(ang - uTime * 0.018) * r) * 3.0 + uNoiseOff.zxy;
   float cf = fbmDisc(C, fw * 1.4) + 0.22 * snoise(C * 0.45);
@@ -1264,16 +1323,22 @@ void main() {
   col += uStarColor * seaSpec * 0.48 * grazing * uStarPower;
   // Blend cloud deck.
   vec3 cloudLit = uC5 * (starLight * 0.92 + uSunColor * keyDiff * 0.28 + fillLight(n));
-  col = mix(col, cloudLit, cover * 0.84);
+  col = mix(col, cloudLit, cover * 0.68);
+  float shade = aaLines(ribU + 0.04, 0.044) + aaLines(rn * (uTiers > 1.5 ? 3.0 : 2.0) - 0.033, 0.035);
+  col *= (1.0 - 0.41 * sat(shade)) * (0.68 + 0.23 * smoothstep(0.05, 0.27, margin));
+  col *= mix(1.0, 0.7 + 0.40 * sin(ang + 0.45), 0.48);
 
   // Blend gilded astrolabe ribs & glowing tier conduits.
   if (metalMask > 0.01) {
     vec3 ribCol = frameLit(uFrame * 1.15, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
     ribCol += uFrame * uStarColor * uStarPower * (0.25 + 0.65 * grazing) * radialFall;
     if (uPrism > 0.5 && rn < 0.22) ribCol += uSheen * (0.25 + 0.5 * pow(sat(dot(n, Hs)), 16.0));
+    vec3 bronze = mix(uFrame, vec3(0.84, 0.52, 0.21), 0.39);
+    vec3 scale = bronze * (0.065 + 0.65 * joint + 0.22 * ticks + 0.42 * raised);
+    ribCol = mix(ribCol * 0.63, scale, band);
     col = mix(col, ribCol, metalMask);
     float conduit = (aaLines(ribU, 0.008) + tierRing * 0.85) * uLights;
-    col += uGlow * conduit * 0.95;
+    col += uGlow * conduit * 0.39;
   }
 
   // Luminous metropolis arcs along habitable coasts when grazing twilight falls over this face.

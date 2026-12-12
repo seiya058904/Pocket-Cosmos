@@ -87,6 +87,7 @@ export class DysonView extends StructureBase {
     const nor: number[] = [];
     const cell: number[] = [];
     const pan: number[] = [];
+    const borders: number[] = [];
     const span = T_PANEL[1] - T_PANEL[0] - PANEL_DUR;
     const Ro = R + thick * 0.5;
     const Rg = Ro - thick * 0.32;
@@ -102,15 +103,17 @@ export class DysonView extends StructureBase {
       const rc = corners.reduce((s, k) => s + Math.hypot(k[0] - c[0], k[1] - c[1], k[2] - c[2]), 0) / corners.length;
       const qo = corners.map((k) => norm3(lerp3(c, k, gap)));
       const qi = corners.map((k) => norm3(lerp3(c, k, gap * 0.76)));
-      const emit = (a: V3, b: V3, d: V3, part: number, expect: V3) => {
+      const emit = (a: V3, b: V3, d: V3, part: number, expect: V3, edge: V3 = [0, 0, 0]) => {
         let n = cross3(sub3(b, a), sub3(d, a));
         if (dot(n, expect) < 0) {
+          edge = [edge[0], edge[2], edge[1]];
           const t = b;
           b = d;
           d = t;
           n = scale3(n, -1);
         }
         const nl = norm3(n);
+        borders.push(...edge);
         for (const p of [a, b, d]) {
           pos.push(p[0], p[1], p[2]);
           nor.push(nl[0], nl[1], nl[2]);
@@ -129,9 +132,10 @@ export class DysonView extends StructureBase {
         const midI = norm3(lerp3(qi[k], qi[j], 0.5));
         const inward = norm3(sub3(c, midI));
         // Rim, glass, inner face.
-        emit(scale3(qo[k], Ro), scale3(qo[j], Ro), scale3(qi[j], Ro), 0, out);
-        emit(scale3(qo[k], Ro), scale3(qi[j], Ro), scale3(qi[k], Ro), 0, out);
-        emit(scale3(c, Rg), scale3(qi[k], Rg), scale3(qi[j], Rg), 1, out);
+        // Edge coordinates follow the actual pentagons and distorted hexagons.
+        emit(scale3(qo[k], Ro), scale3(qo[j], Ro), scale3(qi[j], Ro), 0, out, [1, 1, 0]);
+        emit(scale3(qo[k], Ro), scale3(qi[j], Ro), scale3(qi[k], Ro), 0, out, [1, 0, 0]);
+        emit(scale3(c, Rg), scale3(qi[k], Rg), scale3(qi[j], Rg), 1, out, [0, 1, 1]);
         emit(scale3(c, Ri), scale3(qo[j], Ri), scale3(qo[k], Ri), 2, inn);
         if (this.hero) {
           emit(scale3(qi[k], Ro), scale3(qi[j], Ro), scale3(qi[j], Rg), 3, inward);
@@ -146,6 +150,7 @@ export class DysonView extends StructureBase {
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
       g.setAttribute('aCell', new THREE.Float32BufferAttribute(cell, 4));
+      g.setAttribute('aBorder', new THREE.Float32BufferAttribute(borders, 1));
       g.setAttribute('aPanel', new THREE.Float32BufferAttribute(pan, 4));
       const mat = new THREE.ShaderMaterial({
         name: 'DysonPanel',
@@ -256,9 +261,8 @@ export class DysonView extends StructureBase {
     const r = this.r;
     const rng = new Rng(mixSeed(r.seed, 0x5a77));
     const stride = this.hero ? 1 : 3;
-    const size = this.hero ? 0.016 : 0.026;
-
-    // Collector model: a hexagonal mirror, mirror side towards the star (−z).
+    // One articulated mirror per slot. The side facing the star is
+    // uninterrupted. The outer side carries a raised, bevelled bus.
     const mp: number[] = [];
     const mn: number[] = [];
     const mpart: number[] = [];
@@ -270,19 +274,22 @@ export class DysonView extends StructureBase {
         mpart.push(part);
       }
     };
-    const hex = Array.from({ length: 6 }, (_, i) => [Math.cos((i / 6) * Math.PI * 2 + Math.PI / 6), Math.sin((i / 6) * Math.PI * 2 + Math.PI / 6)]);
-    const th = 0.09;
-    for (let i = 0; i < 6; i++) {
-      const [x0, y0] = hex[i];
-      const [x1, y1] = hex[(i + 1) % 6];
-      tri([0, 0, th], [x0, y0, th], [x1, y1, th], 0);
-      tri([0, 0, -th], [x1, y1, -th], [x0, y0, -th], 1);
-      if (this.hero) {
-        tri([x0, y0, -th], [x1, y1, -th], [x1, y1, th], 2);
-        tri([x0, y0, -th], [x1, y1, th], [x0, y0, th], 2);
-        tri([0, 0, th + 0.32], [x0 * 0.22, y0 * 0.22, th], [x1 * 0.22, y1 * 0.22, th], 2);
+    const outline = [[-1, -0.78], [-0.58, -1], [0.58, -1], [1, -0.78], [1, 0.78], [0.58, 1], [-0.58, 1], [-1, 0.78]];
+    const slab = (width: number, bottom: number, top: number, part: number) => {
+      for (let i = 0; i < outline.length; i++) {
+        const [x, y] = outline[i];
+        const [u, v] = outline[(i + 1) % outline.length];
+        const a: V3 = [x, y * width, top];
+        const b: V3 = [u, v * width, top];
+        tri([0, 0, top], a, b, part);
+        if (!part) tri([0, 0, bottom], [u, v, bottom], [x, y, bottom], 1);
+        tri([x, y * width, bottom], [u, v * width, bottom], b, 2);
+        tri([x, y * width, bottom], b, a, 2);
       }
-    }
+    };
+    slab(1, -0.25, 0.25, 0);
+    if (this.hero) slab(0.16, 0.25, 1, 3);
+    const rack: number[] = [];
     const U: number[] = [];
     const V: number[] = [];
     const orb: number[] = [];
@@ -295,7 +302,14 @@ export class DysonView extends StructureBase {
     r.rings.forEach((ring, i) => {
       const { U: u, V: v, N } = ringBasis(ring);
       const t0 = T_SWARM + (i / Math.max(1, n - 1)) * SWARM_SPREAD;
+      const bays = Math.max(3, Math.round(ring.slots / (24 + (i % 3) * 6)));
+      const pitch = Math.PI * ring.radius / ring.slots;
       for (let j = 0; j < ring.fill; j += stride) {
+        const phase = ((j + 0.5 * stride) * bays / ring.slots) % 1;
+        const lobe = Math.sin(Math.PI * phase);
+        const hub = phase < 0.07 || phase > 0.93;
+        const width = (i % 3 === 1 ? 0.09 : 0.059) * (hub ? 0.49 : 0.34 + 0.66 * lobe);
+        rack.push(pitch * stride, width, hub ? 1 : 0, Math.sin(phase * Math.PI * 2));
         const f = j / ring.slots;
         U.push(...scale3(u, ring.radius));
         V.push(...scale3(v, ring.radius));
@@ -330,11 +344,12 @@ export class DysonView extends StructureBase {
       g.setAttribute('aPart', new THREE.Float32BufferAttribute(mpart, 1));
       g.setAttribute('aU', new THREE.InstancedBufferAttribute(new Float32Array(U), 3));
       g.setAttribute('aV', new THREE.InstancedBufferAttribute(new Float32Array(V), 3));
+      g.setAttribute('aRack', new THREE.InstancedBufferAttribute(new Float32Array(rack), 4));
       g.setAttribute('aOrb', new THREE.InstancedBufferAttribute(new Float32Array(orb), 4));
       g.instanceCount = count;
       const mat = new THREE.ShaderMaterial({
         name: 'DysonCollector',
-        uniforms: { ...this.u, uSize: { value: size }, uMinPx: { value: 1.3 }, uDur: { value: 0.05 } },
+        uniforms: { ...this.u, uDur: { value: 0.05 } },
         vertexShader: COLLECTOR_VERT,
         fragmentShader: COLLECTOR_FRAG,
       });
