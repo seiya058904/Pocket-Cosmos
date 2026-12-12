@@ -192,7 +192,16 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
   float boost = mix(1.0, g * g * g, 0.55 + 0.3 * uBeaming);
 
   float t01 = clamp((1.0 / x - 1.0 / xo) / (1.0 - 1.0 / xo), 0.0, 1.0);
+  // Differential rotation shears denser patches into braids. Use a bounded
+  // radial phase gradient so long idle sessions never wind them into moire.
+  float turn = ang - 0.19 * uTime + 2.4 * lr;
+  vec3 uv = vec3(cos(turn), sin(turn), lr * 6.2);
+  vec4 braid = tnoise4(uv * vec3(0.37, 0.37, 1.0) + uNoiseOff);
+  float resolve = 1.0 - smoothstep(0.005, 0.024, px / max(rc, 0.05));
+  float strand = (braid.r - 0.5) * 1.45 + (braid.b - 0.5) * 0.59;
+  dens *= max(0.16, 1.0 + strand * resolve);
   float k = mix(uKOut, uKIn, pow(t01, 0.7)) + log2(g) * 1.3;
+  k += (0.63 * resolve * strand - 0.24) * uIgnite;
   // Fresh gas glows dull red while the disc ignites.
   k -= (1.0 - smoothstep(0.25, 0.9, uIgnite)) * 1.4;
   vec3 col = heatRamp(k) * uTint;
@@ -282,7 +291,7 @@ void main() {
   // Impact vector of the unbent ray (lens-plane position) and the conserved impact parameter.
   vec3 q0 = ro - rd * dot(ro, rd);
   float b = length(q0);
-  float jitter = ign(gl_FragCoord.xy);
+  float jitter = 0.5 + 0.18 * (ign(gl_FragCoord.xy) - 0.5);
 
   vec3 col = vec3(0.0);
   float T = 1.0;
@@ -483,10 +492,11 @@ void main() {
     float knots = 0.42 + 1.05 * tnoise(vec3(bs * 3.2 / max(uGalaxy.z, 1e-3), 0.41) + uNoiseOff);
     // Azimuthal break along the lens plane so arcs read as real galaxy images, not an artificial circle.
     float lensAng = atan(dot(q0, uGalaxyV), dot(q0, uGalaxyU));
-    float arcMod = 0.32 + 0.68 * smoothstep(-0.35, 0.65, cos(lensAng * 2.0 + 0.9) + 0.35 * cos(lensAng * 3.0 - 0.4));
-    float coreBulge = exp(-gr * gr * 220.0) * 0.72;
+    float arcMod = 0.008 + 0.92 * smoothstep(0.06, 0.92, cos(lensAng * 2.0 + 0.9) + 0.35 * cos(lensAng * 3.0 - 0.4));
+    float coreBulge = exp(-gr * gr * 460.0) * 0.57;
     float discArm = exp(-gr * 26.0) * (0.20 + 0.16 * spiral);
-    float gal = (coreBulge + discArm) * knots * arcMod;
+    float lace = tnoise(vec3(be * 6.0 / max(uGalaxy.z, 1e-3), 0.31) + uNoiseOff.yzx);
+    float gal = (coreBulge + discArm * spiral) * knots * arcMod * (0.25 + 1.6 * lace * lace);
     vec3 galCol = mix(uGalaxyColor, mix(uGalaxyColor, vec3(0.68, 0.82, 1.0), 0.45), smoothstep(0.02, 0.14, gr));
     float edgeW = 1.0 - smoothstep(0.8, 0.98, b / uRb);
     col += T * galCol * gal * uGalaxy.w * edgeW * uLensW;

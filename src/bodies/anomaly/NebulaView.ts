@@ -191,6 +191,19 @@ vec4 field(vec3 p, vec3 Ls) {
   dust *= shape.y * 1.15;
   rim *= shape.x * 1.1;
 #endif
+  // Laminae drawn out by the stellar wind: strong extinction in the dark folds,
+  // narrow emission from their illuminated edges and intermittent openings.
+  vec3 drift = qw * 3.7 + (d4.bga - 0.5) * 0.27;
+  vec4 lace = tnoise4(drift);
+  vec4 grit = tnoise4(drift * 2.36 + (lace.gab - 0.5) * 0.34);
+  float frontD = n + 0.40 * (d4.g - 0.5) + 0.26 * (lace.r - 0.5) + 0.20 * (grit.g - 0.5);
+  float seam = exp(-abs(frontD - 0.56) * 45.0);
+  float knot = smoothstep(0.44, 0.76, frontD + (lace.a - 0.5) * 0.36);
+  float lit = smoothstep(0.23, 0.8, d4.b + 0.7 * (lace.g - 0.5));
+  gas *= (0.11 + 2.55 * lit * lit) * (0.22 + 1.6 * grit.r);
+  dust *= 0.08 + 3.25 * knot;
+  gas *= 1.18 - 0.75 * knot;
+  rim = rim * (0.03 + 1.3 * seam) + seam * gas * 0.72;
   float g = smoothstep(0.0, 0.45, uGather);
   return vec4(vec3(gas, dust, rim) * g, shade);
 }
@@ -200,10 +213,12 @@ void main() {
   vec3 rd = normalize(vLocal - ro);
   vec2 h = sphereHit(ro, rd, uR);
   if (h.y <= 0.0) discard;
-  float t0 = max(h.x, 0.0);
-  float t1 = h.y;
-  float dt = (t1 - t0) / float(STEPS);
-  float t = t0 + dt * ign(gl_FragCoord.xy);
+
+  // Uniform slices perpendicular to the viewing direction. Sampling the
+  // chord in equal fractions compresses the noise against the silhouette.
+  float dt = (2.0 * uR) / float(STEPS);
+  float t0 = max(-dot(ro, rd) - uR, 0.0);
+  float t = t0 + dt * 0.5;
   vec3 col = vec3(0.0);
   float T = 1.0;
   float ts[NSTARS];
@@ -212,8 +227,8 @@ void main() {
     ts[j] = dot(uStars[j].xyz - ro, rd);
     Ts[j] = ts[j] < t0 ? 1.0 : -1.0;
   }
-  vec3 toS0 = normalize(uS0 - ro);
   for (int i = 0; i < STEPS; i++) {
+    if (t > h.y) break;
     vec3 p = ro + rd * t;
     vec3 Ls = normalize(uS0 - p) * (0.22 * uFreq) * uAniso;
     vec4 f = field(p, Ls);
@@ -229,17 +244,17 @@ void main() {
     vec3 em = vec3(0.0);
     if (gas + dust > 0.002) {
       // H-alpha in the cool outskirts, vivid OIII close to hot stars, sculpted by directional self-shadow.
-      vec3 ion = mix(uA, uB, smoothstep(0.7, 3.0, F));
-      em = ion * gas * (0.18 * uGlowUp + F * 0.56) * (0.34 + 0.86 * shade);
+      vec3 ion = mix(uA, uB, smoothstep(0.5, 2.25, F * (0.6 + shade)));
+      em = ion * gas * (0.25 * uGlowUp + F * 0.56) * (0.34 + 0.86 * shade);
       // Before the stars ignite, the gathering gas glows faintly cold.
       em += vec3(0.3, 0.42, 0.62) * (gas + dust * 0.4) * uWisp;
-      em += uC * dust * min(F, 4.0) * uRefl * 0.16 * (0.3 + 0.7 * shade);
+      em += uC * dust * min(F, 4.0) * uRefl * 0.055 * (0.3 + 0.7 * shade);
 #if MORPHOLOGY
       // Warm mineral back-scatter only on the lit face of dense dust so dark pillar cores stay inky.
-      em += uDustC * (dust / (1.0 + dust * 1.4)) * (0.025 * uGlowUp + 0.12 * min(F, 3.0)) * shade;
+      em += uDustC * (dust / (1.0 + dust * 1.4)) * (0.012 * uGlowUp + 0.04 * min(F, 3.0)) * shade;
 #endif
       // Incandescent photo-evaporation rims along star-facing dust & pillar ridges.
-      em += mix(uRimC, vec3(1.0, 0.96, 0.88), 0.25) * f.z * min(F, 3.6) * 2.45;
+      em += mix(uRimC, ion, 0.44) * f.z * min(F, 3.6) * 2.45;
     }
     em *= uBright;
     float sig = (dust * 13.8 + gas * 0.95) * uDensity;
@@ -283,11 +298,12 @@ void main() {
     float sc = dot(pj - ro, rd);
     vec3 dq = ro + rd * sc - pj;
     float aa = abs(tc);
-    float wj = 0.006 + aa * 0.025;
+    float wj = 0.004 + aa * 0.014;
     float body = exp(-dot(dq, dq) / (wj * wj)) * 1.7725 * wj / sn * smoothstep(0.02, 0.07, aa) * (1.0 - smoothstep(uJet.w * 0.75, uJet.w, aa));
     vec3 kp = uJetP + uJet.xyz * sign(tc) * uJet.w * 0.93;
     vec3 kd = ro + rd * dot(kp - ro, rd) - kp;
-    float knot = exp(-dot(kd, kd) / 0.0012);
+    float bow = (length(kd) - 0.025) / 0.007;
+    float knot = exp(-dot(kd, kd) / 0.00035) + 0.24 * exp(-bow * bow) * smoothstep(-0.01, 0.02, dot(kd, uJet.xyz) * sign(tc));
     float trj = Ts[JET_STAR] < 0.0 ? T : Ts[JET_STAR];
     col += uJetC * (body * 22.0 + knot * 2.2) * uJetOn * uBright * mix(trj, 1.0, 0.3);
   }
@@ -305,9 +321,9 @@ interface Quality {
 }
 
 function qualityOf(level: QualityLevel, museum: boolean): Quality {
-  if (museum || level === 'low') return { steps: 20, oct: 2, rim: false };
-  if (level === 'medium') return { steps: 30, oct: 3, rim: true };
-  return { steps: 38, oct: 4, rim: true };
+  if (museum || level === 'low') return { steps: 22, oct: 2, rim: false };
+  if (level === 'medium') return { steps: 32, oct: 3, rim: true };
+  return { steps: 42, oct: 4, rim: true };
 }
 
 export class NebulaView implements BodyView {

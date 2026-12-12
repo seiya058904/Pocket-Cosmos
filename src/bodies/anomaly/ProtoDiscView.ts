@@ -63,10 +63,14 @@ void main() {
   float t0 = max(h.x, 0.0);
   float t1 = h.y;
   float dt = (t1 - t0) / float(STEPS);
-  float t = t0 + dt * ign(gl_FragCoord.xy);
+  // Depth of the thin settled layer through the flared envelope.
+  float pitch = abs(rd.y);
+  float mid = -ro.y / (rd.y < 0.0 ? -max(pitch, 0.001) : max(pitch, 0.001));
+  float t = t0 + dt * 0.5;
 
   vec3 col = vec3(0.0);
   float T = 1.0;
+  float transmission = 1.0;
 
   // Star ray intersection parameter along view ray (for proper front-disc occlusion).
   float tStar = dot(-ro, rd);
@@ -94,9 +98,8 @@ void main() {
 
   for (int i = 0; i < STEPS; i++) {
     vec3 p = ro + rd * t;
-    float r3 = length(p);
     float r = length(p.xz);
-    float thick = 0.024 + flareScale * pow(max(r, 0.05), 1.32);
+    float thick = 0.022 + flareScale * pow(max(r, 0.05), 1.32);
     float ay = abs(p.y);
 
     if (ay < thick * 3.1 && r > uDiscIn * 0.72 && r < min(uDiscOut * 1.08, contLim)) {
@@ -106,7 +109,7 @@ void main() {
       float ang = atan(p.z, p.x);
       float lr = log(max(r / uDiscIn, 0.6));
       // Differential Keplerian shear (explicit textureLod avoids D3D11 X3595 gradient-in-loop warning).
-      float spinA = ang - uTime * 0.16 * pow(max(r, 0.25), -1.15);
+      float spinA = ang - uTime * 0.14 - 1.9 * lr;
       vec3 q = vec3(cos(spinA) * r * 0.9, p.y * 3.2, sin(spinA) * r * 0.9) + uNoiseOff;
       vec4 nz = textureLod(uNoise, q * 1.45, 0.0);
       float fineRings = 0.68 + 0.32 * sin(r * 24.0 + (nz.x - 0.5) * 2.6);
@@ -134,7 +137,7 @@ void main() {
         rimBoost += wake * 1.35 * uGapsOn;
       }
 
-      float rho = vert * innerEdge * outerEdge * (0.45 + 0.75 * nz.x) * fineRings * spiral * (gapMul + rimBoost * 0.28);
+      float rho = 0.76 * vert * innerEdge * outerEdge * (0.45 + 0.75 * nz.x) * fineRings * spiral * (gapMul + rimBoost * 0.28);
       if (rho > 0.002) {
         // Flared radiative transfer: top/bottom disc skin catches intense protostellar light; dense midplane is dark.
         float skin = smoothstep(0.18, 1.35, ay / max(thick, 0.01));
@@ -149,6 +152,7 @@ void main() {
         float sig = rho * midExt * 2.1;
         float a = exp(-sig * dt);
         col += T * em * (sig > 1e-4 ? (1.0 - a) / sig : dt);
+        transmission *= exp(-sig * clamp(mid - t + 0.5 * dt, 0.0, dt));
         T *= a;
       }
     }
@@ -162,15 +166,62 @@ void main() {
     if (T < 0.015) break;
   }
 
+  // Settled dust in the mid-plane. Integrate the narrow pressure ridges
+  // analytically at the crossing, behind the nearer half of the diffuse gas.
+  vec3 plane = ro + rd * mid;
+  float radius = length(plane.xz);
+  if (pitch > 0.06 && mid > 0.0 && radius > uDiscIn * 0.8 && radius < contLim) {
+    float lr = log(radius / uDiscIn);
+    float a = atan(plane.z, plane.x);
+    float px = mid * uFootprint / pitch;
+    float resolve = 1.0 - smoothstep(0.008, 0.04, px);
+    float turn = a - 0.14 * uTime;
+    vec3 uv = vec3(cos(turn), sin(turn), radius * 2.65) + uNoiseOff;
+    vec4 cloud = tnoise4(uv * vec3(0.32, 0.32, 1.0));
+    float grain = tnoise(uv * vec3(1.54, 1.54, 2.68));
+    float arm = uSpiralArms > 0.5 ? cos(uSpiralArms * turn + 7.2 * lr + (cloud.r - 0.5)) : 0.0;
+    float lanes = 0.5 + 0.5 * cos(radius * 64.0 + 2.0 * cloud.r + arm);
+    float fine = mix(0.5, grain, 1.0 - smoothstep(0.004, 0.014, px));
+    float dust = mix(0.5, 0.06 + lanes * 0.36 + cloud.b * fine, resolve);
+    float thread = 0.5 + 0.5 * cos(200.0 * radius + 8.0 * sin(radius * 11.0 + 0.5 * arm) + 3.7 * cloud.g + 2.5 * arm + 1.2 * fine);
+    float silk = 1.0 - smoothstep(0.003, 0.014, px);
+    dust *= 1.0 + silk * (thread * thread - 0.375) * (0.26 + 1.42 * cloud.a);
+    float wakeLight = 0.0;
+    float clear = 1.0;
+    float rim = 0.0;
+    for (int k = 0; k < ${MAX_GAPS}; ++k) {
+      if (k >= uGapCount) break;
+      float dr = (radius - uGaps[k].x) / uGaps[k].y;
+      float angle = uGaps[k].z + uTime * uGaps[k].w - a;
+      float wake = cos(angle + 0.68 * dr);
+      // A leading and a trailing shock curl out of the gap at the planet.
+      float wakePhase = angle + dr * (0.26 + 0.42 * abs(dr)) + 0.08 * (fine - 0.5);
+      float shock = (1.0 - cos(wakePhase)) / (0.002 + px * 1.65);
+      wakeLight += exp(-shock - 0.7 * dr * dr) * resolve;
+      float d = abs(dr + 0.12 * wake + 0.28 * (cloud.r - 0.5));
+      float w = 0.18 + min(0.7, px / uGaps[k].y);
+      clear *= smoothstep(0.74 - w, 0.74 + w, d);
+      float ridge = (d - 1.13) / w;
+      rim += exp(-ridge * ridge) * (0.6 + 0.52 * wake) * (0.18 / w);
+    }
+    float fade = smoothstep(0.06, 0.36, pitch) * smoothstep(0.8 * uDiscIn, 1.14 * uDiscIn, radius)
+      * (1.0 - smoothstep(0.8 * uDiscOut, min(uDiscOut, contLim), radius)) * uFlatten;
+    vec3 ice = mix(uDustB, uStarCol, 0.32);
+    vec3 tint = mix(ice, uDustA, clamp(1.16 - radius + 0.42 * arm + 0.45 * rim, 0.0, 1.0));
+    float grains = dust * clear * (0.52 + arm * 0.46) + rim * (0.24 + 0.6 * cloud.g);
+    col *= 1.0 - fade * uGapsOn * (1.0 - clear) * 0.6;
+    col += (tint * grains + mix(uDustA, uStarCol, 0.48) * wakeLight * 0.78) * transmission * uBright * fade * uGapsOn;
+  }
+
   // Central T-Tauri protostar with warm dusty glow & crisp diffraction glints.
   if (tStar > 0.0) {
     float trS = TStar < 0.0 ? T : TStar;
     vec3 off = ro + rd * tStar;
     float d2 = dot(off, off);
     float px = tStar * uFootprint;
-    float rCore = max(0.048, 1.6 * px);
+    float rCore = max(0.034, 1.6 * px);
     float core = exp(-d2 / (rCore * rCore)) * 2.8;
-    float halo = (0.012 / (d2 + 0.012) - 0.012 / (uR * uR + 0.012)) * 0.42 * step(d2, uR * uR);
+    float halo = (0.012 / (d2 + 0.012) - 0.012 / (uR * uR + 0.012)) * 0.26 * step(d2, uR * uR);
     float u = dot(off, uRight);
     float v = dot(off, uUp);
     float sw = max(px * 0.9, 0.0022);
