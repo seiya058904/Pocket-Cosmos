@@ -194,3 +194,5 @@ Pocket Cosmos 已完成五大家族（23 个原型）、完整流程、音频、
 S0 npm ci 通过。base 为 4049 起的盲排 28 类（low museum，t=24），old 为 high 近照对照（close 参数无效，近景用 zoom），before 为 perf-lab 1280×720 jovian,icegiant,ocean 默认 7。保留 23 旧样本及地形指纹，新增 280 规格摘要。问题为风暴核平涂、冰巨星纬向重复、海岸泡沫在远处欠采样、飞行最小步长及锚点每帧重建且仅显示泛称。优先比较风暴局部流线与原版，再做水深驱动的岸带。下一步 node scripts/qa/shoot-lab.mjs --blind。
 
 S1 接 03dc343。near0/near1 同视角核对 4074、4058，导数起伏造成条纹，按像素变化衰减。放宽首版过细的凝结线，storm 复验。沿用原风暴位置、旋向和漂移，未改生成。下一步 npm run typecheck 后复查海岸与快速返回。
+
+S2 接 0f16f4c。near2 复验高画质水深浅滩、浪峰，typecheck 通过。baseline 复现馆内起飞第一段 Esc 失效。下一步 node scripts/qa/flight.mjs。

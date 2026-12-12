@@ -67,6 +67,8 @@ void main() {
   if (depth < -0.004) discard;
 #endif
   float dz = max(depth, 0.0);
+  float depthSpan = fwidth(depth);
+  float footprint = length(fwidth(dir));
   vec3 P = toPlanetUnits(vWorldPos);
   vec3 camP = toPlanetUnits(cameraPosition);
   vec3 up = normalize(vWorldPos - uPlanetCenter);
@@ -180,6 +182,14 @@ void main() {
       float bands = smoothstep(0.05, 0.43, flow) * smoothstep(0.12, 0.48, dz);
       water = mix(water, mix(uDeep, uShallow, 0.63), bands * uOpenOceanFlow * 0.78);
     }
+#ifndef FLAT_SHADED
+    // Sand banks follow submerged contours of this mesh. Let individual
+    // ridges merge into a turquoise shelf when they fall below a pixel.
+    float shelf = smoothstep(0.004, 0.034, dz) * (1.0 - smoothstep(0.045, 0.155, dz));
+    float bank = sin(dz * 114.0 + 1.2 * sin(dot(dir, vec3(21.0, -9.0, 13.0)) + uSeedOffset.x));
+    float shoal = shelf * (0.30 + 0.16 * bank * (1.0 - smoothstep(0.009, 0.038, depthSpan)));
+    water = mix(water, uShallow * vec3(0.74, 1.26, 1.15), shoal);
+#endif
     col = water * (sunLight * (0.3 + 0.7 * NdotL) + ambient + skyLight(up, up, sunDot) * 0.5);
 
     // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; warm twilight near terminator.
@@ -208,10 +218,16 @@ void main() {
     if (uFoam > 0.001) {
       float zone = 1.0 - smoothstep(0.0, 0.02, dz);
       if (zone > 0.0) {
-        float fn = snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0));
-        float bands = sin(dz * 260.0 - uTime * 1.8 + fn * 2.2) * 0.5 + 0.5;
+        float resolved = 1.0 - smoothstep(0.003, 0.013, footprint);
+        float fn = snoise(dir * 140.0 + vec3(0.0, uTime * 0.25, 0.0)) * resolved;
+        float bands = sin(dz * 260.0 + uTime * 1.8 + fn * 2.2) * 0.5 + 0.5;
         float lace = smoothstep(0.64, 0.96, bands * zone + fn * 0.2) * zone;
         float waterline = 1.0 - smoothstep(0.0, 0.008, dz);
+        // A crest travels toward decreasing depth. Its broken edge is
+        // resolved in flight, averaged at museum scale.
+        float crest = 0.5 + 0.5 * cos(dz * 460.0 + uTime * 2.1 + fn * 2.6);
+        lace = mix(0.16 * zone, max(lace, smoothstep(0.76, 1.0, crest) * zone),
+          resolved * (1.0 - smoothstep(0.002, 0.009, depthSpan)));
         float foam = max(lace * 0.72, waterline * (0.46 + 0.24 * fn)) * uFoam;
         vec3 foamColor = vec3(0.85, 0.91, 0.93) * (sunLight * (0.4 + 0.6 * NdotL) + ambient);
         col = mix(col, foamColor, foam);
