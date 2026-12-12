@@ -255,6 +255,8 @@ export class SurfaceFlight implements ExploreSession {
   }
 
   setViewMode(mode: ExploreViewMode): void {
+    // Never interpolate from a stale chase position on the other hemisphere.
+    if (mode !== this.viewMode) this.camSettled = false;
     this.viewMode = mode;
     this.telemetry.viewMode = mode;
     this.craft.setVisible(mode === 'chase');
@@ -293,7 +295,7 @@ export class SurfaceFlight implements ExploreSession {
     viewportH: number,
   ): void {
     if (this.disposed) return;
-    const clampedDt = Math.min(Math.max(dt, 1 / 240), 0.1);
+    const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0;
     const activeFlight = this.diveBlend > 0.35;
 
     // Sub-step spherical flight physics at <= 1/60s for rock-solid spring stability at any framerate.
@@ -331,7 +333,7 @@ export class SurfaceFlight implements ExploreSession {
     this.applyCamera(clampedDt, input, camera, viewportW, viewportH);
 
     // Refresh telemetry (reused object, zero allocations).
-    const g = this.sampler.sample(this.dir.x, this.dir.y, this.dir.z, this.sampleOut);
+    const g = this.sampleOut; // Last physics substep, camera uses a separate sample.
     const altUnits = Math.max(0, this.radius - g.radius);
     const altRange = Math.max(1e-4, (this.tuning.maxAltMul - this.tuning.minAltMul) * this.unit);
     this.telemetry.altitudeKm = Math.max(1, Math.round(altUnits * this.bodyRadiusKm * 0.28));
@@ -416,8 +418,8 @@ export class SurfaceFlight implements ExploreSession {
       this.radius = hardFloor;
       if (this.radialVel < 0) this.radialVel = 0;
     }
-    if (this.radius > maxRadius) {
-      this.radius = maxRadius;
+    if (this.radius > Math.max(maxRadius, hardFloor)) {
+      this.radius = Math.max(maxRadius, hardFloor);
       if (this.radialVel > 0) this.radialVel = 0;
     }
 
@@ -509,6 +511,9 @@ export class SurfaceFlight implements ExploreSession {
     if (this.viewMode === 'cockpit') {
       // Unobstructed aerial cinematography ahead of nose.
       _camPosL.copy(this.dir).multiplyScalar(this.radius + u * 0.25).addScaledVector(this.fwd, u * 0.65);
+      const nose = _v2.copy(_camPosL).normalize();
+      const floor = this.sampler.sample(nose.x, nose.y, nose.z, this.camSample).ceilingRadius;
+      _camPosL.setLength(Math.max(_camPosL.length(), floor + u * 0.35));
       const lookPitch = -0.14 + input.lookPitch * 0.35;
       _camTargetL
         .copy(_camPosL)
@@ -527,7 +532,7 @@ export class SurfaceFlight implements ExploreSession {
 
       // Ensure chase camera NEVER clips into mountains or tall structures behind the craft.
       const camGround = this.sampler.sample(camDir.x, camDir.y, camDir.z, this.camSample);
-      const minCamR = camGround.radius + u * 0.65;
+      const minCamR = camGround.ceilingRadius + u * 0.65;
       if (camR < minCamR) camR = minCamR;
 
       const wantPos = _v3.copy(camDir).multiplyScalar(camR);
@@ -541,8 +546,8 @@ export class SurfaceFlight implements ExploreSession {
         const rLen = this.camPosSmooth.length();
         const smDir = _v4.copy(this.camPosSmooth).divideScalar(Math.max(rLen, 1e-4));
         const gSm = this.sampler.sample(smDir.x, smDir.y, smDir.z, this.camSample);
-        if (rLen < gSm.radius + u * 0.55) {
-          this.camPosSmooth.copy(smDir).multiplyScalar(gSm.radius + u * 0.55);
+        if (rLen < gSm.ceilingRadius + u * 0.55) {
+          this.camPosSmooth.copy(smDir).multiplyScalar(gSm.ceilingRadius + u * 0.55);
         }
       }
       _camPosL.copy(this.camPosSmooth);

@@ -1234,6 +1234,7 @@ export class Flow {
       hero.appraisal?.radiusKm ?? 60000,
       this.stage.sunDir,
       (dir) => this.stage.setSunDirection(dir),
+      hero.appraisal?.traits,
     );
   }
 
@@ -1555,7 +1556,11 @@ export class Flow {
     }, { passive: false });
     window.addEventListener('keydown', (e) => {
       if (this.ui.modalOpen || e.defaultPrevented || e.target instanceof HTMLInputElement) return;
-      if (this.state === 'explore') return;
+      if (this.state === 'explore') {
+        // Escape also works before the flight HUD binds the controls.
+        if (this.exploreDiving && e.key === 'Escape') this.exitExplore();
+        return;
+      }
       if (this.state === 'museum') {
         if (e.key === 'ArrowLeft') this.museumStep(-1);
         if (e.key === 'ArrowRight') this.museumStep(1);

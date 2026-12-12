@@ -196,3 +196,5 @@ S0 npm ci 通过。base 为 4049 起的盲排 28 类（low museum，t=24），ol
 S1 接 03dc343。near0/near1 同视角核对 4074、4058，导数起伏造成条纹，按像素变化衰减。放宽首版过细的凝结线，storm 复验。沿用原风暴位置、旋向和漂移，未改生成。下一步 npm run typecheck 后复查海岸与快速返回。
 
 S2 接 0f16f4c。near2 复验高画质水深浅滩、浪峰，typecheck 通过。baseline 复现馆内起飞第一段 Esc 失效。下一步 node scripts/qa/flight.mjs。
+
+S3 接 d7f6a56。flight1 主种子 28/25 完成鉴定起飞、俯冲加速、失焦、舱外纯净、返回收藏、馆内起飞立即 Esc，compare.png 见风暴入镜。首次脚本误以为收藏后回观星台，已修正。下一步 node scripts/qa/flight.mjs --profile phone。

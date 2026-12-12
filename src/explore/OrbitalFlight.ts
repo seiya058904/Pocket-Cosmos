@@ -61,7 +61,7 @@ export interface OrbitalEnvelope {
 export function orbitalEnvelopeFor(spec: BodySpec, extent: number): OrbitalEnvelope {
   const e = Math.max(1, extent);
   const arch = spec.archetype;
-  const hasRings = spec.traits.includes('rings') || spec.traits.includes('halo') || spec.traits.includes('ring_debris');
+  const hasRings = spec.traits.includes('grandrings') || spec.traits.includes('rings') || spec.traits.includes('halo') || spec.traits.includes('ring_debris');
 
   if (spec.family === 'giant') {
     const minR = Math.max(1.26, hasRings ? 1.32 : 1.24);
@@ -193,6 +193,9 @@ export class OrbitalFlight implements ExploreSession {
   private readonly unit: number;
   private readonly bodyRadiusKm: number;
   private readonly originalSun = new THREE.Vector3();
+  private readonly planeNormal = new THREE.Vector3(0, 1, 0);
+  private ringEdge: number;
+  private nextObservation = 0;
   private readonly anchorDir = new THREE.Vector3();
 
   // Orbital trajectory state in world space around body center (ORIGIN).
@@ -233,6 +236,7 @@ export class OrbitalFlight implements ExploreSession {
     radiusKm: number,
     initialSunWorld: THREE.Vector3,
     private readonly setSun: (dir: THREE.Vector3) => void,
+    private readonly traits: readonly { id: string; name: string }[] = [],
   ) {
     this.originalSun.copy(initialSunWorld).normalize();
     this.bodyRadiusKm = Math.max(5000, radiusKm || 60000);
@@ -246,6 +250,30 @@ export class OrbitalFlight implements ExploreSession {
     this.dir.set(Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)).normalize();
     this.fwd.set(Math.cos(lon), 0.14, -Math.sin(lon));
     this.fwd.addScaledVector(this.dir, -this.fwd.dot(this.dir)).normalize();
+    this.ringEdge = body.extent;
+    const giant = spec.render.giant as import('../bodies/giant/params').GiantRender | undefined;
+    if (giant?.rings) {
+      this.ringEdge = giant.rings.outer;
+      this.planeNormal.applyEuler(new THREE.Euler(
+        THREE.MathUtils.degToRad(giant.tilt), THREE.MathUtils.degToRad(giant.tiltAz), 0, 'YXZ',
+      ));
+    }
+
+    // Approach a real moving feature along a tangent, leaving the pilot
+    // full control from launch. Keep ringed approaches on the visible side.
+    const anchors = body.anchors();
+    const focus = anchors.find(a => a.trait && ['greatspot', 'stormeye', 'darkspot', 'companion', 'jets'].includes(a.trait))
+      ?? anchors.find(a => a.trait && this.traits.some(t => t.id === a.trait));
+    if (focus) {
+      this.anchorDir.fromArray(focus.position).transformDirection(body.root.matrixWorld);
+      if (this.anchorDir.lengthSq() > 0.99) {
+        this.dir.copy(this.anchorDir);
+        this.fwd.crossVectors(this.planeNormal, this.dir);
+        if (this.fwd.lengthSq() < 0.01) this.fwd.crossVectors(_v1.set(1, 0, 0), this.dir);
+        this.fwd.normalize();
+        advanceGreatCircle(this.dir, this.fwd, -0.74);
+      }
+    }
     this.camHeading.copy(this.fwd);
 
     this.radius = this.env.startR;
@@ -281,6 +309,8 @@ export class OrbitalFlight implements ExploreSession {
   }
 
   setViewMode(mode: ExploreViewMode): void {
+    // Never interpolate from a stale chase position on the other hemisphere.
+    if (mode !== this.viewMode) this.camSettled = false;
     this.viewMode = mode;
     this.telemetry.viewMode = mode;
     this.craft.setVisible(mode === 'chase');
@@ -316,7 +346,7 @@ export class OrbitalFlight implements ExploreSession {
     viewportH: number,
   ): void {
     if (this.disposed) return;
-    const clampedDt = Math.min(Math.max(dt, 1 / 240), 0.1);
+    const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0;
     const activeFlight = this.diveBlend > 0.35;
 
     const steps = Math.max(1, Math.ceil(clampedDt / (1 / 60)));
@@ -352,7 +382,11 @@ export class OrbitalFlight implements ExploreSession {
     const maxSpeed = this.env.cruiseSpeed * 1.9;
     this.telemetry.speedNorm = THREE.MathUtils.clamp(this.speed / Math.max(maxSpeed, 1e-4), 0, 1);
     this.telemetry.boost = this.boostSmooth;
-    this.telemetry.nearestLandmark = this.nearestAnchorLabel();
+    this.nextObservation -= clampedDt;
+    if (this.nextObservation <= 0) {
+      this.telemetry.nearestLandmark = this.nearestAnchorLabel();
+      this.nextObservation = 0.08;
+    }
 
     this.audioOut.speed = this.telemetry.speedNorm;
     this.audioOut.boost = this.boostSmooth;
@@ -394,9 +428,10 @@ export class OrbitalFlight implements ExploreSession {
 
     // Soft equatorial guard for ringed/disc bodies when inside outer disc radius so craft glides gracefully past the plane.
     let safeMinR = this.env.minR;
-    if (this.env.equatorialGuard > 0 && Math.abs(this.dir.y) < this.env.equatorialGuard) {
-      const planeNear = 1 - Math.abs(this.dir.y) / this.env.equatorialGuard;
-      safeMinR = Math.max(safeMinR, this.body.extent * (0.94 + 0.14 * planeNear));
+    if (this.env.equatorialGuard > 0) {
+      const latitude = Math.abs(this.dir.dot(this.planeNormal));
+      const lift = 1 - THREE.MathUtils.smoothstep(latitude, this.env.equatorialGuard * 0.35, this.env.equatorialGuard * 1.6);
+      safeMinR += Math.max(0, this.ringEdge * 1.08 - safeMinR) * lift;
     }
 
     const wantR = Math.max(safeMinR, this.targetRadius);
@@ -585,11 +620,11 @@ export class OrbitalFlight implements ExploreSession {
       const a = anchors[i];
       this.anchorDir.fromArray(a.position);
       if (this.anchorDir.lengthSq() < 1e-6) continue;
-      this.anchorDir.normalize();
+      this.anchorDir.transformDirection(this.body.root.matrixWorld);
       const d = this.dir.dot(this.anchorDir);
       if (d > bestDot) {
         bestDot = d;
-        bestLabel = TOPIC_LABELS[a.topic] ?? null;
+        bestLabel = this.traits.find(t => t.id === a.trait)?.name ?? TOPIC_LABELS[a.topic] ?? null;
       }
     }
     return bestLabel;
