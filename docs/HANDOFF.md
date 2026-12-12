@@ -225,3 +225,5 @@ S6b 接 0966fb4。依据 Game.openBlocker 纠正已有高阶舱按钮，零探�
 - 接 6eb930b。12 件馆藏从第 5 件正常返回观星台再进馆，原先有 3 张旧铭牌压住新标本。跳出展示范围时最后投影一次以撤走旧牌，reentryTest.png、reentryAfter.log 和 fixedLabelsLoss.json 验证按键、重进、低画质丢失恢复再升高均正常。下一步总测后按 main 流程发布。
 
 - 接 1586e5f。边界种子 4294967295 暴露双星共用脉冲星雾环，另有流束过曝。保留原有环的存在性、半径、双星轨道与热点，用两星轨道及色温驱动潮弧和明暗，改成有收束的物质流。均匀编织稿过于规整，淘汰。braid2/、tideMovie.mp4、tideSweep/ 的 13 种子 × 5 等级 × 3 揭示点通过，typecheck 通过。下一步终包测试、补拍玻璃球与双星飞行、同步 main。
+
+- 终审接 5eae862（V3 最终程序）。本节所在文档提交为交付 HEAD，可用 `git log -1 --format=%H -- docs/HANDOFF.md` 定位。`evidence.local/v3/index.html` 为同条件对照和 7 段录像，V2/V3-{37,82391}.png 为两组接触表，measures.html 为性能与边界，acceptance.log 汇总末轮。RX 7900 XT、DPR 1，3840×2160 近景黄矮星 / 星云 / 双星 GPU 中位分别 2.48 / 5.26 / 2.03 ms。单次实验室 12 件阵列首绘 2872 → 3284 ms，真实玻璃球 1280×720 暖机 450 帧同步中位均为 1.2 ms。真机及 Safari 未测。终包测试 TS、66 项（含原 280 规格指纹、23 旧规格）、构建、finalMuseum.json、finalPair/、finalPWA/ 双版本通过。阶段性飞行、恢复、离线、两标签、手机模拟分别见 finalflight/、V3regress/、V3offline/、tabs/、phone/。发布走 main 自动 Pages，核对同 SHA 的 Actions 两个作业、revision.txt 和真实收藏重载；本地结果置于 delivery.json / live.json。
