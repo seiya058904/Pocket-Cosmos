@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { options, run } from './common.mjs';
+import { collectRejections, options, run } from './common.mjs';
 import { newGame, state, waitAppraisal, openButton, collectButton, snapshot, summarize } from './flow.mjs';
 
 const opts = options();
@@ -16,7 +16,8 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
       await import('../register-ts.mjs');
       const { newSave } = await import('../../src/save/schema.ts');
       const { exportSaveText } = await import('../../src/save/store.ts');
-      const backup = exportSaveText({ ...newSave(seed, 1, [3, 1, 1, 1], 0), discovered: 40, unlockedSeen: 3 });
+      const data = newSave(seed, 1, [3, 1, 1, 1], 0);
+      const backup = exportSaveText(opts.fixture === 'gift' ? data : { ...data, discovered: 40, unlockedSeen: 3 });
       assert.equal(await page.evaluate(text => window.__pc.game.importSave(text), backup), 'ok');
       await page.reload();
       await state(page, 'observatory');
@@ -27,16 +28,37 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     }
     await page.evaluate(() => {
       window.__long = [];
-      new PerformanceObserver(list => window.__long.push(...list.getEntries().map(x => x.duration)))
+      window.__events = {};
+      for (const [object, key] of [[window.__pc.stage, 'precompile'], [window.__pc.game, 'appraise']]) {
+        const fn = object[key];
+        object[key] = async function (...args) {
+          const start = performance.now();
+          try { return await fn.apply(this, args); }
+          finally { (window.__events[key] ??= []).push([start, performance.now() - start]); }
+        };
+      }
+      new PerformanceObserver(list => window.__long.push(...list.getEntries().map(x => [x.startTime, x.duration])))
         .observe({ type: 'longtask' });
     });
+    const stamp = name => page.evaluate(key => { window.__events[key] = performance.now(); }, name);
+    await stamp('open');
     await openButton(page).click();
+    await state(page, 'birth');
+    await page.waitForFunction(() => window.__pc.flow.hero?.view.root.visible === true);
+    await stamp('visible');
     await waitAppraisal(page);
     const { pending } = await snapshot(page);
+    if (opts.fixture === 'gift') {
+      const inventory = await page.evaluate(t => window.__pc.game.pods()[t], Number(opts.tier));
+      assert.equal(inventory.owned, 0);
+      assert.equal(inventory.unlocked, false);
+    }
+    await stamp('appraised');
     await shoot('appraisal');
     await page.locator('.explore-cta').click();
     await state(page, 'explore');
     await page.waitForFunction(() => window.__pc.flow.exploreDiving === false);
+    await stamp('chase');
     await shoot('chase');
     const costs = await page.evaluate(() => {
       const { stage, flow } = window.__pc;
@@ -83,6 +105,7 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     await page.keyboard.press('h');
     if (touch) await page.setViewportSize({ width: 844, height: 390 });
     await page.waitForTimeout(650);
+    await stamp('clean');
     await shoot('clean');
     const download = page.waitForEvent('download');
     await page.keyboard.press('p');
@@ -92,7 +115,8 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     const flight = await page.evaluate(() => window.__pc.flow.debugState().explore);
     assert.equal(flight.viewMode, 'cockpit');
     const longTasks = await page.evaluate(() => window.__long);
-    report.result.push({ seed, renderer, pending, flight, costs, longTasks, frames: summarize(trace) });
+    const events = await page.evaluate(() => window.__events);
+    report.result.push({ seed, renderer, pending, flight, costs, longTasks, events, frames: summarize(trace) });
     await page.keyboard.press('h');
     await page.keyboard.press('Escape');
     await waitAppraisal(page);
@@ -104,9 +128,10 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     await page.keyboard.press('Escape');
     await state(page, 'inspect');
     await page.waitForFunction(() => !window.__pc.flow.timeline);
-    await page.locator('.label .actions').getByRole('button', { name: '放回', exact: true }).click();
+    await page.locator('.label').getByRole('button', { name: '放回', exact: true }).click();
     await state(page, 'museum');
     assert.equal((await snapshot(page)).count, 1);
+    await collectRejections(page, report.issues);
     await context.close();
   }
 });

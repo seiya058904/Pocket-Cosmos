@@ -133,6 +133,8 @@ Your collection lives in an observatory of glass orbs and brass stands. Move thr
 
 **Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or from your museum — skimming low over coastlines, villages, ridges, and cloud decks on terrestrial worlds, or banking past planetary rings, Dyson shells, and relativistic horizons across all 28 archetypes.
 
+Follow the small direction arrows beside a landmark name. Hold **Space** or **缓行** to slow down and tilt the view toward the surface. Look for moving spiral arms around a storm eye or the shallow banks tracing an island’s coast.
+
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
     <img src="docs/media/explore-flight.webp" width="100%" alt="In-game flight reel: low-altitude terrestrial cruise, ringed gas giant close orbit, and black hole event-horizon recon." />

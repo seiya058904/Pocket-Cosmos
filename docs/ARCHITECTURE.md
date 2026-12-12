@@ -132,7 +132,7 @@ Exploration adapts across all 28 archetypes / 5 families using two flight contro
 contrails) and `ExploreInput.ts` (keyboard, mouse, floating touch thumbstick, and gamepad):
 
 - **Terrestrial surface flight (`SurfaceFlight.ts`, `SurfaceSampler.ts`)**: great-circle spherical
-  physics (`advanceGreatCircle`) with 4-point terrain lookahead, a `6×24×24` cube-map prop ceiling
+  physics (`advanceGreatCircle`) with one ground and three forward samples, a `6×24×24` cube-map prop ceiling
   grid, landmark spawn/proximity callouts, chase/cockpit cameras, log-space orbital dive, and
   `昼光/晨昏` lighting toggle. `Flow` tracks `exploreDiveProgress` so mid-dive `Esc` cancellation
   reverses cleanly back to orbit.
@@ -141,6 +141,13 @@ contrails) and `ExploreInput.ts` (keyboard, mouse, floating touch thumbstick, an
   guards, geometrically invariant `limbDip` chase/cockpit framing, `BodyView.anchors()` proximity
   callouts, astronomical distance units (`km` / `万 km` / `AU` / `ly`), and a `lightSupported`
   guard that disables key-light toggling on self-luminous bodies.
+
+Flight uses `cameraArc.ts` to carry the starting orientation along the position arc before
+interpolating the remaining local turn. `BodyView.orbitalPlane()` supplies the rendered disc
+normal at entry. The HUD reports ship-relative bearings from actual terrain landmarks and
+moving appraisal anchors. Three.js batches fixed skiff parts by material while the rotating
+gimbal remains separate. The sightlines, advected eyewalls and submerged banks depend on
+the existing specimen data and never enter its serialized specification.
 
 ## Verifying visual work (lab)
 

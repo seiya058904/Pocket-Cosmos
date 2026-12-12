@@ -608,7 +608,7 @@ export class UI {
     this.tierName.textContent = p.name;
     this.tierDesc.textContent = p.desc;
     this.tierDots.replaceChildren(
-      ...this.pods.map((q, i) => h('span', { class: `${i === this.selectedTier ? 'on' : ''} ${q.unlocked ? '' : 'locked'}` })),
+      ...this.pods.map((q, i) => h('span', { class: `${i === this.selectedTier ? 'on' : ''} ${q.unlocked || q.owned > 0 ? '' : 'locked'}` })),
     );
     // The button keeps its place for every tier (locked reads 未解锁), so nothing jumps.
     this.openBtn.replaceChildren();
@@ -618,7 +618,8 @@ export class UI {
       this.lockNote.textContent = '有待处置的天体';
       return;
     }
-    if (!p.unlocked) {
+    // Ownership permits opening a gift before purchases unlock (Game.openBlocker).
+    if (!p.unlocked && p.owned <= 0) {
       this.openBtn.append(h('span', { text: '未解锁' }));
       this.openBtn.disabled = true;
       this.lockNote.textContent = p.lockNote;
