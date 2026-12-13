@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runTerrainJob } from '../src/bodies/terrestrial/terrainWorker';
 import { buildBarren, buildOcean } from '../src/bodies/terrestrial/worlds';
 import { bakeHeightField, generateTerrain } from '../src/planet/generator';
+import { attachSurfaceIndex, sampleSurface, surfaceIndex } from '../src/planet/props';
 import { decodeParams, encodeParams } from '../src/planet/share';
 import { sanitizeParams, shapeParamsOf, type PlanetParams } from '../src/planet/params';
 
@@ -87,4 +88,24 @@ test('the worker transfers each cube face only for smooth rendered terrain', () 
   for (const face of field.faces) assert.ok(buffers.includes(face.buffer));
   const flat = runTerrainJob({ ...job, shape: { ...shape, lowPoly: true } }, []);
   assert.equal(flat.terrain?.heightField, undefined);
+});
+
+test('flight reuses transferred hero triangles with bit-identical surface hits', () => {
+  const params = planetFrom(buildOcean);
+  const transfer: Transferable[] = [];
+  const job = { id: 1, shape: shapeParamsOf(params, 24), terrain: true, moons: false, preview: false, frequency: 24,
+    props: { params, maxInstances: 50, flight: true } };
+  const result = runTerrainJob(job, transfer);
+  const mesh = result.terrain!.mesh;
+  const expected = { radius: 0, height: 0, nx: 0, ny: 0, nz: 0 };
+  assert.ok(sampleSurface(mesh, 1, 0.2, 0.3, expected));
+  const copy = structuredClone(result, { transfer });
+  assert.equal(result.flightIndex!.items.byteLength, 0);
+  const received = copy.terrain!.mesh;
+  attachSurfaceIndex(received, copy.flightIndex!);
+  assert.equal(surfaceIndex(received).items, copy.flightIndex!.items);
+  const actual = { ...expected, radius: 0 };
+  assert.ok(sampleSurface(received, 1, 0.2, 0.3, actual));
+  assert.deepEqual(actual, expected);
+  assert.equal(runTerrainJob({ ...job, props: { ...job.props, flight: false } }, []).flightIndex, undefined);
 });

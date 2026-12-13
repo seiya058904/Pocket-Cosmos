@@ -1,7 +1,7 @@
 import type { MeshData, MoonResult, TerrainResult } from '../../planet/generator';
 import type { Landmarks } from '../../planet/landmarks';
 import type { ShapeParams } from '../../planet/params';
-import { PROP_VARIANTS, type PropPlacement, type PropSet } from '../../planet/props';
+import { attachSurfaceIndex, PROP_VARIANTS, type PropPlacement, type PropSet } from '../../planet/props';
 import type { TerrainJob, TerrainJobResult } from './terrainWorker';
 
 export interface TerrainRequest {
@@ -172,7 +172,10 @@ export class TerrainService {
   private complete(item: Pending, res: TerrainJobResult): void {
     if (item.token?.cancelled) item.reject(new Error('cancelled'));
     else if (!res.ok) item.reject(new Error(res.error ?? 'terrain generation failed'));
-    else item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
+    else {
+      if (res.flightIndex && res.terrain) attachSurfaceIndex(res.terrain.mesh, res.flightIndex);
+      item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
+    }
   }
 
   private onResult(w: Worker, res: TerrainJobResult): void {

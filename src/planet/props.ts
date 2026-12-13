@@ -160,6 +160,12 @@ const FACES: ReadonlyArray<readonly [axis: number, sign: number, u: number, v: n
   [2, -1, 0, 1],
 ];
 
+export interface SurfaceIndex {
+  n: number;
+  start: Uint32Array;
+  items: Uint32Array;
+}
+
 /**
  * Finds the mesh triangle hit by a ray from the planet centre. Triangles are bucketed on a
  * cube-map grid; a triangle goes into every face whose hemisphere holds all its vertices,
@@ -178,8 +184,18 @@ class TriangleLocator {
   wb = 0;
   wc = 0;
 
-  constructor(m: SurfaceMesh) {
+  index(): SurfaceIndex {
+    return { n: this.n, start: this.start, items: this.items };
+  }
+
+  constructor(m: SurfaceMesh, index?: SurfaceIndex) {
     this.m = m;
+    if (index) {
+      this.n = index.n;
+      this.start = index.start;
+      this.items = index.items;
+      return;
+    }
     const T = triangleCount(m);
     const n = (this.n = Math.max(2, Math.min(160, Math.round(Math.sqrt(T / 30)))));
     const cells = 6 * n * n;
@@ -293,6 +309,20 @@ function locatorFor(m: SurfaceMesh): TriangleLocator {
     locators.set(m.positions, loc);
   }
   return loc;
+}
+
+// Transfer the worker's existing acceleration grid with the hero mesh.
+// Rebuilding both passes on the main thread stalls the first flight.
+export function surfaceIndex(mesh: SurfaceMesh): SurfaceIndex {
+  return locatorFor(mesh).index();
+}
+
+export function attachSurfaceIndex(mesh: SurfaceMesh, index: SurfaceIndex): void {
+  const { n, start, items } = index;
+  if (Number.isInteger(n) && n >= 2 && n <= 160 && start instanceof Uint32Array
+    && start.length === 6 * n * n + 1 && items instanceof Uint32Array && items.length === start[start.length - 1]) {
+    locators.set(mesh.positions, new TriangleLocator(mesh, index));
+  }
 }
 
 /** Where a ray from the planet centre meets the terrain mesh. */

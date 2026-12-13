@@ -115,6 +115,7 @@ const family: FamilyModule = {
     return new TerrestrialView(planet, {
       quality: hero ? opts.quality : 'low',
       shadows: hero,
+      flight: hero,
       priority: hero ? 10 : 0,
       frequency: hero ? undefined : 36,
       maxProps: hero ? undefined : 900,

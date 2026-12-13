@@ -20,6 +20,7 @@ export interface TerrestrialOptions {
   /** Trait ids of this body (to pin trait anchors). */
   traits?: readonly string[];
   heightFieldSize?: HeightFieldSize;
+  flight?: boolean;
 }
 
 /** The stage's renderer, once a hero has drawn (lets museum views warm up their shaders too). */
@@ -83,7 +84,7 @@ export class TerrestrialView implements BodyView {
     this.planet = new PlanetView(defines);
     this.root = this.planet.root;
     this.planet.applyParams(this.params);
-    this.ready = this.build(quality.maxFrequency, opts.maxProps ?? quality.maxProps, opts.priority ?? 0, opts.frequency, opts.heightFieldSize);
+    this.ready = this.build(quality.maxFrequency, opts.maxProps ?? quality.maxProps, opts.priority ?? 0, opts.frequency, opts.heightFieldSize, opts.flight);
   }
 
   get extent(): number {
@@ -92,14 +93,14 @@ export class TerrestrialView implements BodyView {
     return Math.max(this.planet.atmosphereRadius, 1 + p.cloudAltitude + 0.05, rings, this.planet.orbitalRingRadius + 0.08);
   }
 
-  private async build(maxFrequency: number, maxProps: number, priority: number, frequency?: number, heightFieldSize?: HeightFieldSize): Promise<void> {
+  private async build(maxFrequency: number, maxProps: number, priority: number, frequency?: number, heightFieldSize?: HeightFieldSize, flight?: boolean): Promise<void> {
     const shape = shapeParamsOf(this.params, maxFrequency);
     const res = await terrainService().generate(shape, {
       terrain: true,
       moons: true,
       priority,
       frequency,
-      props: { params: this.params, maxInstances: maxProps, heightFieldSize },
+      props: { params: this.params, maxInstances: maxProps, heightFieldSize, flight },
       token: this.token,
     });
     if (this.disposed || !res.terrain) return;

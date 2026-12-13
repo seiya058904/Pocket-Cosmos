@@ -8,7 +8,7 @@
 import { bakeHeightField, generateMoons, generateTerrain, type HeightFieldSize, type MeshData, type MoonResult, type TerrainResult } from '../../planet/generator';
 import { findLandmarks, type Landmarks } from '../../planet/landmarks';
 import { effectiveHeightScale, type PlanetParams, type ShapeParams } from '../../planet/params';
-import { placeProps, type PropPlacement } from '../../planet/props';
+import { placeProps, surfaceIndex, type PropPlacement, type SurfaceIndex } from '../../planet/props';
 
 export interface TerrainJob {
   id: number;
@@ -19,7 +19,7 @@ export interface TerrainJob {
   /** Fixed icosphere frequency (ignores detail/quality), e.g. for appraisal measurements. */
   frequency?: number;
   /** Place surface props on the new mesh with these parameters and instance budget. */
-  props?: { params: PlanetParams; maxInstances: number; heightFieldSize?: HeightFieldSize };
+  props?: { params: PlanetParams; maxInstances: number; heightFieldSize?: HeightFieldSize; flight?: boolean };
 }
 
 export interface TerrainJobResult {
@@ -31,6 +31,7 @@ export interface TerrainJobResult {
   moons?: MoonResult[];
   props?: PropPlacement;
   landmarks?: Landmarks;
+  flightIndex?: SurfaceIndex;
 }
 
 interface WorkerScope {
@@ -52,6 +53,10 @@ export function runTerrainJob(job: TerrainJob, transfer: Transferable[] | null):
     if (job.props) {
       const mesh = res.terrain.mesh;
       res.props = placeProps(mesh, job.props.params, job.props.maxInstances);
+      if (job.props.flight && transfer) {
+        res.flightIndex = surfaceIndex(mesh);
+        transfer.push(res.flightIndex.start.buffer, res.flightIndex.items.buffer);
+      }
       res.landmarks = findLandmarks(mesh, res.props, job.props.params, effectiveHeightScale(job.shape));
     }
     if (transfer) transferMesh(res.terrain.mesh, transfer);
