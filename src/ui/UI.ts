@@ -174,12 +174,12 @@ export class UI {
   private readonly picker: HTMLElement;
   private readonly tierName: HTMLElement;
   private readonly tierDesc: HTMLElement;
-  private readonly tierDots: HTMLElement;
+  private readonly tierStrip: HTMLElement;
   private readonly openBtn: HTMLButtonElement;
   private readonly lockNote: HTMLElement;
-  private readonly cornerLeft: HTMLElement;
+  private readonly libraryNav: HTMLElement;
   private readonly museumCount: HTMLElement;
-  private readonly cornerRight: HTMLElement;
+  private readonly discoveries: HTMLElement;
   private pods: PodTierView[] = [];
   private selectedTier = 0;
 
@@ -188,7 +188,10 @@ export class UI {
   private readonly skip: HTMLButtonElement;
   private readonly label: HTMLElement;
   private readonly pinsLayer: HTMLElement;
-  private readonly pins = new Map<string, { el: HTMLElement; width: number; height: number }>();
+  private readonly exhibit = h('div', { class: 'exhibit' }, h('div', { class: 'details' }));
+  private pinRight = 0;
+  private pinBottom = 0;
+  private readonly pins = new Map<string, { el: HTMLElement; width: number; height: number; x: number; y: number }>();
   /** Pin widths, measured once when a pin is created (placing them must not force layout). */
   private dials: Dial[] = [];
   private labelParts: { items: HTMLElement[]; seal: HTMLElement; amount: HTMLElement; view: AppraisalView } | null = null;
@@ -213,6 +216,8 @@ export class UI {
   // explore HUD & pure view
   private readonly cancelFlight: HTMLButtonElement;
   private readonly exploreHud: HTMLElement;
+  private readonly helpButton: HTMLButtonElement;
+  private readonly flightHelp: HTMLElement;
   private readonly exploreTitle: HTMLElement;
   private readonly exploreBadge: HTMLElement;
   private readonly exploreLandmark: HTMLElement;
@@ -248,30 +253,39 @@ export class UI {
     // --- observatory ---
     this.tierName = h('div', { class: 'tier-name', 'aria-live': 'polite' });
     this.tierDesc = h('div', { class: 'tier-desc' });
-    this.tierDots = h('div', { class: 'tier-dots', 'aria-hidden': 'true' });
+    this.tierStrip = h('div', { class: 'tier-strip', role: 'group', 'aria-label': '选择探索舱' });
     this.openBtn = h('button', { class: 'btn primary open-btn interactive', onclick: () => handlers.onOpenPod() });
-    this.lockNote = h('div', { class: 'lock-note' });
+    this.lockNote = h('span', { class: 'lock-note' });
     const prev = h('button', { class: 'icon-btn interactive', 'aria-label': '上一个探索舱', onclick: () => this.stepTier(-1) }, icon(ICONS.prev));
     const next = h('button', { class: 'icon-btn interactive', 'aria-label': '下一个探索舱', onclick: () => this.stepTier(1) }, icon(ICONS.next));
-    this.picker = h('section', { class: 'pod-picker region slide-down', 'aria-label': '探索舱' }, h('div', { class: 'tier-row' }, prev, this.tierName, next), this.tierDots, this.tierDesc, this.openBtn, this.lockNote);
+    this.picker = h('section', { class: 'pod-picker region slide-down', 'aria-label': '探索舱' }, this.tierName, this.tierDesc,
+      h('div', { class: 'tier-row' }, prev, this.tierStrip, next), this.openBtn);
+    this.picker.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      this.stepTier(e.key === 'ArrowLeft' ? -1 : 1);
+      this.tierStrip.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    });
     this.museumCount = h('span', { class: 'count', text: '0' });
-    this.cornerLeft = h(
+    this.libraryNav = h(
       'div',
-      { class: 'corner left region' },
-      h('button', { class: 'text-btn museum-link interactive', onclick: () => handlers.onMuseum() }, h('span', { text: '收藏馆' }), this.museumCount),
-      h('button', { class: 'text-btn interactive', text: '图鉴', 'aria-haspopup': 'dialog', onclick: () => handlers.onCodex() }),
+      { class: 'library-nav region' },
+      h('button', { class: 'text-btn museum-link interactive', onclick: () => handlers.onMuseum() }, icon(ICONS.museum), h('span', { text: '收藏馆' }), this.museumCount),
+      h('button', { class: 'text-btn atlas-link interactive', 'aria-haspopup': 'dialog', onclick: () => handlers.onCodex() }, icon(ICONS.atlas), h('span', { text: '图鉴' })),
     );
-    this.cornerRight = h('div', { class: 'corner right muted region' });
+    this.discoveries = h('div', { class: 'discoveries muted region' });
+    wordmark.after(this.libraryNav);
+    this.balanceEl.before(this.discoveries);
 
     // --- birth / appraisal ---
     this.titleCard = h('div', { class: 'title-card', 'aria-live': 'polite' });
     this.skip = h('button', { class: 'text-btn skip-hint interactive', text: '加速演出', onclick: () => handlers.onSkip() });
-    this.label = h('aside', { class: 'label interactive', 'aria-label': '鉴定' });
+    this.label = h('aside', { class: 'label', 'aria-label': '鉴定' }, this.exhibit);
     this.pinsLayer = h('div', { class: 'pins', 'aria-hidden': 'true' });
 
     // --- museum ---
     this.museumStats = h('div', { class: 'stats' });
-    this.museumFocus = h('span', { class: 'visually-hidden', role: 'status' });
+    this.museumFocus = h('span', { class: 'selection num', role: 'status' });
     const filters = h('div', { class: 'filters', role: 'group', 'aria-label': '筛选' });
     for (const [key, name] of MUSEUM_FILTERS) {
       const b = h('button', { class: 'text-btn interactive', 'aria-pressed': key === 'all' ? 'true' : 'false', text: name, onclick: () => this.setFilter(key, true) });
@@ -285,7 +299,6 @@ export class UI {
       h('span', { class: 'title', text: '收藏馆' }),
       this.museumStats,
       filters,
-      this.museumFocus,
     );
     this.plaquesLayer = h('div', { class: 'plaques', 'aria-hidden': 'true' });
     this.museumExploreBtn = h(
@@ -298,8 +311,9 @@ export class UI {
       'div',
       { class: 'museum-actions region slide-down' },
       h('button', { class: 'icon-btn interactive', 'aria-label': '上一件', onclick: () => handlers.onMuseumStep(-1) }, icon(ICONS.prev)),
-      h('button', { class: 'btn interactive', text: '取出鉴赏', onclick: () => handlers.onMuseumTakeOut() }),
+      h('button', { class: 'btn primary interactive', text: '取出鉴赏', onclick: () => handlers.onMuseumTakeOut() }),
       this.museumExploreBtn,
+      this.museumFocus,
       h('button', { class: 'icon-btn interactive', 'aria-label': '下一件', onclick: () => handlers.onMuseumStep(1) }, icon(ICONS.next)),
     );
     this.museumEmptyTitle = h('p');
@@ -335,6 +349,14 @@ export class UI {
       icon(ICONS.sun, 'btn-ico'),
       h('span', { text: '昼光' }),
     );
+    this.helpButton = h('button', {
+      class: 'icon-btn interactive', 'aria-expanded': 'false', 'aria-controls': 'flight-help',
+      'aria-label': '飞行操作', title: '飞行操作', onclick: () => this.showFlightHelp(!!this.flightHelp.hidden),
+    }, icon(ICONS.help));
+    this.flightHelp = h('div', { class: 'flight-help', id: 'flight-help', hidden: true },
+      h('span', { class: 'keyboard-guide', text: 'W / S 升降　A / D 转向　拖动环视' }),
+      h('span', { class: 'keyboard-guide', text: 'Shift 加速　空格缓行　Esc 返回' }),
+      h('span', { class: 'touch-guide', text: '在左侧滑动转向和升降，按住右侧按钮调速' }));
     const exploreTop = h(
       'header',
       { class: 'explore-top' },
@@ -342,13 +364,14 @@ export class UI {
         'div',
         { class: 'explore-left' },
         h('button', { class: 'text-btn back-link interactive', 'aria-label': '结束探索', onclick: () => handlers.onExploreExit() }, icon(ICONS.back), h('span', { text: '返回' })),
-        h('div', { class: 'explore-ident' }, this.exploreTitle, this.exploreBadge, this.exploreLandmark),
+        h('div', { class: 'explore-ident' }, this.exploreTitle, this.exploreBadge),
       ),
       h(
         'div',
         { class: 'explore-tools' },
         this.exploreViewBtn,
         this.exploreLightBtn,
+        this.helpButton,
         h('button', { class: 'icon-btn explore-tool-icon interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => handlers.onPhoto() }, icon(ICONS.camera)),
         h('button', { class: 'icon-btn explore-tool-icon interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => handlers.onTogglePureView() }, icon(ICONS.eye)),
       ),
@@ -363,9 +386,9 @@ export class UI {
         h('span', { class: 'tele-sep' }),
         h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '航速' }), h('span', { class: 'explore-speed' }, this.exploreSpeedFill)),
       ),
-      h('div', { class: 'explore-keys', text: 'WASD / 方向键 航向与高度　Shift 加速　Space 缓行　V 视角　L 光照　Esc 返回' }),
+      this.exploreLandmark,
     );
-    this.exploreHud = h('div', { class: 'explore-hud region' }, exploreTop, exploreBottom);
+    this.exploreHud = h('div', { class: 'explore-hud region' }, exploreTop, this.flightHelp, exploreBottom);
     this.pureRestoreBtn = h(
       'button',
       { class: 'icon-btn pure-restore interactive is-hidden', 'aria-label': '显示界面', title: '显示界面 (H)', onclick: () => handlers.onTogglePureView() },
@@ -393,8 +416,6 @@ export class UI {
       this.titleCard,
       this.top,
       this.picker,
-      this.cornerLeft,
-      this.cornerRight,
       this.label,
       this.museumBar,
       this.museumActions,
@@ -407,7 +428,7 @@ export class UI {
       this.skip,
       this.toasts,
     );
-    for (const el of [this.top, this.settingsBtn, this.picker, this.cornerLeft, this.cornerRight, this.label, this.pinsLayer, this.museumBar, this.plaquesLayer, this.museumActions, this.museumEmpty, this.exploreHud, this.skip]) {
+    for (const el of [this.top, this.settingsBtn, this.picker, this.libraryNav, this.discoveries, this.label, this.pinsLayer, this.museumBar, this.plaquesLayer, this.museumActions, this.museumEmpty, this.exploreHud, this.skip]) {
       this.setShown(el, false);
     }
     this.setMode('boot');
@@ -448,8 +469,8 @@ export class UI {
     this.setShown(this.top, mode !== 'boot' && mode !== 'museum' && mode !== 'explore' && mode !== 'approach' && mode !== 'returning');
     this.setShown(this.settingsBtn, !CINEMATIC.has(mode) && mode !== 'explore');
     this.setShown(this.picker, mode === 'observatory');
-    this.setShown(this.cornerLeft, mode === 'observatory');
-    this.setShown(this.cornerRight, mode === 'observatory');
+    this.setShown(this.libraryNav, mode === 'observatory');
+    this.setShown(this.discoveries, mode === 'observatory');
     this.setShown(this.label, mode === 'appraisal' || mode === 'inspect');
     this.setShown(this.pinsLayer, mode === 'appraisal' || mode === 'inspect');
     this.setShown(this.museumBar, mode === 'museum');
@@ -466,6 +487,7 @@ export class UI {
 
   setPureView(on: boolean): void {
     if (this.pureView === on) return;
+    if (on) this.closeFlightHelp();
     if (on) this.beforePure = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.pureView = on;
     this.syncInert();
@@ -499,7 +521,20 @@ export class UI {
     this.shutterTimer = window.setTimeout(() => this.shutterEl.classList.remove('is-flashing'), 140);
   }
 
+  closeFlightHelp(): boolean {
+    if (this.flightHelp.hidden) return false;
+    this.showFlightHelp(false);
+    return true;
+  }
+
+  private showFlightHelp(on: boolean): void {
+    this.helpButton.setAttribute('aria-expanded', String(on));
+    this.flightHelp.hidden = !on;
+    if (on) animateIn(this.flightHelp, { opacity: 0, transform: 'translateY(-5px)' }, 'quick');
+  }
+
   setExploreMeta(name: string, badge: string): void {
+    this.closeFlightHelp();
     this.exploreTitle.textContent = name;
     this.exploreBadge.textContent = badge;
   }
@@ -525,7 +560,7 @@ export class UI {
     this.exploreSpeedFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, t.speedNorm)).toFixed(3)})`;
     this.exploreSpeedFill.classList.toggle('is-boost', t.boost > 0.25);
     const lm = t.nearestLandmark ?? (t.overLava ? '熔岩海面' : t.overWater ? '海域上空' : '');
-    const lmText = lm ? `· ${lm}` : '';
+    const lmText = lm;
     if (this.exploreLandmark.textContent !== lmText) {
       this.exploreLandmark.textContent = lmText;
       this.exploreLandmark.classList.toggle('is-empty', !lm);
@@ -536,7 +571,7 @@ export class UI {
     const lightLabel = t.lightMode === 'follow' ? '昼光' : '晨昏';
     const lSpan = this.exploreLightBtn.querySelector('span');
     if (lSpan && lSpan.textContent !== lightLabel) lSpan.textContent = lightLabel;
-    this.exploreLightBtn.hidden = !t.lightSupported;
+    if (this.exploreLightBtn.hidden === t.lightSupported) this.exploreLightBtn.hidden = !t.lightSupported;
   }
 
   setMuseumExploreAvailable(available: boolean, label = '巡航'): void {
@@ -623,12 +658,13 @@ export class UI {
   private stepTier(dir: number): void {
     // Only on the observatory (a stray key during a sequence must not rebuild the pod).
     if (!this.pods.length || this.mode !== 'observatory' || this.retryPending) return;
+    if (!dir) return;
     this.selectedTier = (this.selectedTier + dir + this.pods.length) % this.pods.length;
     this.renderPod();
-    const from = { opacity: 0, transform: `translateX(${dir * 10}px)` };
+    const from = { opacity: 0, transform: `translateX(${Math.sign(dir) * 10}px)` };
     animateIn(this.tierName, from, 'base');
     animateIn(this.tierDesc, { opacity: 0 }, 'base');
-    this.handlers.onSelectTier(this.selectedTier, dir);
+    this.handlers.onSelectTier(this.selectedTier, Math.sign(dir));
   }
 
   private renderPod(): void {
@@ -636,34 +672,59 @@ export class UI {
     if (!p) return;
     this.tierName.textContent = p.name;
     this.tierDesc.textContent = p.desc;
-    this.tierDots.replaceChildren(
-      ...this.pods.map((q, i) => h('span', { class: `${i === this.selectedTier ? 'on' : ''} ${q.unlocked || q.owned > 0 ? '' : 'locked'}` })),
-    );
+    for (const [i, tier] of this.pods.entries()) {
+      let b = this.tierStrip.children[i] as HTMLButtonElement | undefined;
+      if (!b) {
+        b = h('button', { class: 'tier-option interactive', onclick: () => this.stepTier(i - this.selectedTier) },
+          h('span', { text: tier.name.replace(/探索舱$/, '') }), icon(ICONS.lock));
+        this.tierStrip.append(b);
+      }
+      const locked = !tier.unlocked && !tier.owned;
+      b.classList.toggle('locked', locked);
+      b.setAttribute('aria-label', locked ? tier.name + '，' + tier.lockNote : tier.name);
+      b.setAttribute('aria-pressed', String(i === this.selectedTier));
+      b.tabIndex = i === this.selectedTier ? 0 : -1;
+    }
+    this.picker.querySelectorAll<HTMLButtonElement>('.tier-row button').forEach(b => b.disabled = this.retryPending);
     // The button keeps its place for every tier (locked reads 未解锁), so nothing jumps.
     this.openBtn.replaceChildren();
     if (this.retryPending) {
       this.openBtn.textContent = '重试';
       this.openBtn.disabled = false;
-      this.lockNote.textContent = '有待处置的天体';
+      this.tierDesc.textContent = '有待鉴赏的天体';
       return;
     }
     // Ownership permits opening a gift before purchases unlock (Game.openBlocker).
     if (!p.unlocked && p.owned <= 0) {
-      this.openBtn.append(h('span', { text: '未解锁' }));
+      this.openBtn.append(icon(ICONS.lock), h('span', { text: '未解锁' }), this.lockNote);
       this.openBtn.disabled = true;
       this.lockNote.textContent = p.lockNote;
       return;
     }
     this.lockNote.textContent = p.owned > 0 ? `余 ${p.owned} 个` : p.affordable ? '' : '星尘不足';
-    this.openBtn.append(h('span', { text: '开启' }));
+    this.openBtn.append(h('span', { text: p.owned ? '开启探索舱' : '购买并开启' }), this.lockNote);
     if (p.owned <= 0) this.openBtn.append(h('span', { class: 'price', text: `✦ ${formatNumber(p.price)}` }));
     this.openBtn.disabled = p.owned <= 0 && !p.affordable;
   }
 
   /** Height (px) the pod picker covers at the bottom, so the pod can be framed above it. */
   observatoryInset(): number {
-    const r = this.picker.getBoundingClientRect();
-    return r.height > 0 ? window.innerHeight - r.top + 12 : 0;
+    return window.innerHeight - this.picker.offsetTop + 12;
+  }
+
+  /** Read geometry only at scene boundaries and resize, independent of CSS entrance transforms. */
+  appraisalInsets(): [number, number] {
+    // The grid persists even on a first direct flight from the museum.
+    // Measure its outer edge. The portrait grid has inner safe-area padding.
+    const grid = this.exhibit;
+    const right = grid.offsetLeft ? grid.offsetWidth - (grid.firstElementChild as HTMLElement).offsetLeft + 2 * grid.offsetLeft : 0;
+    const bottom = right ? 0 : innerHeight - grid.offsetTop;
+    this.pinRight = innerWidth - right - 8;
+    this.pinBottom = innerHeight - (bottom || 90) - 6;
+    this.root.style.setProperty('--subject-x', (innerWidth - right) / 2 + 'px');
+    this.root.style.setProperty('--subject-bottom', bottom + 'px');
+    if (this.hintBounds) this.positionHint();
+    return [right, bottom];
   }
 
   setMuseumCount(n: number): void {
@@ -671,7 +732,7 @@ export class UI {
   }
 
   setExplorationNote(text: string): void {
-    this.cornerRight.textContent = text;
+    this.discoveries.textContent = text || '尚未探索';
   }
 
   // ---------------------------------------------------------------- birth
@@ -727,57 +788,51 @@ export class UI {
         : null,
     );
     const amount = h('span', { class: 'num', text: '0' });
-    const valueRow = h('div', { class: 'value-row reveal-item' }, h('span', { class: 'caption', text: '估值' }), h('span', { class: 'amount' }, icon(ICONS.dust, 'glyph'), amount));
-    const exploreRow = opts.exploreLabel
-      ? h(
-          'div',
-          { class: 'explore-row reveal-item' },
-          h(
-            'button',
-            { class: 'btn explore-cta interactive', onclick: () => this.handlers.onExplore() },
-            icon(ICONS.explore, 'btn-ico'),
-            h('span', { text: opts.exploreLabel }),
-          ),
-          h(
-            'button',
-            { class: 'btn btn-icon interactive', 'aria-label': '留影', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
-            icon(ICONS.camera, 'btn-ico'),
-          ),
-          h(
-            'button',
-            { class: 'btn btn-icon interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
-            icon(ICONS.eye, 'btn-ico'),
-          ),
-        )
-      : h(
-          'div',
-          { class: 'explore-row explore-row-tools reveal-item' },
-          h(
-            'button',
-            { class: 'btn btn-tool interactive', title: '标本留影 (P)', onclick: () => this.handlers.onPhoto() },
-            icon(ICONS.camera, 'btn-ico'),
-            h('span', { text: '留影' }),
-          ),
-          h(
-            'button',
-            { class: 'btn btn-tool interactive', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() },
-            icon(ICONS.eye, 'btn-ico'),
-            h('span', { text: '纯净观赏' }),
-          ),
-        );
+    const tools = h(
+      'div',
+      { class: 'explore-row reveal-item' },
+      opts.exploreLabel ? h(
+        'button', { class: 'btn explore-cta interactive', onclick: () => this.handlers.onExplore() },
+        icon(ICONS.explore), h('span', { text: opts.exploreLabel }),
+      ) : null,
+      h('button', { class: 'icon-btn interactive', 'aria-label': '留影', title: '留影 (P)', onclick: () => this.handlers.onPhoto() }, icon(ICONS.camera)),
+      h('button', { class: 'icon-btn interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() }, icon(ICONS.eye)),
+    );
     const actions = h(
       'div',
-      { class: 'actions reveal-item' },
-      h('button', { class: 'btn primary interactive', text: opts.collectLabel ?? '收藏', onclick: () => this.handlers.onCollect() }),
-      h('button', { class: 'btn interactive', onclick: () => this.handlers.onSell() }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'price', text: `✦ ${formatNumber(v.value)}` })),
+      { class: 'actions value-row reveal-item' },
+      h('button', { class: 'btn primary interactive', onclick: () => this.handlers.onCollect() },
+        icon(ICONS.collect), h('span', { text: opts.collectLabel ?? '收藏' })),
+      h('button', {
+        class: 'btn sell interactive', title: '出售后化为星尘，无法找回',
+        onclick: () => this.mode === 'inspect' ? this.confirmSale(v) : this.handlers.onSell(),
+      }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'amount price', 'aria-label': '估值 ' + formatNumber(v.value) + ' 星尘' }, '✦ ', amount)),
     );
-    const footer = h('div', { class: 'label-footer' }, valueRow, exploreRow, actions);
-    this.label.replaceChildren(h('div', { class: 'details' }, head, dials, facts), footer);
+    this.exhibit.replaceChildren(
+      h('div', { class: 'details interactive', tabindex: '0', 'aria-label': '天体档案' }, head, dials, facts), tools, actions);
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
     items.unshift(head);
     this.labelParts = { items, seal: seal as unknown as HTMLElement, amount, view: v };
     this.setShown(this.label, true);
+  }
+
+  private confirmSale(v: AppraisalView): void {
+    let close = () => {};
+    const cancel = h('button', { class: 'btn interactive', text: '取消', onclick: () => close() });
+    const panel = h('div', { class: 'panel interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '出售藏品', tabindex: '-1' },
+      h('h2', { text: '出售藏品' }),
+      h('p', { text: `「${v.name}」将化为 ${formatNumber(v.value)} 星尘，无法找回。` }),
+      h('div', { class: 'actions' }, cancel, h('button', {
+        class: 'btn danger interactive', text: '确认出售',
+        onclick: () => {
+          close();
+          if (this.mode === 'inspect' && this.labelParts?.view === v) this.handlers.onSell();
+        },
+      })));
+    const sheet = h('div', { class: 'sheet interactive', onclick: (e: Event) => e.target === sheet && close() }, panel);
+    close = this.openModal(sheet, panel);
+    cancel.focus();
   }
 
   private clearRevealTimers(): void {
@@ -860,7 +915,7 @@ export class UI {
     if (!pin) {
       const el = h('div', { class: 'pin' }, h('span', { class: 'dot' }), h('span', { class: 'stem' }), h('span', { class: 'text' }, p.text, p.value ? h('span', { class: 'num', text: p.value }) : null));
       this.pinsLayer.append(el);
-      pin = { el, width: el.offsetWidth, height: el.offsetHeight };
+      pin = { el, width: el.offsetWidth, height: el.offsetHeight, x: 0, y: -Infinity };
       this.pins.set(p.key, pin);
     }
     const { el } = pin;
@@ -868,17 +923,26 @@ export class UI {
   }
 
   /** Position a pin at screen coordinates; `visible` false hides it (e.g. behind the body). */
-  placePin(key: string, x: number, y: number, visible: boolean, flip: boolean, viewportWidth: number): void {
+  placePin(key: string, x: number, y: number, visible: boolean, flip: boolean): void {
     const pin = this.pins.get(key);
     if (!pin) return;
     const { el, width: w, height: h } = pin;
-    if (!flip && x + w > viewportWidth - 8 && x - w >= 8) flip = true;
-    else if (flip && x - w < 8 && x + w <= viewportWidth - 8) flip = false;
+    if (!flip && x + w > this.pinRight && x - w >= 8) flip = true;
+    else if (flip && x - w < 8 && x + w <= this.pinRight) flip = false;
     const dx = flip ? -w + 4.5 : -4.5;
     const top = y - h / 2;
     const hint = this.hintBounds;
     const overlapsHint = hint && x + dx < hint.right + 4 && x + dx + w > hint.left - 4
       && top + h > hint.top - 4 && top < hint.bottom + 4;
+    const left = x + dx;
+    visible &&= left >= 6 && left + w <= this.pinRight && top >= 48 && top + h <= this.pinBottom;
+    for (const other of this.pins.values()) {
+      if (!visible || other === pin) break;
+      if (left < other.x + other.width + 6 && left + w > other.x - 6
+        && top + h > other.y - 4 && top < other.y + other.height + 4) visible = false;
+    }
+    pin.x = left;
+    pin.y = visible && !overlapsHint ? top : -Infinity;
     el.classList.toggle('hidden-behind', !visible);
     el.classList.toggle('hidden-under-hint', Boolean(overlapsHint));
     el.classList.toggle('flip', flip);
@@ -890,8 +954,8 @@ export class UI {
     this.pins.clear();
   }
 
-  get pinKeys(): string[] {
-    return [...this.pins.keys()];
+  get pinKeys(): IterableIterator<string> {
+    return this.pins.keys();
   }
 
   // ---------------------------------------------------------------- museum
@@ -908,9 +972,12 @@ export class UI {
     this.syncMuseumChrome();
   }
 
-  setMuseumFocus(item: Pick<PlaqueView, 'name' | 'code'> | null): void {
-    const text = item ? `${item.name} · ${item.code}` : '';
-    if (this.museumFocus.textContent !== text) this.museumFocus.textContent = text;
+  setMuseumFocus(item: Pick<PlaqueView, 'id' | 'name'> | null, index: number): void {
+    this.museumFocus.textContent = index >= 0 ? `${index + 1} / ${this.plaques.size}` : '';
+    this.museumFocus.setAttribute('aria-label', item ? `${item.name}，第 ${index + 1} 件，共 ${this.plaques.size} 件` : '暂无藏品');
+    const [left, right] = this.museumActions.querySelectorAll<HTMLButtonElement>('.icon-btn');
+    left.disabled = index <= 0;
+    right.disabled = index >= this.plaques.size - 1;
   }
 
   /**
@@ -994,9 +1061,6 @@ export class UI {
   private positionHint(): void {
     if (this.mode === 'observatory') this.root.style.setProperty('--hint-bottom', `${Math.round(this.observatoryInset() + 10)}px`);
     if (this.mode === 'appraisal' || this.mode === 'inspect') {
-      const top = this.label.getBoundingClientRect().top;
-      if (top > window.innerHeight * 0.3) this.root.style.setProperty('--hint-bottom', `${Math.round(window.innerHeight - top + 12)}px`);
-      else this.root.style.removeProperty('--hint-bottom');
       this.hintBounds = this.hint.getBoundingClientRect();
     } else {
       this.hintBounds = null;
@@ -1133,7 +1197,7 @@ export class UI {
       };
       return h('label', { class: 'setting-row' }, h('span', { text: label }), input, out);
     };
-    const quality = h('div', { class: 'setting-row' }, h('span', { text: '画质' }));
+    const quality = h('div', { class: 'setting-row group-start' }, h('span', { text: '画质' }));
     const qGroup = h('div', { role: 'group', 'aria-label': '画质' });
     (['low', 'medium', 'high'] as const).forEach((q, i) => {
       const b = h('button', { class: 'text-btn interactive', 'aria-pressed': s.quality === q ? 'true' : 'false', text: ['流畅', '均衡', '精致'][i] });
@@ -1145,7 +1209,7 @@ export class UI {
       qGroup.append(b);
     });
     quality.append(qGroup);
-    const quick = h('button', { class: 'text-btn interactive', 'aria-label': '简洁演出', 'aria-pressed': s.quickShows ? 'true' : 'false', text: s.quickShows ? '已开启' : '已关闭' });
+    const quick = h('button', { class: 'text-btn switch interactive', 'aria-label': '简洁演出', 'aria-pressed': s.quickShows ? 'true' : 'false', text: s.quickShows ? '已开启' : '已关闭' });
     quick.onclick = () => {
       const on = quick.getAttribute('aria-pressed') !== 'true';
       quick.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -1183,7 +1247,7 @@ export class UI {
       if (document.activeElement === document.body) importBtn.focus({ preventScroll: true });
     };
     let confirmReset = false;
-    const reset = h('button', { class: 'text-btn interactive', text: '重新开始' });
+    const reset = h('button', { class: 'text-btn danger interactive', text: '重新开始' });
     importBtn.disabled = file.disabled = reset.disabled = this.saveSessionNote !== null;
     reset.onclick = () => {
       if (!confirmReset) {
@@ -1202,10 +1266,10 @@ export class UI {
       slider('音乐', 'music'),
       slider('音效', 'sfx'),
       quality,
-      h('div', { class: 'setting-row' }, h('span', { text: '简洁演出' }), h('span', { class: 'note', text: '缩短开启与封装动画' }), quick),
+      h('div', { class: 'setting-row' }, h('span', { text: '简洁演出' }), h('span', { class: 'note', text: '缩短场景动画' }), quick),
       h(
         'div',
-        { class: 'setting-row' },
+        { class: 'setting-row group-start backup' },
         h('span', { text: '存档' }),
         h('span', {}, h('button', { class: 'text-btn interactive', text: '导出', onclick: () => this.handlers.onExportSave() }), importBtn),
         reset,

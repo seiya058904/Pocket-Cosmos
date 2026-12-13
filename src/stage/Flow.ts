@@ -225,7 +225,7 @@ export class Flow {
     const label = this.exploreLabelFor(focused?.spec ?? null);
     this.ui.setMuseumExploreAvailable(Boolean(label), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
     this.lastMuseumFocusId = id;
-    this.ui.setMuseumFocus(focused);
+    this.ui.setMuseumFocus(focused, this.museum.focusIndex);
     if (sound) {
       if (this.audio.orbFocus) this.audio.orbFocus();
       else this.audio.ui('tap');
@@ -242,7 +242,7 @@ export class Flow {
     this.ui.setPlaques(items.map((item) => ({ id: item.id, name: item.name, code: item.code, grade: item.grade })));
     this.syncPlaques();
     this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
-    this.ui.setMuseumFocus(this.museum.focusedItem);
+    this.ui.setMuseumFocus(this.museum.focusedItem, this.museum.focusIndex);
     const focused = this.museum.focusedItem;
     this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
   }
@@ -334,6 +334,7 @@ export class Flow {
 
   private onExploreAction(action: ExploreAction): void {
     if (action === 'exit') {
+      if (this.ui.closeFlightHelp()) return;
       if (this.ui.isPureView) this.togglePureView();
       else this.exitExplore();
     } else if (action === 'toggleView') this.toggleExploreView();
@@ -457,7 +458,7 @@ export class Flow {
     pod.setOpen(0);
     pod.setGradeHint(0, 0);
     // Frame the pod in the space above the picker.
-    this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+    this.observatoryInsets();
     const from = cloneShot(this.director.current);
     const to = this.observatoryShot();
     const tl = new Timeline();
@@ -470,7 +471,7 @@ export class Flow {
     void this.run(tl);
     this.director.drift = 0.02;
     this.showNotices();
-    if (first) this.firstTimeHint('hint.welcome', '开启探索舱，看看星尘里会诞生什么');
+    if (first) this.firstTimeHint('hint.welcome', '第一颗天体，会是什么模样？');
   }
 
   /** Toast the game's notices, each with its own sound (a new pod tier, a reward, a plain note). */
@@ -798,11 +799,26 @@ export class Flow {
 
   // ------------------------------------------------------------------ appraisal
 
+  private observatoryInsets(): void {
+    if (matchMedia('(max-height: 530px) and (orientation: landscape)').matches) this.stage.setViewInsets(window.innerWidth * 0.46, 0);
+    else this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+  }
+
+  private appraisalFit = 1;
+
   private appraisalInsets(): void {
-    const w = window.innerWidth;
-    const narrow = w <= 760 || w / window.innerHeight < 0.8;
-    if (narrow) this.stage.setViewInsets(0, window.innerHeight * 0.52);
-    else this.stage.setViewInsets(Math.min(380, w * 0.34) + 56, 0);
+    this.stage.setViewInsets(...this.ui.appraisalInsets());
+    if (!this.hero) return;
+    const fit = this.stage.fitDistance(this.hero.view.extent, 0.7);
+    if (this.stage.freeCamera) {
+      const { camera, controls } = this.stage;
+      const zoom = camera.position.length() / this.appraisalFit;
+      controls.maxDistance = fit * 2.6;
+      camera.position.setLength(THREE.MathUtils.clamp(fit * zoom, controls.minDistance, controls.maxDistance));
+    } else if (this.exploreExiting) {
+      this.explore?.flightCamera.reframe(fit);
+    }
+    this.appraisalFit = fit;
   }
 
   private async appraisal(instant: boolean, inspect = false, landed = false): Promise<void> {
@@ -821,13 +837,16 @@ export class Flow {
     this.appraisalInsets();
     const extent = hero.view.extent;
     const from = cloneShot(this.director.current);
-    const dist = this.stage.fitDistance(extent, 0.7);
+    const dist = this.appraisalFit;
     const dir = this.tmp.copy(from.position).sub(from.target).normalize();
     const to = cloneShot(from);
     to.target.copy(ORIGIN);
     to.position.copy(dir).multiplyScalar(dist);
     const tl = new Timeline();
-    if (!landed) tl.tween(0, instant ? 0.58 : 1.2, (p) => this.director.blend(from, to, p, 'orbit'), ease.inOutSine);
+    if (!landed) tl.tween(0, instant ? 0.58 : 1.2, (p) => {
+      to.position.setLength(this.appraisalFit);
+      this.director.blend(from, to, p, 'orbit');
+    }, ease.inOutSine);
     this.ui.setLabelBusy(true);
     if (instant) {
       this.ui.revealAll();
@@ -867,8 +886,8 @@ export class Flow {
         ? Math.max(1.05, extent * 0.65)
         : Math.max(1.24, extent * 0.86);
     this.stage.controls.enabled = true;
-    this.director.release(minDist, dist * 2.6);
-    this.firstTimeHint('hint.inspect', '拖动旋转，滚轮或双指缩放');
+    this.director.release(minDist, this.appraisalFit * 2.6);
+    this.firstTimeHint('hint.inspect', '拖动旋转 · 滚轮或双指缩放');
     this.stage.controls.subjectRadius = Math.max(1, Math.min(extent, 1.3));
     this.stage.controls.autoRotateDelay = 6;
     this.stage.closeUpHorizonTilt = hero.spec.family === 'terrestrial' || hero.spec.family === 'giant';
@@ -949,16 +968,16 @@ export class Flow {
       const center = root.getWorldPosition(this.tmp2);
       const toCam = this.tmp.copy(cam.position).sub(center).normalize();
       const cx = (this.ovB.copy(center).project(cam).x * 0.5 + 0.5) * vw;
-      this.ui.pinKeys.forEach((key) => {
+      for (const key of this.ui.pinKeys) {
         const a = this.pinTopics[Number(key.slice(3))];
-        if (!a) return;
+        if (!a) continue;
         const p = root.localToWorld(this.ovA.fromArray(a.position));
         const facing = this.ovB.copy(p).sub(center).normalize().dot(toCam);
         p.project(cam);
         const x = (p.x * 0.5 + 0.5) * vw;
         const y = (-p.y * 0.5 + 0.5) * vh;
-        this.ui.placePin(key, x, y, facing > 0.15, x < cx, vw);
-      });
+        this.ui.placePin(key, x, y, facing > 0.15, x < cx);
+      }
     }
     if (this.museum.active && this.state === 'museum') this.syncPlaques();
   }
@@ -1082,7 +1101,7 @@ export class Flow {
     this.ui.setPlaques(this.museum.items().map((x) => ({ id: x.id, name: x.name, code: x.code, grade: x.grade })));
     this.ui.setMode('museum');
     this.lastMuseumFocusId = this.museum.focusedItem?.id ?? null;
-    this.ui.setMuseumFocus(this.museum.focusedItem);
+    this.ui.setMuseumFocus(this.museum.focusedItem, this.museum.focusIndex);
     const focused = this.museum.focusedItem;
     this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
     this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
@@ -1134,7 +1153,7 @@ export class Flow {
     this.state = 'travel';
     this.travelDest = 'observatory';
     this.ui.setMode('sealing');
-    this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+    this.observatoryInsets();
     this.audio.ui('back');
     const from = cloneShot(this.director.current);
     const to = this.observatoryShot();
@@ -1514,7 +1533,11 @@ export class Flow {
     const canvas = this.stage.renderer.domElement;
     window.addEventListener('resize', () => {
       if ((this.state === 'appraisal' || this.state === 'inspect') && !this.ui.isPureView) this.appraisalInsets();
-      if (this.state === 'observatory') this.stage.setViewInsets(0, this.ui.observatoryInset() * 0.8);
+      if (this.exploreExiting) {
+        this.appraisalInsets();
+        if (this.progress < 0.64 && this.exploreDiveProgress > 0.12) this.stage.setViewInsets(0, 0);
+      }
+      if (this.state === 'observatory') this.observatoryInsets();
       if (this.state === 'museum') this.museumInsets();
     });
     canvas.addEventListener('pointerdown', (e) => {

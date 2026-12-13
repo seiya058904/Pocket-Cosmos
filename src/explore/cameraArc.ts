@@ -58,6 +58,10 @@ export class FlightCamera {
     this.roll = 0;
   }
 
+  reframe(distance: number): void {
+    if (this.returning) this.startDistance = distance;
+  }
+
   get changingView(): boolean { return this.switching > 0 && !this.returning; }
 
   changeView(duration: number): void {

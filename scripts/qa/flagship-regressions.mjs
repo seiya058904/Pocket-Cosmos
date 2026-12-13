@@ -204,6 +204,14 @@ const scenarios = {
     await page.evaluate(() => { window.__pc.stage.manualFrames = true; });
     try {
       await sellButton(page).click();
+      const sale = page.getByRole('dialog', { name: '出售藏品' });
+      await sale.waitFor();
+      assert.equal((await snapshot(page)).state, 'inspect', 'Opening the confirmation must preserve the exhibit');
+      await page.keyboard.press('Escape');
+      await sale.waitFor({ state: 'hidden' });
+      assert.equal((await snapshot(page)).count, 1);
+      await sellButton(page).click();
+      await sale.getByRole('button', { name: '确认出售' }).click();
       result.reducedSale = await page.evaluate(() => {
         const { stage, flow } = window.__pc;
         let maxFlash = 0;
