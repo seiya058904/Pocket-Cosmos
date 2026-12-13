@@ -142,10 +142,25 @@ contrails) and `ExploreInput.ts` (keyboard, mouse, floating touch thumbstick, an
   callouts, astronomical distance units (`km` / `万 km` / `AU` / `ly`), and a `lightSupported`
   guard that disables key-light toggling on self-luminous bodies.
 
-Flight uses `cameraArc.ts` to carry the starting orientation along the position arc before
-interpolating the remaining local turn. `BodyView.orbitalPlane()` supplies the rendered disc
-normal at entry. The HUD reports ship-relative bearings from actual terrain landmarks and
-moving appraisal anchors. Three.js batches fixed skiff parts by material while the rotating
+One shared `ScoutCraft` is compiled with the pod at startup. A session detaches
+it after the last return frame. Flow disposes it at shutdown. The terrain
+worker transfers the hero's triangle index alongside the mesh. Keep the
+index in the runtime cache only. Neither save data nor terrain hashes include it.
+
+`Flow` owns the approach, pilot and return phases. `FlightCamera` in
+`cameraArc.ts` transports the launch frame along a fixed arc and follows
+the moving craft. The visible limb bounds pitch. The flight owns lens
+changes while Stage composes the remaining UI inset. The surface approach
+takes 2.15 s and orbital approach 1.9 s before accessibility or quick-show
+adjustments. The pilot and HUD start at 86% of the timeline. Escape also
+works before that point, including the museum lift while the hero loads.
+Release snapshots position, quaternion, FOV and near plane. The return path
+uses the current layout's distance and bypasses the second inspection move.
+See the [interaction matrix](INTERACTION.md) for input and focus ownership.
+
+`BodyView.orbitalPlane()` supplies the rendered disc normal at entry. The HUD
+reports heading clockwise from local north and ship-relative directions to
+terrain landmarks and moving appraisal anchors. Three.js batches fixed skiff parts by material while the rotating
 gimbal remains separate. The sightlines, advected eyewalls and submerged banks depend on
 the existing specimen data and never enter its serialized specification.
 

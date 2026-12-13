@@ -50,16 +50,16 @@ A cinematic, real-time 3D collecting game — playable in your browser.
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
     <img src="docs/media/observatory-tour.webp" width="100%" alt="In-game tour: opening a pod, revealing an ice giant, appraising it, and placing it in the museum." />
   </a><br />
-  <sub>11 seconds inside the observatory · Captured from the playable game · Click to play</sub>
+  <sub>11 seconds inside the observatory · Recorded before the V4 interface update · Click to play</sub>
 </p>
 
 <table>
   <tr>
     <td width="50%" valign="top"><img src="docs/media/observatory.webp" width="100%" alt="A gold-and-glass exploration pod in the observatory." /><br /><strong>01 · Begin an expedition</strong><br /><sub>Choose a pod. Watch the shell open and a new celestial body emerge.</sub></td>
-    <td width="50%" valign="top"><img src="docs/media/appraisal.png" width="100%" alt="A newly found ice giant and its detailed appraisal card." /><br /><strong>02 · Read its story</strong><br /><sub>Inspect its grade, scale, materials, special traits, and value.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/appraisal.png" width="100%" alt="An ocean world with a mineral marker, flight controls and appraisal readings." /><br /><strong>02 · Read its story</strong><br /><sub>Inspect its grade, scale, materials, special traits, and value.</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/media/museum.webp" width="100%" alt="A collected ice giant displayed inside a glass orb in the museum." /><br /><strong>03 · Make it yours</strong><br /><sub>Keep the specimen in a glass orb — or sell it for stardust.</sub></td>
+    <td width="50%" valign="top"><img src="docs/media/museum.webp" width="100%" alt="A collected ocean world displayed inside a glass orb in the museum." /><br /><strong>03 · Make it yours</strong><br /><sub>Keep the specimen in a glass orb — or sell it for stardust.</sub></td>
     <td width="50%" valign="top"><img src="docs/media/family-atlas.webp" width="100%" alt="A row of very different worlds and cosmic phenomena." /><br /><strong>04 · Discover the unknown</strong><br /><sub>Fill the atlas and unlock expeditions farther into the cosmos.</sub></td>
   </tr>
 </table>
@@ -113,7 +113,7 @@ Progress from nearby space toward rare cosmic wonders. Your **discovery count** 
 ## 🏛️ Your museum
 
 <p align="center">
-  <img src="docs/media/museum.webp" width="100%" alt="A glass-orb museum display holding a procedurally generated ice giant." />
+  <img src="docs/media/museum.webp" width="100%" alt="A glass-orb museum display holding a procedurally generated ocean world." />
   <br /><sub>Not a static trophy: the original seeded specimen stays yours to examine.</sub>
 </p>
 
@@ -133,7 +133,7 @@ Your collection lives in an observatory of glass orbs and brass stands. Move thr
 
 **Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or from your museum — skimming low over coastlines, villages, ridges, and cloud decks on terrestrial worlds, or banking past planetary rings, Dyson shells, and relativistic horizons across all 28 archetypes.
 
-Follow the small direction arrows beside a landmark name. Hold **Space** or **缓行** to slow down and tilt the view toward the surface. Look for moving spiral arms around a storm eye or the shallow banks tracing an island’s coast.
+The heading is measured clockwise from local north. The small arrows beside a landmark point relative to the skiff. Open **?** for the controls. Hold **Space** or **缓行** to slow down and tilt the view toward the surface. Look for moving spiral arms around a storm eye or the shallow banks tracing an island’s coast.
 
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
@@ -163,18 +163,23 @@ The interface is in **Simplified Chinese** and supports desktop and touch layout
 | :--- | :--- | :--- |
 | Rotate a specimen | Drag | One-finger drag |
 | Zoom in or out | Scroll / trackpad pinch | Two-finger pinch |
-| Shorten an animation | Click, `Space`, or `Enter` | Tap |
+| Choose a pod | Click a named tier or use `←` / `→` in the selector | Tap a tier |
+| Shorten a discovery sequence | Click, `Space`, or `Enter` | Tap |
 | Browse the museum | Drag, scroll, click a neighbour orb, or `←` / `→` | Swipe or tap a neighbour orb |
 | Explore a specimen | **地表巡航** / **近轨巡航** (`WASD`/Arrows steer & climb, `Shift` boost, `Space` hover-brake, `V` chase/cockpit, `L` daylight/terminator) | Floating left thumbstick + **缓行** / **加速** pads |
 | Pure viewing & snapshot | `H` toggle HUD · `P` save PNG snapshot | Tap eye / camera icons |
-| Return to observatory | **观星台** or `Esc` | Tap **观星台** |
+| Cancel launch or leave flight | `Esc` after closing help or pure viewing | **取消巡航** or **返回** |
+| Return a specimen to its case | **放回** or `Esc` | Tap **放回** |
+| Return from the museum | **观星台** or `Esc` | Tap **观星台** |
+
+After a museum flight, the specimen stays open for inspection. Confirming a sale here permanently removes it from the collection. In pure viewing, tap once to bring back the eye control.
 
 In **设置**, tune graphics quality, music and effects volume, and **简洁演出** (shorter animations). The game respects reduced-motion preferences; audio starts after interaction.
 
 <details>
 <summary><strong>See the portrait phone layout</strong></summary>
 <p align="center">
-  <img src="docs/media/phone-appraisal.webp" width="275" alt="Portrait phone appraisal layout for a ringed desert planet." />
+  <img src="docs/media/phone-appraisal.webp" width="275" alt="Portrait appraisal with an ocean world above its readings and actions." />
   <br /><sub>A touch-friendly appraisal screen.</sub>
 </p>
 </details>

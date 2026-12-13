@@ -18,7 +18,7 @@ This document is the shared reference for every workstream. UI copy is Simplifie
 4. **Every number is visible.** Attributes come from measured features of the generated body,
    and the appraisal pins each attribute to the feature that produced it.
 5. **Ceremony that respects repetition.** Openings are cinematic the first times, and can be
-   accelerated (tap to speed up ×3, or the "简洁演出" setting) without losing the payoff.
+   accelerated (tap to speed up ×3.2, or the "简洁演出" setting) without losing the payoff.
 
 ## 2. Core loop
 
@@ -32,7 +32,8 @@ This document is the shared reference for every workstream. UI copy is Simplifie
   owns nothing to sell, they receive a free 近域 pod (no soft-lock).
 - A discovered body is saved immediately as *pending* (待处置) so a reload never loses it.
 - Museum items can be taken out and appreciated again at hero size, or sold later at their
-  appraised value.
+  appraised value. A flight launched from glass returns to the open specimen.
+  See the [interaction matrix](INTERACTION.md) for cancellation and focus rules.
 
 ## 3. Grades (鉴定等级)
 
@@ -55,17 +56,17 @@ lot within itself (sub-variants, palettes, features, traits). Families own their
 
 **Terrestrial** (PlanetView based): 生态行星 verdant · 海洋世界 ocean · 冰川世界 glacier ·
 熔岩世界 lava · 荒漠世界 desert · 晶体世界 crystal · 荒芜岩星 barren · 异星丛林 xeno ·
-都市星球 ecumenopolis. Civilisation is an overlay (villages → towns with lights → towers and
+都市星球 ecumenopolis · 潮汐锁星 eyeball. Civilisation is an overlay (villages → towns with lights → towers and
 orbital rings → planet-wide city).
 
-**Giants**: 类木巨星 jovian · 冰巨星 icegiant · 瑰丽巨星 exoticgiant · 热木星 hotjupiter.
+**Giants**: 类木巨星 jovian · 冰巨星 icegiant · 瑰丽巨星 exoticgiant · 热木星 hotjupiter · 流浪巨星 roguegiant.
 
 **Stars**: 红矮星 reddwarf · 黄矮星 yellowdwarf · 蓝巨星 bluegiant · 白矮星 whitedwarf (with
-planetary nebula) · 脉冲星 pulsar.
+planetary nebula) · 脉冲星 pulsar · 双星系统 binary.
 
-**Megastructures**: 戴森球 dyson · 环世界 ringworld.
+**Megastructures**: 戴森球 dyson · 环世界 ringworld · 恒星巨盘 alderson.
 
-**Anomalies**: 黑洞 blackhole · 碎裂星 shattered · 星云胚胎 nebula.
+**Anomalies**: 黑洞 blackhole · 碎裂星 shattered · 星云胚胎 nebula · 原行星盘 protodisc.
 
 Traits (特质) are declared per family; each must be visibly present on the body (rings, extra
 moons, aurora, bioluminescent seas, a great storm, ruins, crystal fields, active volcanoes,
@@ -129,13 +130,20 @@ One continuous 3D space; the camera travels, nothing cuts.
 
 ## 9. Art direction
 
-- **Palette**: deep indigo-black space (`#05060c`), warm ivory text (`#ede6d6`), hairline rules
-  at 8–12% ivory, a single grade accent at a time. No gradients on UI chrome, no glossy buttons.
-- **Type**: Chinese UI in the system sans (PingFang SC / Microsoft YaHei UI / Noto Sans SC),
-  tracking +0.04em for labels; numbers in tabular figures; catalogue codes in spaced capitals
-  (`PC-0042 · OCEAN WORLD`). Headings are large, light, generous.
-- **Layout**: specimen-label cards (museum placards) beside the body, thin dividers, small caps
-  metadata, generous negative space; controls are text buttons with hairline outlines.
+- Use a dark field (`#05060c`), ivory type (`#f6f0e2`), brass for the next
+  collection action and pale cyan for flight. Reserve the seal for grade.
+- Set Chinese names in a Song typeface with a serif fallback, controls in
+  the system sans and measurements in tabular numerals. Keep the value
+  beside the sale action. Selling a museum piece requires confirmation.
+- On wide displays the specimen has its own column with viewing tools
+  underneath. Its adjacent label contains readings and disposition controls.
+  A horizontal strip competed with the horizon and left less room for long
+  traits in the two initial compositions. Portrait uses a lower label with
+  readings beside the name. The details scroll independently of actions.
+- The observatory shows the four tier names and unlock states together.
+  The museum puts filters at the top, with the selected position and actions
+  below the glass. Keep the centre clear in flight. Put heading, distance
+  and speed on one backing plate, with touch propulsion on the opposite side.
 - **Motion**: eased (expo/quint out for arrivals, sine in-out for camera), springs only for small
   UI feedback, every camera move has a purpose; nothing blinks.
 - **Timing**: 120 ms for immediate feedback, 200 ms for a quick change, 320 ms for standard UI,

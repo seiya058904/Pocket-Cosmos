@@ -52,3 +52,31 @@ In priority order:
 | Pure view | H / eye, P | canvas plus restore affordance | H / Esc restore UI first |
 | Settings / atlas | header, quality, audio, reduced ceremony, backup | modal owns focus, latest quality wins | Tab stays inside, Esc / close returns to opener |
 | Hidden / resized | lifecycle | pause clock, reset inputs, reframe in CSS pixels | resume same phase without elapsed catch-up |
+
+## V4 verification
+
+- Prewarming the craft alone left a roughly 39 ms
+  first-session constructor. Sending the already constructed hero triangle
+  index from the worker removed the repeated main-thread traversal.
+- A new projection test caught the padded phone grid being treated as a
+  side rail, then the 4K page margin being counted twice. At each rotation
+  `framing.mjs` checks projected subject and tool centres within 3 CSS px.
+  The matrix includes 2194 × 1234 at DPR 1.75, an emulation of desktop
+  scaling. The thumbstick and thrust pad are exercised simultaneously.
+- `transfers.mjs` used seed 37 for each archetype, 4,852 fixed-time camera
+  and clearance samples and 888 framebuffer readbacks. It also checks
+  symmetric selection on wheel half-steps. In a separate real-time ocean
+  run, geometry / texture / program counts after each of 27 returns were
+  94 / 22 / 50. Heap and driver allocations can vary independently.
+- Distinguish framebuffer sampling from timing. In a full-speed four-trip
+  run with GPU queries and no screencast, the release build recorded
+  2,578 flight frames. CPU step P50/P95/P99 was 0.5/0.8/1.0 ms and GPU
+  elapsed time was 1.24/3.34/3.89 ms on the discovery system. The first
+  constructor took 1.1 ms and the click-to-next-rAF interval was 7.3 ms.
+  These are host-specific observations. A callback is only a proxy for
+  visual feedback. Compare multiple runs before drawing GPU conclusions.
+- The local evidence page is `evidence.local/v4/index.html`. It pairs
+  recordings captured at ordinary speed and links each QA report. The
+  frozen V3 preview and candidate shared a browser version, viewport,
+  quality and seed. The historical preview runs from a separate port, so
+  its report's Git HEAD can differ from the build under test.
