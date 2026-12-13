@@ -429,14 +429,14 @@ body.ready .stage-canvas {
 
 .region {
   transition:
-    opacity var(--dur-slow) var(--ease-standard),
-    transform var(--dur-slow) var(--ease-standard);
+    opacity var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-standard);
 }
 
 .is-hidden {
   opacity: 0 !important;
   pointer-events: none !important;
-  transition-duration: var(--dur-base-exit) !important;
+  transition-duration: var(--dur-quick-exit) !important;
   transition-delay: var(--dur-none) !important;
   transition-timing-function: var(--ease-exit) !important;
 }
@@ -926,8 +926,8 @@ body.ready .stage-canvas {
   opacity: 0;
   transform: translateY(calc(var(--shift) * 0.5));
   transition:
-    opacity var(--dur-slow) var(--ease-standard),
-    transform var(--dur-slow) var(--ease-standard);
+    opacity var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-standard);
 }
 
 .label .reveal-item.shown {
@@ -2013,6 +2013,9 @@ body.ready .stage-canvas {
 }
 
 /* Pure viewing mode: hide all UI regions, keep only subtle corner restore icon */
+#ui.is-pure-view .toasts,
+#ui.is-pure-view .hint,
+#ui.is-pure-view .explore-stick,
 #ui.is-pure-view .hud-top,
 #ui.is-pure-view .label,
 #ui.is-pure-view .pins,
@@ -2026,10 +2029,14 @@ body.ready .stage-canvas {
   top: calc(var(--safe-top) + var(--sp-4));
   right: calc(var(--safe-right) + var(--edge));
   z-index: 6;
-  opacity: 0.45;
+  opacity: 0;
   background: rgba(9, 14, 34, 0.54);
   box-shadow: inset 0 0 0 1px var(--hairline-strong);
   transition: opacity var(--dur-quick) var(--ease-standard);
+}
+
+@media (pointer: coarse) {
+  .pure-restore:focus { opacity: 0.65; }
 }
 
 .pure-restore:hover,
@@ -2058,7 +2065,7 @@ body.ready .stage-canvas {
 }
 
 /* Touch flight layer (left floating engraved stick + right hold pads) */
-.explore-touch {
+#ui > .explore-touch {
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -2073,7 +2080,8 @@ body.ready .stage-canvas {
 }
 
 .explore-touch.is-pure .explore-pads {
-  opacity: 0.25;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .explore-stick {

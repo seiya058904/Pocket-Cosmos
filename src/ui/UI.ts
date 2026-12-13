@@ -224,7 +224,9 @@ export class UI {
   private readonly pureRestoreBtn: HTMLButtonElement;
   private readonly shutterEl: HTMLElement;
   private shutterTimer = 0;
+  private titleFrame = 0;
   private pureView = false;
+  private beforePure: HTMLElement | null = null;
 
   private readonly toasts: HTMLElement;
   private toastList: ToastRec[] = [];
@@ -369,6 +371,14 @@ export class UI {
       { class: 'icon-btn pure-restore interactive is-hidden', 'aria-label': '显示界面', title: '显示界面 (H)', onclick: () => handlers.onTogglePureView() },
       icon(ICONS.eye),
     );
+    this.pureRestoreBtn.inert = true;
+    // In pure view the first tap anywhere brings back the eye. A drag is
+    // still a turn, and releasing the same tap cannot also press the eye.
+    window.addEventListener('pointerdown', (e) => {
+      if (this.pureView && e.target !== this.pureRestoreBtn && !this.pureRestoreBtn.contains(e.target as Node)) {
+        this.showRestore();
+      }
+    });
     this.shutterEl = h('div', { class: 'shutter-flash', 'aria-hidden': 'true' });
 
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
@@ -409,11 +419,11 @@ export class UI {
   private setShown(el: HTMLElement, on: boolean): void {
     this.regions.set(el, on);
     el.classList.toggle('is-hidden', !on);
-    el.inert = !on || !!this.modal;
+    el.inert = !on || this.pureView || !!this.modal;
   }
 
   private syncInert(): void {
-    for (const [el, on] of this.regions) el.inert = !on || !!this.modal;
+    for (const [el, on] of this.regions) el.inert = !on || this.pureView || !!this.modal;
   }
 
   /** True while a sheet (settings, codex) is open: the game ignores its keyboard shortcuts. */
@@ -455,10 +465,24 @@ export class UI {
   }
 
   setPureView(on: boolean): void {
+    if (this.pureView === on) return;
+    if (on) this.beforePure = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.pureView = on;
+    this.syncInert();
     this.root.classList.toggle('is-pure-view', on);
     this.pureRestoreBtn.classList.toggle('is-hidden', !on);
     this.pureRestoreBtn.inert = !on;
+    if (on) this.showRestore();
+    if (!on && this.beforePure?.isConnected && !this.beforePure.closest('[inert]')) {
+      this.beforePure.focus({ preventScroll: true });
+      this.beforePure = null;
+    }
+  }
+
+  private showRestore(): void {
+    for (const a of this.pureRestoreBtn.getAnimations()) a.cancel();
+    this.pureRestoreBtn.animate([{ opacity: 0.9 }, { opacity: 0.9, offset: 0.7 }, { opacity: 0 }],
+      { duration: DUR.scene * 2500, easing: cssEase('inout') });
   }
 
   get isPureView(): boolean {
@@ -506,7 +530,7 @@ export class UI {
       this.exploreLandmark.textContent = lmText;
       this.exploreLandmark.classList.toggle('is-empty', !lm);
     }
-    const viewLabel = t.viewMode === 'chase' ? '追尾' : '舱外';
+    const viewLabel = t.viewMode === 'chase' ? '追尾' : '座舱';
     const vSpan = this.exploreViewBtn.querySelector('span');
     if (vSpan && vSpan.textContent !== viewLabel) vSpan.textContent = viewLabel;
     const lightLabel = t.lightMode === 'follow' ? '昼光' : '晨昏';
@@ -661,10 +685,11 @@ export class UI {
     this.titleCard.replaceChildren(h('span', { class: 'found', text: '发现新天体' }), h('span', { class: 'name body-name', text: name }), h('span', { class: 'kind', text: kind }));
     // Start from the hidden style so the entrance always plays.
     this.titleCard.classList.remove('shown');
-    requestAnimationFrame(() => this.titleCard.classList.add('shown'));
+    this.titleFrame = requestAnimationFrame(() => this.titleCard.classList.add('shown'));
   }
 
   hideTitle(): void {
+    cancelAnimationFrame(this.titleFrame);
     this.titleCard.classList.remove('shown');
   }
 

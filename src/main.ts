@@ -126,12 +126,17 @@ ui.setMuted(audio.muted());
 audio.setVolumes(settings.master, settings.music, settings.sfx);
 flow = new Flow(stage, ui, game, fx, audio, settings);
 
-// Every button answers with a soft click.
+// Scene actions already play their own confirmation, navigation or glass cue.
+// Avoid stacking a second attack on the same gesture.
+let lastTap = -Infinity;
 document.addEventListener('click', (e) => {
-  if ((e.target as Element | null)?.closest?.('button')) {
-    audio.unlock();
-    audio.ui('tap');
-  }
+  const button = (e.target as Element | null)?.closest?.('button');
+  if (!button || button.disabled) return;
+  audio.unlock();
+  if (button.closest('.actions, .explore-row, .explore-hud, .museum-actions, .pod-picker, .cancel-flight, .back-link')) return;
+  if (e.timeStamp - lastTap < 60) return;
+  lastTap = e.timeStamp;
+  audio.ui('tap');
 });
 
 stage.start();

@@ -76,6 +76,7 @@ export class Museum {
   private focusTarget = 0;
   private dragging = false;
   private wheelTimer = 0;
+  private wheelPosition = 0;
   private loadingCount = 0;
   active = false;
   private readonly tmp = new THREE.Vector3();
@@ -133,6 +134,8 @@ export class Museum {
 
   /** Replace the displayed items (filtering or a fresh load). Keeps live bodies when possible. */
   setItems(items: MuseumItem[], focusId?: string, smooth = false): void {
+    this.dragging = false;
+    this.wheelTimer = 0;
     const hadItems = this.slots.length > 0;
     const glide = smooth && hadItems && this.active && !reducedMotion();
     const old = new Map(this.slots.map((s) => [s.item.id, s]));
@@ -251,11 +254,12 @@ export class Museum {
       this.step(delta > 0 ? 1 : -1);
       return;
     }
-    const impulse = THREE.MathUtils.clamp(delta / 240, -1.1, 1.1);
-    this.focusPos = THREE.MathUtils.clamp(this.focusPos + impulse, -0.35, this.slots.length - 0.65);
-    this.focusVel = impulse * 4.5;
-    this.focusTarget = THREE.MathUtils.clamp(Math.round(this.focusPos + impulse * 0.35), 0, this.slots.length - 1);
-    this.wheelTimer = 0.14;
+    // Accumulate trackpad deltas on a destination, never teleport the lens.
+    if (!this.wheelTimer) this.wheelPosition = this.focusTarget;
+    const impulse = THREE.MathUtils.clamp(delta / 170, -1, 1);
+    this.wheelPosition = THREE.MathUtils.clamp(this.wheelPosition + impulse, 0, this.slots.length - 1);
+    this.focusTarget = Math.round(this.wheelPosition);
+    this.wheelTimer = 0.11;
   }
 
   /** Horizontal drag in pixels while browsing (positive = move right through the ring). */
@@ -264,13 +268,14 @@ export class Museum {
     this.wheelTimer = 0;
     const perPixel = (VIEW_DISTANCE * 1.1) / (SPACING * viewWidth);
     this.focusPos = THREE.MathUtils.clamp(this.focusPos - dxPixels * perPixel, -0.35, this.slots.length - 0.65);
-    this.focusVel = -dxPixels * perPixel / dt;
+    const velocity = THREE.MathUtils.clamp(-dxPixels * perPixel / dt, -8, 8);
+    this.focusVel += (velocity - this.focusVel) * (1 - Math.exp(-dt * 32));
   }
 
   release(): void {
     this.dragging = false;
     // Project the flick, then snap to the nearest orb.
-    const projected = this.focusPos + this.focusVel * 0.18;
+    const projected = this.focusPos + (reducedMotion() ? 0 : this.focusVel * 0.16);
     this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.slots.length - 1));
   }
 
@@ -351,18 +356,12 @@ export class Museum {
       this.visualRadius = this.radius;
       this.track.scale.setScalar(this.visualRadius * 1.002);
     }
-    if (this.wheelTimer > 0) {
+    if (!this.dragging) {
       this.wheelTimer = Math.max(0, this.wheelTimer - dt);
-      if (this.wheelTimer === 0 && !this.dragging) {
-        const projected = this.focusPos + this.focusVel * 0.12;
-        this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.slots.length - 1));
-      }
-    }
-    if (!this.dragging && this.wheelTimer <= 0) {
-      // Critically damped approach to the target slot.
-      const k = 1 - Math.exp(-dt * 7.5);
-      this.focusPos += (this.focusTarget - this.focusPos) * k;
-      this.focusVel *= Math.exp(-dt * 8);
+      const target = this.wheelTimer > 0 ? this.wheelPosition : this.focusTarget;
+      const k = reducedMotion() ? 1 : 1 - Math.exp(-dt * (this.wheelTimer ? 16 : 10));
+      this.focusPos += (target - this.focusPos) * k;
+      this.focusVel = 0;
     }
     const posK = 1 - Math.exp(-dt * 9.5);
     const cam = this.stage.camera;

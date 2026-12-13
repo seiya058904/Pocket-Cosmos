@@ -22,7 +22,7 @@ export interface SynthAudioKit extends AudioKit {
   orbFocus(): void;
   milestone(): void;
   notify(): void;
-  setFlightSound(state: { speed: number; boost: number; altitude: number; atmospheric: number } | null): void;
+  setFlightSound(state: { speed: number; boost: number; altitude: number; atmospheric: number; presence?: number } | null): void;
 }
 
 export function createAudioKit(engine: AudioEngine = AudioEngine.shared()): SynthAudioKit {

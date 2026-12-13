@@ -48,6 +48,7 @@ export interface FlightAudioState {
   altitude: number;
   /** 0..1 atmospheric density (0 in vacuum / orbital space). */
   atmospheric: number;
+  presence?: number;
 }
 
 export interface ExploreSession {

@@ -94,7 +94,7 @@ export interface AudioKit {
   /** Optional: a plain notice. */
   notify?(): void;
   /** Optional: continuous exploration engine & slipstream ambience (pass null on exit). */
-  setFlightSound?(state: { speed: number; boost: number; altitude: number; atmospheric: number } | null): void;
+  setFlightSound?(state: { speed: number; boost: number; altitude: number; atmospheric: number; presence?: number } | null): void;
 }
 
 export interface CollectionEntry extends MuseumItem {

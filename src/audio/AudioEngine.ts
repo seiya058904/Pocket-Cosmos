@@ -28,6 +28,7 @@ export interface FlightAudioParams {
   boost: number;
   altitude: number;
   atmospheric: number;
+  presence?: number;
 }
 
 export interface AudioSettings {
@@ -664,7 +665,7 @@ export class AudioEngine {
         oscA.start(now);
         oscB.start(now);
         windSrc.start(now, this.rng() * Math.max(0.1, g.noise.pink.duration - 0.2));
-        glide(out.gain, 1, now, 0.24);
+        glide(out.gain, clamp(state.presence ?? 1, 0, 1), now, 0.24);
 
         rig = {
           nodes,
@@ -685,6 +686,7 @@ export class AudioEngine {
 
       if (rig.lastUpdate >= 0 && now - rig.lastUpdate < 0.045) return;
       rig.lastUpdate = now;
+      if (state.presence !== undefined) rig.out.gain.setTargetAtTime(clamp(state.presence, 0, 1), now, 0.075);
       const spd = clamp(finite(state.speed, 0.4), 0, 1);
       const bst = clamp(finite(state.boost, 0), 0, 1);
       const alt = clamp(finite(state.altitude, 0.5), 0, 1);

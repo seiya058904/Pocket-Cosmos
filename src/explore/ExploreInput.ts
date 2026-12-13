@@ -69,7 +69,7 @@ export class ExploreInput {
     private readonly isModalOpen: () => boolean,
   ) {
     this.touchLayer = makeEl('div', 'explore-touch is-hidden', uiRoot);
-    this.touchLayer.setAttribute('aria-hidden', 'true');
+    this.touchLayer.inert = true;
     this.stickBase = makeEl('div', 'explore-stick', this.touchLayer);
     this.stickKnob = makeEl('div', 'explore-stick-knob', this.stickBase);
 
@@ -96,6 +96,7 @@ export class ExploreInput {
     this.touchLayer.addEventListener('pointermove', this.onTouchMove);
     this.touchLayer.addEventListener('pointerup', this.onTouchUp);
     this.touchLayer.addEventListener('pointercancel', this.onTouchUp);
+    this.touchLayer.addEventListener('lostpointercapture', this.onTouchUp);
     this.touchLayer.addEventListener('contextmenu', this.prevent);
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -116,11 +117,13 @@ export class ExploreInput {
     // stay uncluttered until an actual touch pointer arrives.
     const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
     this.touchLayer.classList.toggle('is-hidden', !on || !coarse);
-    this.touchLayer.inert = !on;
+    this.touchLayer.inert = !on || !coarse;
   }
 
   setPureView(pure: boolean): void {
     this.touchLayer.classList.toggle('is-pure', pure);
+    this.brakeBtn.inert = this.boostBtn.inert = pure;
+    if (pure) this.reset();
   }
 
   /** Read merged keyboard + touch + pointer look + gamepad state (zero allocations). */
@@ -238,7 +241,7 @@ export class ExploreInput {
 
     if (e.code === 'Escape') {
       e.preventDefault();
-      this.onAction('exit');
+      if (!e.repeat) this.onAction('exit');
       return;
     }
     if (!e.repeat) {
@@ -294,8 +297,8 @@ export class ExploreInput {
     this.stickOriginY = e.clientY;
     this.stickX = 0;
     this.stickY = 0;
-    this.stickBase.style.left = `${e.clientX}px`;
-    this.stickBase.style.top = `${e.clientY}px`;
+    this.stickBase.style.left = `${Math.max(58, Math.min(e.clientX, window.innerWidth * 0.5 - 38))}px`;
+    this.stickBase.style.top = `${Math.min(e.clientY, window.innerHeight - 62)}px`;
     this.stickBase.classList.add('active');
     this.stickKnob.style.transform = 'translate(0px, 0px)';
     this.touchLayer.setPointerCapture(e.pointerId);
@@ -334,6 +337,11 @@ export class ExploreInput {
 
   private readonly onCanvasDown = (e: PointerEvent): void => {
     if (!this.active || this.isModalOpen()) return;
+    if (e.pointerType === 'touch') {
+      this.touchLayer.inert = false;
+      this.onTouchDown(e);
+      return;
+    }
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
     this.lookPointer = e.pointerId;
     this.lookLastX = e.clientX;
