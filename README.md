@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/cover.png" width="100%" alt="Pocket Cosmos — a luminous black hole above a deep-space observatory." />
+    <img src="docs/media/cover.webp" width="100%" alt="Pocket Cosmos — real-time WebGL 2 black hole with golden accretion disc, Einstein ring, and violet polar jets." />
   </a>
 </p>
 
@@ -10,10 +10,10 @@
 # ✦ Pocket Cosmos
 <sub>口袋宇宙 · A little universe to call your own</sub>
 
-**Discover the extraordinary. Keep what you love.**
+**Discover worlds. Fly their skies. Keep them in glass.**
 
-Open an exploration pod, witness a world take shape, and decide whether it belongs in your collection.<br />
-A cinematic, real-time 3D collecting game — playable in your browser.
+Open an exploration pod, witness a procedural celestial body take shape, pilot a scout skiff across its surface or horizon, and curate your own glass-orb observatory.<br />
+A real-time WebGL 2 cosmic collecting &amp; flight experience — playable straight in your browser.
 
 **[▶ Enter the Observatory](https://seiya058904.github.io/Pocket-Cosmos/)** · [Explore the source](https://github.com/seiya058904/Pocket-Cosmos)
 
@@ -31,174 +31,226 @@ A cinematic, real-time 3D collecting game — playable in your browser.
 <p align="center">
   <a href="#the-experience">The experience</a> ·
   <a href="#celestial-collection">Celestial collection</a> ·
+  <a href="#fly-your-discoveries">Flight &amp; recon</a> ·
   <a href="#exploration-pods">Exploration pods</a> ·
   <a href="#your-museum">Your museum</a> ·
-  <a href="#fly-your-discoveries">Flight &amp; recon</a> ·
   <a href="#play--controls">Controls</a> ·
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC DISCOVERY &nbsp;·&nbsp; SURFACE &amp; ORBITAL FLIGHT &nbsp;·&nbsp; PERSONAL MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
+<p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC REVEALS &nbsp;·&nbsp; SURFACE &amp; ORBITAL FLIGHT &nbsp;·&nbsp; GLASS-ORB MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
 
 ---
 
 ## ✨ The experience
 
-**A cosmic surprise, from the first spark to the final display.** Each expedition generates a celestial specimen with its own identity, appearance, grade, and measurable traits. You decide which discoveries become part of your museum — and which turn back into stardust for the next journey.
+**From the first spark to the glass orb.** Every expedition generates a unique celestial specimen with its own seeded geometry, shader materials, grade, and measurable traits. Inspect its story, fly across it, and decide whether it earns a brass stand in your museum — or dissolves back into stardust for your next voyage.
 
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/observatory-tour.webp" width="100%" alt="In-game tour: opening a pod, revealing an ice giant, appraising it, and placing it in the museum." />
+    <img src="docs/media/observatory-tour.webp" width="100%" alt="Real-time V4 gameplay: opening a Singularity pod, stardust collapsing into a binary star system, and sealing the discovery inside a glass orb." />
   </a><br />
-  <sub>11 seconds inside the observatory · Recorded before the V4 interface update · Click to play</sub>
+  <sub>10 seconds of live V4 gameplay · Singularity pod reveal to glass-orb capture · Click to play</sub>
 </p>
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/media/observatory.webp" width="100%" alt="A gold-and-glass exploration pod in the observatory." /><br /><strong>01 · Begin an expedition</strong><br /><sub>Choose a pod. Watch the shell open and a new celestial body emerge.</sub></td>
-    <td width="50%" valign="top"><img src="docs/media/appraisal.png" width="100%" alt="An ocean world with a mineral marker, flight controls and appraisal readings." /><br /><strong>02 · Read its story</strong><br /><sub>Inspect its grade, scale, materials, special traits, and value.</sub></td>
+    <td width="50%" valign="top">
+      <img src="docs/media/observatory.webp" width="100%" alt="V4 Observatory displaying the Singularity exploration pod and four-tier selector." /><br />
+      <strong>01 · Launch an expedition</strong><br />
+      <sub>Choose from four exploration tiers — from nearby worlds to deep-space singularities.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/appraisal.webp" width="100%" alt="V4 Appraisal interface inspecting a rare verdant world with ecology, mineral, and energy dials, crimson seal, and surface-flight button." /><br />
+      <strong>02 · Appraise every specimen</strong><br />
+      <sub>Read its Chinese name, grade seal, scale, civilization, minerals, and pinned surface traits.</sub>
+    </td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/media/museum.webp" width="100%" alt="A collected ocean world displayed inside a glass orb in the museum." /><br /><strong>03 · Make it yours</strong><br /><sub>Keep the specimen in a glass orb — or sell it for stardust.</sub></td>
-    <td width="50%" valign="top"><img src="docs/media/family-atlas.webp" width="100%" alt="A row of very different worlds and cosmic phenomena." /><br /><strong>04 · Discover the unknown</strong><br /><sub>Fill the atlas and unlock expeditions farther into the cosmos.</sub></td>
+    <td width="50%" valign="top">
+      <img src="docs/media/museum.webp" width="100%" alt="V4 Glass Museum displaying a binary star system, a black hole, and a hexagonal Dyson sphere inside illuminated glass orbs on brass stands." /><br />
+      <strong>03 · Curate your museum</strong><br />
+      <sub>Seal favorites inside glass orbs on brass stands — every kept specimen stays live and interactive.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/codex.webp" width="100%" alt="V4 Codex modal tracking discovered celestial archetypes and rare traits across five families." /><br />
+      <strong>04 · Chart the atlas</strong><br />
+      <sub>Track all 28 archetypes and 63 rare traits in the <strong>图鉴</strong> codex as your reach expands.</sub>
+    </td>
   </tr>
 </table>
 
-> **Every world is a one-of-a-kind find.** A generated seed, archetype, grade, and variant influence its shape, surface, colors, and traits. The museum preserves the actual specimen you chose to keep.
+---
 
 ## 🌌 Celestial collection
 
-**28 archetypes. Five families. Countless variations.** From fragile rocky planets to impossible structures and strange phenomena, the atlas gives every discovery a place.
+**28 archetypes. Five families. Countless variations.** Each family has its own material language — handcrafted diorama relief for terrestrial worlds, fluid marbling for gas giants, turbulent plasma for stars, horological metalwork for megastructures, and relativistic optics for anomalies.
 
-<p align="center">
-  <img src="docs/media/family-atlas.webp" width="100%" alt="Examples of celestial families: terrestrial worlds, gas giants, stars, megastructures, and anomalies." />
-  <br /><sub>FIVE FAMILIES · DIFFERENT FORMS OF THE UNIVERSE</sub>
-</p>
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <img src="docs/media/specimen-binary.webp" width="100%" alt="Interacting crimson and sapphire binary stars connected by a glowing Roche plasma stream and accretion halo." /><br />
+      <strong>Binary Stars · 双星系统</strong><br />
+      <sub>Stars · Curved Roche plasma bridge &amp; twin polar jets.</sub>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/media/specimen-star.webp" width="100%" alt="Electric blue giant star with turbulent plasma convection, flare loops, and radial coronal streamers." /><br />
+      <strong>Blue Giant · 蓝巨星</strong><br />
+      <sub>Stars · Turbulent plasma, flare loops &amp; coronal streamers.</sub>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/media/specimen-planet.webp" width="100%" alt="Verdant terrestrial world with oceans, forests, puffy clouds, glowing crystal spires, and polar aurora." /><br />
+      <strong>Verdant World · 生态行星</strong><br />
+      <sub>Terrestrial · Diorama relief, crystal spires &amp; aurora.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33.3%" valign="top">
+      <img src="docs/media/specimen-giant.webp" width="100%" alt="Starless crimson rogue gas giant cracked by glowing thermal rifts and a polar storm vortex." /><br />
+      <strong>Rogue Giant · 流浪巨星</strong><br />
+      <sub>Gas Giants · Deep thermal rifts, storm eye &amp; lightning.</sub>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/media/specimen-structure.webp" width="100%" alt="Concentric gilded Alderson disc with oceans and city networks orbiting a glowing central star." /><br />
+      <strong>Alderson Disc · 恒星巨盘</strong><br />
+      <sub>Megastructures · Concentric oceanic disc around a live star.</sub>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/media/specimen-anomaly.webp" width="100%" alt="Flared golden protoplanetary disc with ALMA-style carved planetary lanes and polar jet." /><br />
+      <strong>Protoplanetary Disc · 原行星盘</strong><br />
+      <sub>Anomalies · Carved orbital lanes &amp; newborn protoplanets.</sub>
+    </td>
+  </tr>
+</table>
 
-| Family | Archetypes | Discoveries |
+| Family | Archetypes | Signature discoveries |
 | :--- | :---: | :--- |
-| 🪐 **Terrestrial worlds** | 10 | Oceans, glaciers, deserts, volcanic surfaces, mineral formations, cities, and tidally locked eyeball worlds. |
-| ☁️ **Gas giants** | 5 | Swirling cloud bands, polar vortices, immense rings, icy atmospheres, and starless rogue giants cracked by deep thermal rifts. |
-| ☀️ **Stars** | 6 | Glowing surfaces, pulsing shells, winds, coronal structures, and interacting binary pairs with curved Roche plasma streams. |
-| ◈ **Megastructures** | 3 | Dyson constructions, ringworlds, and concentric Alderson discs built around a bobbing central star. |
-| ✧ **Anomalies** | 4 | Black holes, drifting nebulae, shattered planetary bodies, and flared protoplanetary discs with carved planetary lanes. |
+| 🪐 **Terrestrial worlds** | 10 | Verdant biospheres, oceans, glaciers, volcanic worlds, crystal spires, ecumenopolises, and tidally locked eyeball worlds. |
+| ☁️ **Gas giants** | 5 | Banded Jovians, polar vortices, grand ring systems, ice giants, and starless rogue giants split by thermal rifts. |
+| ☀️ **Stars** | 6 | Red/yellow dwarfs, sapphire blue giants, white dwarfs, magnetic pulsars, and interacting binary pairs with Roche plasma streams. |
+| ◈ **Megastructures** | 3 | Gilded hexagonal Dyson spheres, habitable ringworlds, and concentric Alderson discs around bobbing central stars. |
+| ✧ **Anomalies** | 4 | Relativistic black holes, stellar nurseries, shattered molten worlds, and flared protoplanetary discs. |
 
-<details>
-<summary><strong>View the 12-specimen gallery</strong></summary>
+Every discovery receives a procedurally composed Chinese name, catalogue serial, and grade seal — **凡品 → 良品 → 珍品 → 绝品 → 孤品**. Keep a humble world you fell in love with, or trade a prized find for stardust to fund deeper expeditions.
+
+---
+
+## 🧭 Fly your discoveries
+
+**Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or any glass orb in your museum — skimming low over coastal villages, forests, ridges, and sunlit cloud decks on terrestrial worlds, or banking across planetary rings, Dyson shells, and relativistic event horizons across all 28 archetypes.
+
 <p align="center">
-  <img src="docs/media/specimens.png" width="100%" alt="Twelve specimens from the five celestial families in the rendering lab." />
-  <br /><sub>Twelve examples from the development rendering lab.</sub>
+  <a href="https://seiya058904.github.io/Pocket-Cosmos/">
+    <img src="docs/media/explore-flight.webp" width="100%" alt="Real-time V4 flight reel: low-altitude terrestrial surface cruise, Dyson sphere megastructure recon, and black hole event-horizon flight." />
+  </a><br />
+  <sub>10 seconds of live V4 flight · Surface cruise → Dyson megastructure → Black hole horizon · Click to play</sub>
 </p>
-</details>
 
-### 🔍 A closer look at every discovery
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/media/explore-surface.webp" width="100%" alt="Scout skiff cruising low over a coastal red-roofed village, turquoise cove, and pine forests." /><br />
+      <strong>Surface cruise · Terrestrial worlds</strong><br />
+      <sub>Terrain-following low-altitude flight over coastlines, villages, ridges, and dynamic cloud decks.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/explore-giant.webp" width="100%" alt="Scout skiff banking past marbled storm bands, polar aurora, and golden rings of a gas giant." /><br />
+      <strong>Close orbit · Gas giants</strong><br />
+      <sub>Sweep past marbled storm bands, polar aurorae, shepherd moons, and grand planetary rings.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/media/explore-dyson.webp" width="100%" alt="Scout skiff gliding over a violet-and-gold hexagonal Dyson lattice enclosing a blazing star." /><br />
+      <strong>Megastructure recon · Dyson spheres</strong><br />
+      <sub>Glide above gilded geodesic lattices, solar sails, and starlift beams built around living stars.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/explore-blackhole.webp" width="100%" alt="Scout skiff arcing above a glowing orange-gold black hole accretion disc and photon ring." /><br />
+      <strong>Horizon recon · Black holes &amp; anomalies</strong><br />
+      <sub>Trace relativistic accretion discs and polar jets — toggle chase/cockpit (<code>V</code>), pure view (<code>H</code>), or PNG snapshots (<code>P</code>).</sub>
+    </td>
+  </tr>
+</table>
 
-Each find receives a Chinese name, catalogue serial, and grade — **凡品 → 良品 → 珍品 → 绝品 → 孤品**. Depending on its family, the appraisal can include radius, ecological conditions, civilization, resources, energy, and unusual traits. Visual markers link some readings to the object itself.
+> **Flight tips:** Heading is measured clockwise from local north, and landmark arrows point relative to your skiff. Hold `Space` (or **缓行**) to hover-brake and tilt toward the surface, press `L` to switch daylight/terminator lighting, or open **?** anytime for controls.
 
-A beautiful common discovery might deserve pride of place. A valuable rare one might finance your next expedition. The choice is yours.
+---
 
 ## 🚀 Exploration pods
 
-Progress from nearby space toward rare cosmic wonders. Your **discovery count** unlocks new tiers, while **stardust (✦)** pays for openings. Sold specimens still count as discoveries.
+Progress from nearby space toward rare cosmic wonders. Your **discovery count** unlocks new tiers while **stardust (✦)** pays for openings — sold specimens still count toward unlocks.
 
 | Pod | Unlock at | Cost | Beyond the horizon |
 | :--- | ---: | ---: | :--- |
 | **近域 · Near Field** | Start | ✦ 120 | Terrestrial planets and gas giants |
 | **深空 · Deep Space** | 6 discoveries | ✦ 450 | More giants and the first shattered worlds |
-| **星海 · Stellar Sea** | 18 discoveries | ✦ 1,500 | Stars and rarer celestial families |
-| **奇点 · Singularity** | 40 discoveries | ✦ 5,000 | Better access to megastructures and anomalies |
+| **星海 · Stellar Sea** | 18 discoveries | ✦ 1,500 | Stars, binaries, and rarer celestial families |
+| **奇点 · Singularity** | 40 discoveries | ✦ 5,000 | Highest odds for megastructures and anomalies |
 
-**星运 · Exploration luck** makes dry streaks less punishing. Every tier tracks its own streak, with increasing chances and eventually a guaranteed **珍品**-or-better result. For exact probabilities, appraisal formulas, and progression, see [Game Systems](docs/GAME-SYSTEMS.md).
+**星运 · Exploration luck** softens dry streaks: each tier tracks its own streak with rising odds and an eventual guaranteed **珍品**-or-better find. For exact probabilities, appraisal formulas, and progression, see [Game Systems](docs/GAME-SYSTEMS.md).
+
+---
 
 ## 🏛️ Your museum
 
-<p align="center">
-  <img src="docs/media/museum.webp" width="100%" alt="A glass-orb museum display holding a procedurally generated ocean world." />
-  <br /><sub>Not a static trophy: the original seeded specimen stays yours to examine.</sub>
-</p>
+Your kept discoveries live inside a circular observatory of glass orbs and brass stands. Glide through the ring, filter by family, lift any specimen out to rotate and inspect up close, or launch straight into **surface flight** and **orbital recon**.
 
-Your collection lives in an observatory of glass orbs and brass stands. Move through the ring, filter your collection, take a specimen out to rotate and inspect it up close with a gentle horizon tilt, or launch your scout skiff directly into **surface flight** (terrestrial worlds) and **orbital recon** (gas giants, stars, megastructures, and anomalies). The **图鉴** atlas records every discovered type; the museum contains only the ones you decided to keep.
-
-### 💾 A universe that stays with you
-
-- **Automatic local saves** preserve your collection, progress, and stardust in your browser.
-- **Import / export** is available from **设置 → 存档**, so you can carry your collection to another browser.
-- **Offline revisits** work after the hosted game's files have been successfully cached during an online visit.
-- **Installable where supported:** compatible browsers may offer an app-install option.
+- **Automatic local saves** preserve your museum, codex progress, and stardust in your browser.
+- **Portable backups** via **设置 → 存档** let you export and import your collection across browsers.
+- **Offline &amp; installable:** works offline once cached, and installable as a PWA where supported.
 
 > [!IMPORTANT]
 > Saves belong to the browser profile and site address you used. Export a backup before clearing browser data or switching devices.
 
-## 🧭 Fly your discoveries
-
-**Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or from your museum — skimming low over coastlines, villages, ridges, and cloud decks on terrestrial worlds, or banking past planetary rings, Dyson shells, and relativistic horizons across all 28 archetypes.
-
-The heading is measured clockwise from local north. The small arrows beside a landmark point relative to the skiff. Open **?** for the controls. Hold **Space** or **缓行** to slow down and tilt the view toward the surface. Look for moving spiral arms around a storm eye or the shallow banks tracing an island’s coast.
-
-<p align="center">
-  <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/explore-flight.webp" width="100%" alt="In-game flight reel: low-altitude terrestrial cruise, ringed gas giant close orbit, and black hole event-horizon recon." />
-  </a><br />
-  <sub>7 seconds of real-time flight · Surface cruise, gas giant rings &amp; black hole recon · Click to play</sub>
-</p>
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/media/explore-surface.webp" width="100%" alt="Scout skiff cruising low over a coastal village, turquoise ocean, and sunlit cloud bands on a terrestrial world." /><br /><strong>Surface cruise · Terrestrial worlds</strong><br /><sub>Skim above coastlines, villages, and sunlit cloud decks with terrain-following physics and real-time shadows.</sub></td>
-    <td width="50%" valign="top"><img src="docs/media/explore-giant.webp" width="100%" alt="Scout skiff sweeping along golden planetary rings and a shepherd moon above a marbled gas giant." /><br /><strong>Close orbit · Gas giants</strong><br /><sub>Sweep past marbled storm bands, shepherd moons, and grand rings along family-tuned orbital envelopes.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/media/explore-dyson.webp" width="100%" alt="Scout skiff banking over a gilded hexagonal Dyson sphere enclosing a glowing star." /><br /><strong>Megastructure recon · Dyson spheres</strong><br /><sub>Glide above gilded geodesic shells, lattice filigree, and stellar engines built around living stars.</sub></td>
-    <td width="50%" valign="top"><img src="docs/media/explore-blackhole.webp" width="100%" alt="Scout skiff arcing past a black hole photon ring, luminous accretion disc, and violet polar jet." /><br /><strong>Horizon recon · Black holes &amp; anomalies</strong><br /><sub>Trace relativistic accretion discs and polar jets — switch chase/cockpit views, pure viewing (<code>H</code>), or save PNG snapshots (<code>P</code>).</sub></td>
-  </tr>
-</table>
+---
 
 ## 🎮 Play & controls
 
 **[▶ Play Pocket Cosmos in your browser](https://seiya058904.github.io/Pocket-Cosmos/)**
 
-The interface is in **Simplified Chinese** and supports desktop and touch layouts in portrait or landscape. You need a browser with **WebGL 2**.
+The interface is in **Simplified Chinese** and adapts smoothly across desktop, landscape, and portrait touch screens. Requires a browser with **WebGL 2**.
 
 | Action | Mouse / keyboard | Touch |
 | :--- | :--- | :--- |
 | Rotate a specimen | Drag | One-finger drag |
 | Zoom in or out | Scroll / trackpad pinch | Two-finger pinch |
-| Choose a pod | Click a named tier or use `←` / `→` in the selector | Tap a tier |
-| Shorten a discovery sequence | Click, `Space`, or `Enter` | Tap |
+| Choose a pod | Click a tier or `←` / `→` | Tap a tier |
+| Shorten a reveal | Click, `Space`, or `Enter` | Tap |
 | Browse the museum | Drag, scroll, click a neighbour orb, or `←` / `→` | Swipe or tap a neighbour orb |
-| Explore a specimen | **地表巡航** / **近轨巡航** (`WASD`/Arrows steer & climb, `Shift` boost, `Space` hover-brake, `V` chase/cockpit, `L` daylight/terminator) | Floating left thumbstick + **缓行** / **加速** pads |
-| Pure viewing & snapshot | `H` toggle HUD · `P` save PNG snapshot | Tap eye / camera icons |
-| Cancel launch or leave flight | `Esc` after closing help or pure viewing | **取消巡航** or **返回** |
-| Return a specimen to its case | **放回** or `Esc` | Tap **放回** |
-| Return from the museum | **观星台** or `Esc` | Tap **观星台** |
+| Fly a specimen | **地表巡航** / **近轨巡航** (`WASD`/Arrows steer &amp; climb, `Shift` boost, `Space` hover-brake, `V` chase/cockpit, `L` lighting) | Floating left thumbstick + **缓行** / **加速** |
+| Pure viewing &amp; photo | `H` toggle HUD · `P` save PNG snapshot | Tap eye / camera icons |
+| Leave flight / put back | `Esc` or **放回** / **观星台** | Tap **返回** / **放回** / **观星台** |
 
-After a museum flight, the specimen stays open for inspection. Confirming a sale here permanently removes it from the collection. In pure viewing, tap once to bring back the eye control.
-
-In **设置**, tune graphics quality, music and effects volume, and **简洁演出** (shorter animations). The game respects reduced-motion preferences; audio starts after interaction.
+In **设置**, tune graphics quality, music and effects volume, and **简洁演出** (shorter reveals). Respects reduced-motion preferences; procedural Web Audio starts on first interaction.
 
 <details>
-<summary><strong>See the portrait phone layout</strong></summary>
+<summary><strong>Preview the V4 portrait mobile layout</strong></summary>
 <p align="center">
-  <img src="docs/media/phone-appraisal.webp" width="275" alt="Portrait appraisal with an ocean world above its readings and actions." />
-  <br /><sub>A touch-friendly appraisal screen.</sub>
+  <img src="docs/media/phone-appraisal.webp" width="290" alt="V4 portrait mobile appraisal showing a verdant crystal world above its dials, traits, and touch controls." />
+  <br /><sub>Touch-friendly V4 portrait layout.</sub>
 </p>
 </details>
 
+---
+
 ## 🛠️ Under the stars
 
-Pocket Cosmos is a continuous Three.js scene, rather than a series of disconnected reveal screens. The pod, formation sequence, appraisal, and museum are choreographed with camera motion, effects, and synthesized sound.
+Pocket Cosmos is a single continuous Three.js scene — not a stack of disconnected modals. Pod reveals, camera choreography, particle formation, flight envelopes, glass museum displays, and synthesized audio all share one unified stage.
 
-| Layer | What it does |
+| Layer | Responsibility |
 | :--- | :--- |
-| **Procedural celestial bodies** | Seeded terrain and family-specific rendering, materials, and traits |
-| **Discovery & economy** | Weighted rolls, grades, appraisals, stardust, and progression |
-| **Cinematic presentation** | Camera sequences, particle effects, reveal timelines, and glass displays |
-| **Collection & persistence** | Museum views, catalogue progress, local saves, and backups |
-| **Procedural audio** | Web Audio music and effects synthesized in the browser |
+| **Procedural celestial bodies** | Seeded terrain, custom GLSL shaders, materials, traits, and deterministic measurements |
+| **Discovery &amp; economy** | Weighted rolls, five grades, appraisals, stardust economy, and luck protection |
+| **Cinematic stage &amp; flight** | Camera timelines, particle reveals, glass-orb museum, and 28-archetype flight envelopes |
+| **Collection &amp; persistence** | Museum ring, 28-archetype / 63-trait codex, local saves, and portable JSON backups |
+| **Procedural audio** | Real-time Web Audio ambient music and interaction foley synthesized in-browser |
 
 Built with **TypeScript · Three.js · Vite · WebGL 2 · Web Audio**.
 
-For a deeper technical tour: [Architecture](docs/ARCHITECTURE.md) · [Visual Design](docs/DESIGN.md) · [Game Systems](docs/GAME-SYSTEMS.md) · [Audio](docs/AUDIO.md) · [Browser QA](scripts/qa/README.md).
+Deep-dive docs: [Architecture](docs/ARCHITECTURE.md) · [Visual Design](docs/DESIGN.md) · [Game Systems](docs/GAME-SYSTEMS.md) · [Audio](docs/AUDIO.md) · [Browser QA](scripts/qa/README.md).
+
+---
 
 ## ⚙️ Development
 
@@ -211,7 +263,7 @@ npm ci
 npm run dev
 ```
 
-Open the local address printed by Vite. The development server also includes `/lab.html` for inspecting individual generated bodies.
+Open the local address printed by Vite (the dev server also exposes `/lab.html` for inspecting individual bodies).
 
 ```bash
 npm run typecheck
@@ -220,7 +272,7 @@ npm run build
 npm run preview
 ```
 
-Production assets are written to `dist/`. The [GitHub Pages workflow](.github/workflows/pages.yml) deploys the `main` branch.
+Production assets build to `dist/`. The [GitHub Pages workflow](.github/workflows/pages.yml) deploys `main` automatically.
 
 <details>
 <summary><strong>Source directory guide</strong></summary>
@@ -240,7 +292,7 @@ Production assets are written to `dist/`. The [GitHub Pages workflow](.github/wo
 
 ## 📜 Origin & credits
 
-Pocket Cosmos is a derivative of [Tiny Planet](https://github.com/lasseastrup/Tinyplanet), a procedural planet generator by **lasseastrup**, whose author granted permission to publish this derivative. The observatory, collection game, additional celestial families, appraisal, and synthesized audio are part of Pocket Cosmos.
+Pocket Cosmos is a derivative of [Tiny Planet](https://github.com/lasseastrup/Tinyplanet), a procedural planet generator by **lasseastrup**, whose author granted permission to publish this derivative. The observatory, collection game, additional celestial families, flight system, appraisal, and synthesized audio are part of Pocket Cosmos.
 
 For upstream attribution and applicable rights, read [NOTICE.md](NOTICE.md) and the [third-party notices](public/third-party-notices.txt). The original project's rights and third-party terms remain in effect.
 
