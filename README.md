@@ -50,7 +50,7 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
     <img src="docs/media/observatory-tour.webp" width="100%" alt="Real-time V4 gameplay: opening a Singularity pod, stardust collapsing into a binary star system, and sealing the discovery inside a glass orb." />
   </a><br />
-  <sub>10 seconds of live V4 gameplay · Singularity pod reveal to glass-orb capture · Click to play</sub>
+  <sub>11 seconds of continuous V4 gameplay · Singularity pod reveal, appraisal &amp; glass-orb museum capture · Click to play</sub>
 </p>
 
 <table>
