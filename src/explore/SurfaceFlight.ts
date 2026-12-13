@@ -3,7 +3,7 @@ import type { TerrestrialView } from '../bodies/terrestrial/TerrestrialView';
 import type { BodySpec } from '../cosmos/spec';
 import { propScale } from '../planet/params';
 import { reducedMotion } from '../ui/motion';
-import { cameraArc } from './cameraArc';
+import { FlightCamera } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
 import { SurfaceSampler, type GroundSample } from './SurfaceSampler';
 import type {
@@ -31,12 +31,8 @@ const _mat = new THREE.Matrix4();
 const _matInv = new THREE.Matrix4();
 const _qA = new THREE.Quaternion();
 const _qB = new THREE.Quaternion();
-const _qSlerp = new THREE.Quaternion();
 const _qWorld = new THREE.Quaternion();
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
 
 /** Advance unit sphere point `dir` along unit tangent `fwd` by great-circle angle `rad` (in-place). */
 export function advanceGreatCircle(dir: THREE.Vector3, fwd: THREE.Vector3, rad: number): void {
@@ -128,11 +124,8 @@ export class SurfaceFlight implements ExploreSession {
   private camSettled = false;
   private observationDelay = 0;
 
-  // Orbit endpoint in planet-local `spin` frame for continuous dive/pull-out blends.
-  private readonly orbitDir = new THREE.Vector3(0, 0.3, 1).normalize();
-  private orbitDist = 3.8;
-  private readonly orbitUp = new THREE.Vector3(0, 1, 0);
-  private orbitFov = 35;
+  readonly flightCamera = new FlightCamera();
+  private sunlight = 1;
 
   private viewMode: ExploreViewMode = 'chase';
   private lightMode: ExploreLightMode = 'follow';
@@ -177,6 +170,7 @@ export class SurfaceFlight implements ExploreSession {
     initialSunWorld: THREE.Vector3,
     private readonly setSun: (dir: THREE.Vector3) => void,
     castShadow = true,
+    private readonly sharedCraft?: ScoutCraft,
   ) {
     const p = view.params;
     const planet = view.planet;
@@ -225,10 +219,14 @@ export class SurfaceFlight implements ExploreSession {
     this.radius = g0.ceilingRadius + this.unit * this.targetAlt;
 
     // Eyeball worlds default to natural lighting so the iconic substellar-to-twilight climate stays anchored.
-    if (spec.archetype === 'eyeball') this.lightMode = 'natural';
+    if (spec.archetype === 'eyeball') {
+      this.lightMode = 'natural';
+      this.sunlight = 0;
+    }
 
-    this.craft = new ScoutCraft(castShadow);
+    this.craft = sharedCraft ?? new ScoutCraft(castShadow);
     const craftScale = this.unit * 0.54;
+    this.craft.setVisible(true);
     this.craft.root.scale.setScalar(craftScale);
     planet.spin.add(this.craft.root);
     planet.spin.add(this.craft.trailPoints);
@@ -259,6 +257,7 @@ export class SurfaceFlight implements ExploreSession {
   setViewMode(mode: ExploreViewMode): void {
     // Never interpolate from a stale chase position on the other hemisphere.
     if (mode !== this.viewMode) this.camSettled = false;
+    if (mode !== this.viewMode) this.flightCamera.changeView(reducedMotion() ? 0 : 0.32);
     this.viewMode = mode;
     this.telemetry.viewMode = mode;
     this.craft.setVisible(mode === 'chase');
@@ -268,24 +267,14 @@ export class SurfaceFlight implements ExploreSession {
   setLightMode(mode: ExploreLightMode): void {
     this.lightMode = mode;
     this.telemetry.lightMode = mode;
-    if (mode === 'natural') this.setSun(this.originalSun);
   }
 
   setDiveBlend(t: number): void {
     this.diveBlend = THREE.MathUtils.clamp(t, 0, 1);
   }
 
-  syncOrbitPose(camPos: THREE.Vector3, camUp: THREE.Vector3, fov: number): void {
-    this.view.planet.root.updateMatrixWorld(true);
-    _matInv.copy(this.view.planet.spin.matrixWorld).invert();
-    _v1.copy(camPos).applyMatrix4(_matInv);
-    this.orbitDist = Math.max(1.5, _v1.length());
-    this.orbitDir.copy(_v1).normalize();
-    this.orbitUp.copy(camUp).transformDirection(_matInv);
-    this.orbitUp.addScaledVector(this.orbitDir, -this.orbitUp.dot(this.orbitDir));
-    if (this.orbitUp.lengthSq() < 1e-6) this.orbitUp.set(0, 1, 0);
-    this.orbitUp.normalize();
-    this.orbitFov = fov;
+  syncOrbitPose(camPos: THREE.Vector3, camUp: THREE.Vector3, fov: number, orientation?: THREE.Quaternion): void {
+    this.flightCamera.start(camPos, camUp, fov, orientation);
   }
 
   update(
@@ -315,9 +304,10 @@ export class SurfaceFlight implements ExploreSession {
 
     // Optional follow sunlight: keeps the landscape ahead warmly lit with crisp forward shadows.
     // PlanetView.update has already resolved spin.matrixWorld this frame.
-    if (this.lightMode === 'follow' && this.diveBlend > 0.01) {
-      this.updateCarrySun();
-    }
+    const target = this.lightMode === 'follow' ? 1 : 0;
+    this.sunlight += (target - this.sunlight) * (1 - Math.exp(-clampedDt * 7));
+    if (Math.abs(target - this.sunlight) < 0.001) this.sunlight = target;
+    this.updateCarrySun();
 
     // Update craft ion thrusters & contrails.
     this.craft.updateEffects(
@@ -472,7 +462,7 @@ export class SurfaceFlight implements ExploreSession {
     // Transform from planet.spin local space into world space.
     this.sunWorld.copy(_v2).transformDirection(this.view.planet.spin.matrixWorld).normalize();
     // Smoothly blend from originalSun during dive so lighting never snaps.
-    const k = easeInOutCubic(this.diveBlend);
+    const k = this.diveBlend * this.sunlight;
     if (k < 0.999) {
       slerpDirection(this.originalSun, this.sunWorld, k, _v3);
       this.setSun(_v3);
@@ -585,53 +575,26 @@ export class SurfaceFlight implements ExploreSession {
     // Build chase quaternion in planet-local space.
     _mat.lookAt(_camPosL, _camTargetL, _camUpL);
     const chaseQuat = _qA.setFromRotationMatrix(_mat);
-    const chaseDist = _camPosL.length();
-    const chaseDir = _v1.copy(_camPosL).divideScalar(Math.max(chaseDist, 1e-4));
-
-    const b = easeInOutCubic(this.diveBlend);
-    const planetMat = this.view.planet.spin.matrixWorld;
-    let finalFov = chaseFov;
-    let finalNear = Math.min(0.015, u * 0.25);
-
-    if (b >= 0.999) {
-      camera.position.copy(_camPosL).applyMatrix4(planetMat);
-      _qWorld.setFromRotationMatrix(planetMat);
-      camera.quaternion.copy(_qWorld).multiply(chaseQuat);
-      camera.up.copy(_camUpL).transformDirection(planetMat).normalize();
-    } else {
-      // Seamless log-distance spherical orbit <-> chase blend around the planet (never cuts through!).
-      const orbitPosL = _v2.copy(this.orbitDir).multiplyScalar(this.orbitDist);
-      _mat.lookAt(orbitPosL, _v3.set(0, 0, 0), this.orbitUp);
-      const orbitQuat = _qB.setFromRotationMatrix(_mat);
-
-      const dirNow = _v4;
-      cameraArc(this.orbitDir, chaseDir, orbitQuat, chaseQuat,
-        Math.min(1, b * 1.12), easeInOutCubic(Math.min(1, b * 1.05)), dirNow, _qSlerp);
-      const distNow = Math.exp(Math.log(this.orbitDist) + (Math.log(chaseDist) - Math.log(this.orbitDist)) * b);
-      const posNowL = dirNow.multiplyScalar(distNow);
-
-      camera.position.copy(posNowL).applyMatrix4(planetMat);
-      _qWorld.setFromRotationMatrix(planetMat);
-      camera.quaternion.copy(_qWorld).multiply(_qSlerp);
-      camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
-
-      finalFov = this.orbitFov + (chaseFov - this.orbitFov) * b;
-      finalNear = 0.05 + (finalNear - 0.05) * b;
-    }
-
-    if (Math.abs(camera.fov - finalFov) > 0.02 || Math.abs(camera.near - finalNear) > 0.0005) {
-      camera.fov = finalFov;
-      camera.near = finalNear;
-      camera.aspect = aspect;
-      camera.clearViewOffset();
-      camera.updateProjectionMatrix();
+    const world = this.view.planet.spin.matrixWorld;
+    _camPosL.applyMatrix4(world);
+    _qWorld.setFromRotationMatrix(world).multiply(chaseQuat).normalize();
+    this.flightCamera.apply(camera, _camPosL, _qWorld, chaseFov, Math.min(0.015, u * 0.25),
+      aspect, this.diveBlend, dt, this.sampler.oceanRadius, this.sampler.maxSurfaceRadius + u);
+    if (this.flightCamera.changingView || this.diveBlend < 1) {
+      // Smoothing two safe endpoints can still skim a ridge between them.
+      const eye = _v1.copy(camera.position).applyMatrix4(_matInv.copy(world).invert());
+      const distance = eye.length();
+      eye.normalize();
+      const floor = this.sampler.sample(eye.x, eye.y, eye.z, this.camSample).ceilingRadius + 0.35 * u;
+      if (distance < floor) camera.position.copy(eye).multiplyScalar(floor).applyMatrix4(world);
     }
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.craft.dispose();
+    if (this.sharedCraft) this.craft.detach();
+    else this.craft.dispose();
     this.view.planet.shadowReach = 0;
     this.view.setFlightCloudFade(0);
     this.setSun(this.originalSun);

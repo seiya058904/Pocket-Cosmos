@@ -407,9 +407,14 @@ export class ScoutCraft {
     void this.tmpC;
   }
 
-  dispose(): void {
+  detach(): void {
     this.root.removeFromParent();
     this.trailPoints.removeFromParent();
+    this.clearTrail();
+  }
+
+  dispose(): void {
+    this.detach();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
     this.trailGeo.dispose();

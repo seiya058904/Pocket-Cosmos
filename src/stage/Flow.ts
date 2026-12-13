@@ -6,6 +6,7 @@ import { buildSpec } from '../cosmos/buildSpec';
 import type { BodySpec } from '../cosmos/spec';
 import { ExploreInput, type ExploreAction } from '../explore/ExploreInput';
 import { OrbitalFlight, orbitalEnvelopeFor } from '../explore/OrbitalFlight';
+import { ScoutCraft } from '../explore/ScoutCraft';
 import { SurfaceFlight } from '../explore/SurfaceFlight';
 import type { ExploreSession } from '../explore/types';
 import type { AppraisalView, SettingsView, UI } from '../ui/UI';
@@ -74,6 +75,7 @@ export class Flow {
   /** The pod's current depart amount (0 = in place, 1 = gone), so re-forming resumes smoothly. */
   private podDepart = 0;
   /** Active planetary/orbital exploration session. */
+  private readonly scout = new ScoutCraft();
   private explore: ExploreSession | null = null;
   private readonly exploreInput: ExploreInput;
   private exploreReturnState: 'appraisal' | 'inspect' = 'inspect';
@@ -111,6 +113,7 @@ export class Flow {
         const input = this.exploreInput.poll(dt);
         const { width, height } = this.stage.viewport;
         this.explore.update(time, dt, input, this.stage.camera, width, height);
+        this.stage.applyFlightInsets(this.explore.flightCamera.baseFov);
         this.stage.camera.updateMatrixWorld();
         this.audio.setFlightSound?.(this.exploreExiting ? null : this.explore.audioState());
         this.exploreHudAccum += dt;
@@ -356,7 +359,7 @@ export class Flow {
   /** Tap during a sequence: hurry it along. */
   hurry(): void {
     const tl = this.timeline;
-    if (!tl || tl.done || tl.speed >= 3.2 || this.state === 'boot' || this.state === 'observatory' || this.state === 'museum' || this.state === 'inspect') return;
+    if (this.state === 'explore' || !tl || tl.done || tl.speed >= 3.2 || this.state === 'boot' || this.state === 'observatory' || this.state === 'museum' || this.state === 'inspect') return;
     tl.speed = 3.2;
     this.audio.hurry?.();
     this.audio.setTimeScale?.(tl.speed);
@@ -421,7 +424,10 @@ export class Flow {
 
   private run(tl: Timeline): Promise<boolean> {
     this.timeline?.cancel();
-    tl.speed = (this.settings.quickShows ? 2 : 1) * (reducedMotion() ? 1.6 : 1);
+    // Flight has a dedicated calm path. Stacking the ceremony multipliers
+    // compresses a turn into a handful of frames and makes Esc unreliable.
+    tl.speed = this.state === 'explore' ? (this.settings.quickShows ? 1.3 : 1)
+      : (this.settings.quickShows ? 2 : 1) * (reducedMotion() ? 1.6 : 1);
     this.audio.setTimeScale?.(tl.speed);
     this.timeline = tl;
     if (this.state === 'birth') this.ui.setSkipHint(tl.speed < 3.2);
@@ -548,7 +554,7 @@ export class Flow {
     try {
       const podObjects = this.fx.pod.compileObjects ?? [this.fx.pod.object];
       await this.stage.precompile([...orbs.map((o) => o.object), this.scan.object, this.fx.dust.object]);
-      await this.stage.precompile(podObjects, [], true);
+      await this.stage.precompile([...podObjects, this.scout.root, this.scout.trailPoints], [], true);
     } finally {
       for (const o of orbs) o.dispose();
     }
@@ -796,7 +802,7 @@ export class Flow {
     else this.stage.setViewInsets(Math.min(380, w * 0.34) + 56, 0);
   }
 
-  private async appraisal(instant: boolean, inspect = false): Promise<void> {
+  private async appraisal(instant: boolean, inspect = false, landed = false): Promise<void> {
     const hero = this.hero;
     if (!hero?.appraisal) return;
     this.state = inspect ? 'inspect' : 'appraisal';
@@ -817,14 +823,12 @@ export class Flow {
     to.target.copy(ORIGIN);
     to.position.copy(dir).multiplyScalar(dist);
     const tl = new Timeline();
-    tl.tween(0, 1.2, (p) => this.director.blend(from, to, p, 'orbit'), ease.inOutCubic);
+    if (!landed) tl.tween(0, instant ? 0.58 : 1.2, (p) => this.director.blend(from, to, p, 'orbit'), ease.inOutSine);
+    this.ui.setLabelBusy(true);
     if (instant) {
-      tl.at(0.2, () => {
-        this.ui.revealAll();
-        this.showAllPins();
-      });
+      this.ui.revealAll();
+      this.showAllPins();
     } else {
-      this.ui.setLabelBusy(true);
       const r = Math.max(1, Math.min(extent, 1.25));
       this.scan.setColor(gradeColor(hero.spec.grade));
       const scanStart = 0.6;
@@ -848,10 +852,10 @@ export class Flow {
       tl.at(scanStart + scanLen + 0.3, () => {
         this.ui.stampSeal();
         this.audio.seal(hero.spec.grade);
-        this.ui.setLabelBusy(false);
       });
     }
-    if (!(await this.run(tl))) return;
+    if (!landed && !(await this.run(tl))) return;
+    this.ui.setLabelBusy(false);
     this.scan.set(0, 1, 0);
     const minDist = hero.view instanceof TerrestrialView
       ? Math.max(1.26, 1 + Math.max(0, hero.view.planet.terrainInfo?.maxHeight ?? 0.7) * 0.16 + 0.16)
@@ -1234,6 +1238,7 @@ export class Flow {
         this.stage.sunDir,
         (dir) => this.stage.setSunDirection(dir),
         this.stage.quality.defines.SUN_SHADOWS > 0,
+        this.scout,
       );
     }
     return new OrbitalFlight(
@@ -1244,6 +1249,7 @@ export class Flow {
       this.stage.sunDir,
       (dir) => this.stage.setSunDirection(dir),
       hero.appraisal?.traits,
+      this.scout,
     );
   }
 
@@ -1264,14 +1270,14 @@ export class Flow {
     this.audio.mood('explore');
     this.ui.setPureView(false);
     this.ui.hideAppraisal();
-    this.ui.setMode('sealing');
+    this.ui.setMode('approach');
     this.stage.controls.stop();
     this.stage.controls.enabled = false;
     this.stage.freeCamera = false;
     this.stage.setViewInsets(0, 0);
 
     // Seed exact orbital starting pose so the dive is continuous with zero jump.
-    session.syncOrbitPose(this.stage.camera.position, this.stage.camera.up, this.stage.fov);
+    session.syncOrbitPose(this.stage.camera.position, this.stage.camera.up, this.stage.fov, this.stage.camera.quaternion);
     this.exploreDiveProgress = 0;
     session.setDiveBlend(0);
     this.explore = session;
@@ -1279,7 +1285,7 @@ export class Flow {
     this.ui.setExploreMeta(hero.appraisal?.name || hero.spec.name || '无名天体', session.modeLabel);
     this.ui.updateExploreHud(session.telemetry);
 
-    const dur = reducedMotion() ? 0.55 : 1.55;
+    const dur = reducedMotion() ? 1.25 : session.kind === 'surface' ? 2.15 : 1.9;
     const tl = new Timeline();
     tl.at(0, () => this.audio.whoosh(0.65, dur));
     tl.tween(
@@ -1289,17 +1295,17 @@ export class Flow {
         this.exploreDiveProgress = p;
         session.setDiveBlend(p);
       },
-      ease.inOutCubic,
+      ease.inOutSine,
     );
-    tl.at(dur * 0.42, () => {
+    tl.at(dur * 0.86, () => {
       if (this.state === 'explore' && this.explore === session && !this.exploreExiting) {
         this.ui.setMode('explore');
         this.exploreInput.setActive(true);
       }
     });
     const completed = await this.run(tl);
-    this.exploreDiving = false;
     if (!completed || this.explore !== session || this.exploreExiting) return;
+    this.exploreDiving = false;
     this.exploreDiveProgress = 1;
     session.setDiveBlend(1);
     this.ui.setMode('explore');
@@ -1316,39 +1322,31 @@ export class Flow {
     this.exploreInput.setActive(false);
     this.exploreInput.setPureView(false);
     this.ui.setPureView(false);
-    this.ui.setMode('sealing');
+    this.ui.setMode('returning');
     this.audio.setFlightSound?.(null);
     this.audio.ui('back');
 
-    // Pull straight back out above the craft's current hemisphere into orbital framing.
+    const startBlend = Math.max(Number.EPSILON, this.exploreDiveProgress);
+    this.appraisalInsets();
     const dist = this.stage.fitDistance(hero.view.extent, 0.7);
-    const outDir = this.tmp.copy(this.stage.camera.position).sub(ORIGIN);
-    if (outDir.lengthSq() < 1e-4) outDir.set(0.3, 0.25, 1);
-    outDir.normalize();
-    const outPos = this.tmp2.copy(outDir).multiplyScalar(dist);
-    const outUp = new THREE.Vector3(0, 1, 0);
-    if (Math.abs(outDir.y) > 0.92) outUp.set(0, 0, 1);
-    session.syncOrbitPose(outPos, outUp, 35);
-
-    const startBlend = Math.max(0.05, this.exploreDiveProgress);
-    const dur = (reducedMotion() ? 0.45 : 1.15) * Math.max(0.45, startBlend);
+    session.flightCamera.release(this.stage.camera, startBlend, dist);
+    const dur = (reducedMotion() ? 1.05 : 1.75) * Math.max(0.18, Math.sqrt(startBlend));
     const tl = new Timeline();
-    tl.at(0, () => this.audio.whoosh(0.45, dur));
-    tl.tween(
-      0,
-      dur,
-      (p) => {
-        this.exploreDiveProgress = startBlend * (1 - p);
-        session.setDiveBlend(this.exploreDiveProgress);
-      },
-      ease.inOutCubic,
-    );
-    await this.run(tl);
+    if (startBlend > 0.12) {
+      this.stage.setViewInsets(0, 0);
+      tl.at(dur * 0.64, () => this.appraisalInsets());
+      tl.at(0, () => this.audio.whoosh(0.45, dur));
+    }
+    tl.tween(0, dur, (p) => {
+      this.exploreDiveProgress = startBlend * (1 - p);
+      session.setDiveBlend(this.exploreDiveProgress);
+    }, ease.inOutSine);
+    if (!(await this.run(tl)) || this.explore !== session || this.hero !== hero) return;
 
     this.cleanupExplore();
     this.stage.controls.enabled = true;
     this.director.take();
-    await this.appraisal(true, this.exploreReturnState === 'inspect');
+    await this.appraisal(true, this.exploreReturnState === 'inspect', true);
     if (!this.explore && this.hero === hero) this.ui.focusExplore();
   }
 
@@ -1604,6 +1602,7 @@ export class Flow {
     this.timeline = null;
     this.cleanupExplore();
     this.exploreInput.dispose();
+    this.scout.dispose();
     this.travelOrb?.dispose();
     this.travelOrb = null;
     this.museum.dispose();

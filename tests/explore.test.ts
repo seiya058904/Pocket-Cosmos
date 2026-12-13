@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { loadAllFamilies } from '../src/cosmos/archetypes';
 import { buildSpec } from '../src/cosmos/buildSpec';
 import { GRADES } from '../src/cosmos/spec';
+import { FlightCamera } from '../src/explore/cameraArc';
 import { ScoutCraft } from '../src/explore/ScoutCraft';
 import { SHADOW_LAYER } from '../src/render/SunShadow';
 import { sighting } from '../src/explore/sighting';
@@ -210,5 +211,44 @@ test('sighting direction follows steering across a pole', () => {
   for (const [turn, label] of [[-1, '↖'], [0, '↑'], [1, '↗']] as const) {
     const target = forward.clone().applyAxisAngle(up, -turn * 0.6);
     assert.equal(sighting('峰', up, forward, target), label + ' 峰');
+  }
+});
+
+test('dive keeps a visible limb and takes over a tilted, partially cancelled camera exactly', () => {
+  for (const cancel of [0, 4, 47, 82, 100]) {
+    const path = new FlightCamera();
+    const cam = new THREE.PerspectiveCamera(35, 16 / 9, 0.05, 100);
+    const start = new THREE.Vector3(3, 2, -5);
+    cam.position.copy(start);
+    cam.lookAt(0, 0, 0);
+    cam.rotateX(0.18);
+    const end = new THREE.Vector3(0, 0, 1.22);
+    const chase = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.17);
+    path.start(start, cam.up, 35, cam.quaternion);
+    const render = (b: number) => path.apply(cam, end, chase, 55, 0.01, 16 / 9, b, 1 / 60, 1, 1.17);
+    const verify = () => {
+      const pitch = cam.position.angleTo(cam.getWorldDirection(new THREE.Vector3()).negate());
+      const limb = Math.asin(1 / cam.position.length());
+      assert.ok(pitch < limb + THREE.MathUtils.degToRad(cam.fov / 2), 'planet left the frame');
+    };
+    const initial = cam.quaternion.clone();
+    for (let i = 0; i <= cancel; ++i) {
+      render(i / 100);
+      if (!i) assert.ok(cam.quaternion.angleTo(initial) < 1e-6);
+      verify();
+    }
+    const before = cam.clone();
+    const blend = Math.max(Number.EPSILON, cancel / 100);
+    path.release(cam, blend, start.length());
+    render(blend);
+    assert.ok(cam.position.distanceTo(before.position) < 1e-7);
+    assert.ok(cam.quaternion.angleTo(before.quaternion) < 1e-6);
+    assert.equal(cam.fov, before.fov);
+    for (let i = 99; i >= 0; --i) {
+      render(blend * i / 100);
+      verify();
+    }
+    assert.ok(cam.position.distanceTo(start) < 1e-7);
+    assert.equal(cam.fov, 35);
   }
 });

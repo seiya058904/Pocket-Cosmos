@@ -2249,3 +2249,10 @@ body.ready .stage-canvas {
     height: 60px;
   }
 }
+
+.cancel-flight {
+  position: absolute;
+  left: calc(var(--edge) + var(--safe-left));
+  top: calc(var(--sp-4) + var(--safe-top));
+  background: var(--chart);
+}

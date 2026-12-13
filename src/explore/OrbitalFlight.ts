@@ -3,7 +3,7 @@ import type { AnchorTopic, BodyView } from '../bodies/BodyView';
 import type { BodySpec } from '../cosmos/spec';
 import { reducedMotion } from '../ui/motion';
 import { sighting } from './sighting';
-import { cameraArc } from './cameraArc';
+import { FlightCamera } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
 import { advanceGreatCircle } from './SurfaceFlight';
 import type {
@@ -27,11 +27,7 @@ const _camUp = new THREE.Vector3();
 const _mat = new THREE.Matrix4();
 const _qA = new THREE.Quaternion();
 const _qB = new THREE.Quaternion();
-const _qSlerp = new THREE.Quaternion();
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
 
 function slerpDir(a: THREE.Vector3, b: THREE.Vector3, t: number, out: THREE.Vector3): THREE.Vector3 {
   const dot = THREE.MathUtils.clamp(a.dot(b), -1, 1);
@@ -221,11 +217,8 @@ export class OrbitalFlight implements ExploreSession {
   private readonly camPosSmooth = new THREE.Vector3();
   private camSettled = false;
 
-  // Orbit endpoint for seamless log-space dive/pull-out blends.
-  private readonly orbitDir = new THREE.Vector3(0, 0.26, 1).normalize();
-  private orbitDist = 5.0;
-  private readonly orbitUp = new THREE.Vector3(0, 1, 0);
-  private orbitFov = 35;
+  readonly flightCamera = new FlightCamera();
+  private sunlight = 1;
 
   private viewMode: ExploreViewMode = 'chase';
   private lightMode: ExploreLightMode = 'natural';
@@ -240,6 +233,7 @@ export class OrbitalFlight implements ExploreSession {
     initialSunWorld: THREE.Vector3,
     private readonly setSun: (dir: THREE.Vector3) => void,
     private readonly traits: readonly { id: string; name: string }[] = [],
+    private readonly sharedCraft?: ScoutCraft,
   ) {
     this.originalSun.copy(initialSunWorld).normalize();
     this.bodyRadiusKm = Math.max(5000, radiusKm || 60000);
@@ -288,7 +282,8 @@ export class OrbitalFlight implements ExploreSession {
     // stars/blackholes/nebulae stay on natural light (and L toggles scenic framing lock!).
     this.lightMode = this.env.usesKeyLight ? 'follow' : 'natural';
 
-    this.craft = new ScoutCraft(false);
+    this.craft = sharedCraft ?? new ScoutCraft(false);
+    this.craft.setVisible(true);
     this.craft.root.scale.setScalar(this.unit * 0.72);
     this.scene.add(this.craft.root);
     this.scene.add(this.craft.trailPoints);
@@ -315,6 +310,7 @@ export class OrbitalFlight implements ExploreSession {
   setViewMode(mode: ExploreViewMode): void {
     // Never interpolate from a stale chase position on the other hemisphere.
     if (mode !== this.viewMode) this.camSettled = false;
+    if (mode !== this.viewMode) this.flightCamera.changeView(reducedMotion() ? 0 : 0.32);
     this.viewMode = mode;
     this.telemetry.viewMode = mode;
     this.craft.setVisible(mode === 'chase');
@@ -324,21 +320,14 @@ export class OrbitalFlight implements ExploreSession {
   setLightMode(mode: ExploreLightMode): void {
     this.lightMode = mode;
     this.telemetry.lightMode = mode;
-    if (mode === 'natural' && this.env.usesKeyLight) this.setSun(this.originalSun);
   }
 
   setDiveBlend(t: number): void {
     this.diveBlend = THREE.MathUtils.clamp(t, 0, 1);
   }
 
-  syncOrbitPose(camPos: THREE.Vector3, camUp: THREE.Vector3, fov: number): void {
-    this.orbitDist = Math.max(this.env.minR, camPos.length());
-    this.orbitDir.copy(camPos).divideScalar(Math.max(camPos.length(), 1e-4));
-    this.orbitUp.copy(camUp);
-    this.orbitUp.addScaledVector(this.orbitDir, -this.orbitUp.dot(this.orbitDir));
-    if (this.orbitUp.lengthSq() < 1e-6) this.orbitUp.set(0, 1, 0);
-    this.orbitUp.normalize();
-    this.orbitFov = fov;
+  syncOrbitPose(camPos: THREE.Vector3, camUp: THREE.Vector3, fov: number, orientation?: THREE.Quaternion): void {
+    this.flightCamera.start(camPos, camUp, fov, orientation);
   }
 
   update(
@@ -362,7 +351,10 @@ export class OrbitalFlight implements ExploreSession {
     this.bobPhase += clampedDt * (1.8 + this.boostSmooth * 1.2);
     this.syncCraftTransform();
 
-    if (this.env.usesKeyLight && this.lightMode === 'follow' && this.diveBlend > 0.01) {
+    const target = this.lightMode === 'follow' ? 1 : 0;
+    this.sunlight += (target - this.sunlight) * (1 - Math.exp(-clampedDt * 7));
+    if (Math.abs(target - this.sunlight) < 0.001) this.sunlight = target;
+    if (this.env.usesKeyLight) {
       this.updateOrbitalSun();
     }
 
@@ -402,10 +394,10 @@ export class OrbitalFlight implements ExploreSession {
     return this.audioOut;
   }
 
-  private clearanceRadius(): number {
+  private clearanceRadius(direction = this.dir): number {
     let safeMinR = this.env.minR;
     if (this.env.equatorialGuard > 0) {
-      const latitude = Math.abs(this.dir.dot(this.planeNormal));
+      const latitude = Math.abs(direction.dot(this.planeNormal));
       const lift = 1 - THREE.MathUtils.smoothstep(latitude, this.env.equatorialGuard * 0.35, this.env.equatorialGuard * 1.6);
       safeMinR += Math.max(0, this.ringEdge * 1.08 - safeMinR) * lift;
     }
@@ -488,7 +480,7 @@ export class OrbitalFlight implements ExploreSession {
     _right.crossVectors(this.dir, this.fwd).normalize();
     _v1.copy(this.fwd).multiplyScalar(-Math.cos(az)).addScaledVector(_right, Math.sin(az)).normalize();
     _v2.copy(this.dir).multiplyScalar(Math.sin(el)).addScaledVector(_v1, Math.cos(el)).normalize();
-    const k = easeInOutCubic(this.diveBlend);
+    const k = this.diveBlend * this.sunlight;
     if (k < 0.999) {
       slerpDir(this.originalSun, _v2, k, _v3);
       this.setSun(_v3);
@@ -583,41 +575,13 @@ export class OrbitalFlight implements ExploreSession {
 
     _mat.lookAt(_camPos, _camTarget, _camUp);
     const chaseQuat = _qA.setFromRotationMatrix(_mat);
-    const chaseDist = _camPos.length();
-    const chaseDir = _v1.copy(_camPos).divideScalar(Math.max(chaseDist, 1e-4));
-
-    const b = easeInOutCubic(this.diveBlend);
-    let finalFov = chaseFov;
-    let finalNear = 0.02;
-
-    if (b >= 0.999) {
-      camera.position.copy(_camPos);
-      camera.quaternion.copy(chaseQuat);
-      camera.up.copy(_camUp);
-    } else {
-      const orbitPos = _v2.copy(this.orbitDir).multiplyScalar(this.orbitDist);
-      _mat.lookAt(orbitPos, _v3.set(0, 0, 0), this.orbitUp);
-      const orbitQuat = _qB.setFromRotationMatrix(_mat);
-
-      const dirNow = _v4;
-      cameraArc(this.orbitDir, chaseDir, orbitQuat, chaseQuat,
-        Math.min(1, b * 1.12), easeInOutCubic(Math.min(1, b * 1.05)), dirNow, _qSlerp);
-      const distNow = Math.exp(Math.log(this.orbitDist) + (Math.log(chaseDist) - Math.log(this.orbitDist)) * b);
-      camera.position.copy(dirNow).multiplyScalar(distNow);
-
-      camera.quaternion.copy(_qSlerp);
-      camera.up.set(0, 1, 0).applyQuaternion(_qSlerp).normalize();
-
-      finalFov = this.orbitFov + (chaseFov - this.orbitFov) * b;
-      finalNear = 0.05 + (finalNear - 0.05) * b;
-    }
-
-    if (Math.abs(camera.fov - finalFov) > 0.02 || Math.abs(camera.near - finalNear) > 0.0005) {
-      camera.fov = finalFov;
-      camera.near = finalNear;
-      camera.aspect = aspect;
-      camera.clearViewOffset();
-      camera.updateProjectionMatrix();
+    const clearance = this.env.equatorialGuard ? this.ringEdge * 1.08 : this.env.minR;
+    this.flightCamera.apply(camera, _camPos, chaseQuat, chaseFov, 0.02,
+      aspect, this.diveBlend, dt, bodyRefR, clearance);
+    // A chase camera trails the pilot and may cross the ring plane later.
+    if (this.env.equatorialGuard) {
+      const min = this.clearanceRadius(_v1.copy(camera.position).normalize());
+      if (camera.position.lengthSq() < min * min) camera.position.setLength(min);
     }
   }
 
@@ -651,7 +615,8 @@ export class OrbitalFlight implements ExploreSession {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.craft.dispose();
+    if (this.sharedCraft) this.craft.detach();
+    else this.craft.dispose();
     if (this.env.usesKeyLight) this.setSun(this.originalSun);
   }
 }

@@ -30,6 +30,7 @@ export class Stage {
   readonly space: SpaceBackground;
   /** Key light shared by every body and standard material (world space, normalised). */
   readonly sunDir = new THREE.Vector3(0.62, 0.3, 0.72).normalize();
+  private readonly skyLight = new THREE.Color(1, 0.95, 0.88);
   readonly sunColor = new THREE.Color(1.0, 0.96, 0.9).multiplyScalar(2.4);
   readonly keyLight: THREE.DirectionalLight;
   readonly fillLight: THREE.HemisphereLight;
@@ -123,7 +124,7 @@ export class Stage {
     this.post = new PostFX(this.renderer, { dir: this.sunDir, color: this.sunColor }, this.quality);
     this.post.setLook(0.55, 3.4);
     this.space.build(this.renderer, this.scene, SKY_SEED);
-    this.space.setSun(this.sunDir, new THREE.Color(1, 0.95, 0.88), 1.2);
+    this.space.setSun(this.sunDir, this.skyLight, 1.2);
 
     window.addEventListener('resize', this.onResize);
     if (typeof ResizeObserver !== 'undefined') {
@@ -304,7 +305,7 @@ export class Stage {
   setSunDirection(dir: THREE.Vector3): void {
     this.sunDir.copy(dir).normalize();
     this.keyLight.position.copy(this.sunDir).multiplyScalar(50);
-    this.space.setSun(this.sunDir, new THREE.Color(1, 0.95, 0.88), 1.2);
+    this.space.setSun(this.sunDir, this.skyLight, 1.2);
     for (const b of this.bodies) b.setSunDirection(this.sunDir);
   }
 
@@ -478,12 +479,17 @@ export class Stage {
   /** Base vertical field of view (degrees); the view offset for insets is derived from it. */
   fov = FOV;
 
-  applyView(): void {
+  /** Flight owns the lens. Compose UI framing with it until the margins have settled. */
+  applyFlightInsets(fov: number): void {
+    if (this.insets.right || this.insets.bottom) this.applyView(fov);
+  }
+
+  applyView(fov = this.fov): void {
     const W = this.viewW;
     const H = this.viewH;
     const r = Math.min(this.insets.right, W * 0.6);
     const b = Math.min(this.insets.bottom, H * 0.7);
-    const tanHalf = Math.tan((this.fov * Math.PI) / 360);
+    const tanHalf = Math.tan((fov * Math.PI) / 360);
     this.camera.fov = (Math.atan(tanHalf * ((H + b) / H)) * 360) / Math.PI;
     this.camera.aspect = (W + r) / (H + b);
     if (r > 0 || b > 0) this.camera.setViewOffset(W + r, H + b, r, b, W, H);
@@ -494,8 +500,8 @@ export class Stage {
   /** Camera distance that frames a sphere of `radius` with some margin in the visible area. */
   fitDistance(radius: number, fill = 0.72): number {
     const tanHalf = Math.tan((this.fov * Math.PI) / 360);
-    const visH = Math.max(0.25, (this.viewH - Math.min(this.insets.bottom, this.viewH * 0.7)) / this.viewH);
-    const visW = Math.max(0.25, (this.viewW - Math.min(this.insets.right, this.viewW * 0.6)) / this.viewH);
+    const visH = Math.max(0.25, (this.viewH - Math.min(this.targetInsets.bottom, this.viewH * 0.7)) / this.viewH);
+    const visW = Math.max(0.25, (this.viewW - Math.min(this.targetInsets.right, this.viewW * 0.6)) / this.viewH);
     return Math.max(radius / (tanHalf * visH * fill), radius / (tanHalf * visW * Math.min(fill * 1.17, 0.95)));
   }
 

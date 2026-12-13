@@ -1,3 +1,4 @@
+import type { FlightCamera } from './cameraArc';
 import type * as THREE from 'three';
 
 export type ExploreKind = 'surface' | 'orbital';
@@ -58,8 +59,8 @@ export interface ExploreSession {
   setLightMode(mode: ExploreLightMode): void;
   /** 0 = orbital framing (before dive / after pullout), 1 = full active flight camera. */
   setDiveBlend(t: number): void;
-  /** Seed the orbital endpoint from the live camera pose right before diving in or pulling out. */
-  syncOrbitPose(camPos: THREE.Vector3, camUp: THREE.Vector3, fov: number): void;
+  readonly flightCamera: FlightCamera;
+  syncOrbitPose(camPos: THREE.Vector3, camUp: THREE.Vector3, fov: number, orientation?: THREE.Quaternion): void;
   /** Advance simulation and apply camera framing for this frame. */
   update(
     time: number,

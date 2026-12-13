@@ -4,7 +4,7 @@ import { h, icon, ICONS } from './dom';
 import { animateIn, exitMs, reducedMotion } from './motion';
 import { countUp, createSeal, Dial, formatNumber, GRADE_NAMES, stardustAmount } from './widgets';
 
-export type UIMode = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'inspect' | 'explore';
+export type UIMode = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'inspect' | 'explore' | 'approach' | 'returning';
 
 export interface PodTierView {
   tier: number;
@@ -135,7 +135,7 @@ export const MUSEUM_FILTERS: Array<[string, string]> = [
 ];
 
 /** Modes that are cinematics: settings (quality) stay out of reach until they end. */
-const CINEMATIC: ReadonlySet<UIMode> = new Set(['birth', 'sealing', 'selling']);
+const CINEMATIC: ReadonlySet<UIMode> = new Set(['birth', 'sealing', 'selling', 'approach', 'returning']);
 const MAX_TOASTS = 3;
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]):not([type="file"]), [tabindex]:not([tabindex="-1"])';
 
@@ -211,6 +211,7 @@ export class UI {
   private readonly museumEmptyAction: HTMLButtonElement;
 
   // explore HUD & pure view
+  private readonly cancelFlight: HTMLButtonElement;
   private readonly exploreHud: HTMLElement;
   private readonly exploreTitle: HTMLElement;
   private readonly exploreBadge: HTMLElement;
@@ -312,6 +313,8 @@ export class UI {
     this.museumEmpty = h('div', { class: 'museum-empty' }, this.museumEmptyTitle, this.museumEmptyDetails, this.museumEmptyAction);
 
     // --- explore HUD ---
+    this.cancelFlight = h('button', { class: 'text-btn cancel-flight interactive region', onclick: () => handlers.onExploreExit() },
+      icon(ICONS.back), h('span', { text: '取消巡航' }));
     this.exploreTitle = h('span', { class: 'explore-name body-name' });
     this.exploreBadge = h('span', { class: 'explore-badge' });
     this.exploreLandmark = h('span', { class: 'explore-landmark is-empty' });
@@ -387,6 +390,7 @@ export class UI {
       this.museumActions,
       this.museumEmpty,
       this.exploreHud,
+      this.cancelFlight,
       this.pureRestoreBtn,
       this.shutterEl,
       this.hint,
@@ -430,7 +434,8 @@ export class UI {
     this.mode = mode;
     this.root.dataset.mode = mode;
     // One header per place: the HUD (with the balance) everywhere but the museum ring and active flight.
-    this.setShown(this.top, mode !== 'boot' && mode !== 'museum' && mode !== 'explore');
+    this.setShown(this.cancelFlight, mode === 'approach');
+    this.setShown(this.top, mode !== 'boot' && mode !== 'museum' && mode !== 'explore' && mode !== 'approach' && mode !== 'returning');
     this.setShown(this.settingsBtn, !CINEMATIC.has(mode) && mode !== 'explore');
     this.setShown(this.picker, mode === 'observatory');
     this.setShown(this.cornerLeft, mode === 'observatory');
