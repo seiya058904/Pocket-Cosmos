@@ -1738,6 +1738,7 @@ button:active:not(:disabled) {
   .head { padding: 0 32px 0 0; border: 0; }
   .serial { font-size: 13px; }
   .label .name { font-size: 26px; margin: 5px 0; }
+  .label .name.extended { font-size: 20px; text-wrap: balance; letter-spacing: .03em; }
   .label .kind { font-size: 13px; letter-spacing: normal; }
   .seal-slot { width: 32px; height: 32px; top: 20px; }
   .dials { margin: 0; }
@@ -1764,6 +1765,7 @@ button:active:not(:disabled) {
   .details { padding: 4px; align-self: center; }
   .head { padding: 0 50px 10px 0; }
   .label .name { font-size: 26px; margin: 3px 0; }
+  .label .name.extended { font-size: 21px; text-wrap: balance; }
   .seal-slot { width: 46px; height: 46px; }
   .serial, .label .kind { font-size: 13px; }
   .dials { margin: 10px 0; }

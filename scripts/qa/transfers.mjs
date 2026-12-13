@@ -40,6 +40,16 @@ await run('transfers', options(), async ({ browser, url, report, out, opts }) =>
   report.result = { renderer, rows };
   const start = await snapshot(page);
   assert.equal(start.count, ids.length);
+  if (ids.length > 1) {
+    // A half-step must select a neighbour in both directions at DPR 1.
+    await page.mouse.move(640, 350);
+    for (const delta of [-85, 85]) {
+      await page.mouse.wheel(0, delta);
+      await page.waitForFunction(index => window.__pc.flow.museum.focusIndex === index,
+        ids.length - (delta < 0 ? 2 : 1), { timeout: 3000 });
+      await page.waitForFunction(() => !window.__pc.flow.museum.wheelTimer);
+    }
+  }
   for (const [index, id] of ids.entries()) {
     await page.evaluate(i => window.__pc.flow.museum.focus(i, true), index);
     await page.waitForFunction(i => window.__pc.flow.museum.slots[i].body, index);
@@ -59,6 +69,7 @@ await run('transfers', options(), async ({ browser, url, report, out, opts }) =>
         thumb.width = 384;
         thumb.height = 216;
         const ctx = thumb.getContext('2d', { willReadFrequently: true });
+        const ground = {};
         const samples = [];
         const frames = [];
         const prev = camera.quaternion.clone();
@@ -82,7 +93,7 @@ await run('transfers', options(), async ({ browser, url, report, out, opts }) =>
               point.clearance = flight.radius - flight.clearanceRadius();
             } else {
               const d = flight.dir;
-              point.clearance = flight.radius - flight.sampler.sample(d.x, d.y, d.z, flight.sampleOut).ceilingRadius;
+              point.clearance = flight.radius - flight.sampler.sample(d.x, d.y, d.z, ground).ceilingRadius;
             }
             samples.push(point);
             if (i % 6 === 0 || !flow.timeline) {

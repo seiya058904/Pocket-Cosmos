@@ -765,6 +765,7 @@ export class UI {
   /** Fill the label; everything starts hidden and is revealed by `revealStep`. */
   showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string; exploreLabel?: string | null } = {}): void {
     this.clearRevealTimers();
+    const scroll = this.labelParts?.view === v ? this.exhibit.firstElementChild?.scrollTop : 0;
     const accent = `var(--g${v.grade}, var(--brass))`;
     this.label.style.setProperty('--accent', accent);
     this.root.style.setProperty('--accent', accent);
@@ -775,7 +776,7 @@ export class UI {
       'div',
       { class: 'head' },
       h('div', { class: 'serial num', text: v.code }),
-      h('h1', { class: 'name body-name', text: v.name }),
+      h('h1', { class: v.name.length > 5 ? 'name body-name extended' : 'name body-name', text: v.name }),
       h('div', { class: 'kind', text: `${v.kind}　${GRADE_NAMES[v.grade] ?? ''}` }),
       sealSlot,
     );
@@ -814,8 +815,9 @@ export class UI {
         onclick: () => this.mode === 'inspect' ? this.confirmSale(v) : this.handlers.onSell(),
       }, h('span', { text: opts.sellLabel ?? '出售' }), h('span', { class: 'amount price', 'aria-label': '估值 ' + formatNumber(v.value) + ' 星尘' }, '✦ ', amount)),
     );
-    this.exhibit.replaceChildren(
-      h('div', { class: 'details interactive', tabindex: '0', 'aria-label': '天体档案' }, head, dials, facts), tools, actions);
+    const details = h('div', { class: 'details interactive', tabindex: '0', 'aria-label': '天体档案' }, head, dials, facts);
+    this.exhibit.replaceChildren(details, tools, actions);
+    if (scroll) details.scrollTop = scroll;
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
     items.unshift(head);

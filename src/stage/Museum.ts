@@ -258,7 +258,9 @@ export class Museum {
     if (!this.wheelTimer) this.wheelPosition = this.focusTarget;
     const impulse = THREE.MathUtils.clamp(delta / 170, -1, 1);
     this.wheelPosition = THREE.MathUtils.clamp(this.wheelPosition + impulse, 0, this.slots.length - 1);
-    this.focusTarget = Math.round(this.wheelPosition);
+    // Resolve exact half-steps in the direction of travel. Math.round
+    // alone favours the next exhibit even when scrolling backwards.
+    this.focusTarget = delta < 0 ? Math.ceil(this.wheelPosition - 0.5) : Math.round(this.wheelPosition);
     this.wheelTimer = 0.11;
   }
 
