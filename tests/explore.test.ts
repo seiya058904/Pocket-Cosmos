@@ -7,7 +7,7 @@ import { GRADES } from '../src/cosmos/spec';
 import { FlightCamera } from '../src/explore/cameraArc';
 import { ScoutCraft } from '../src/explore/ScoutCraft';
 import { SHADOW_LAYER } from '../src/render/SunShadow';
-import { sighting } from '../src/explore/sighting';
+import { heading, sighting } from '../src/explore/sighting';
 import { OrbitalFlight, orbitalEnvelopeFor } from '../src/explore/OrbitalFlight';
 import { SurfaceFlight, advanceGreatCircle } from '../src/explore/SurfaceFlight';
 import { SurfaceSampler, type GroundSample } from '../src/explore/SurfaceSampler';
@@ -251,4 +251,15 @@ test('dive keeps a visible limb and takes over a tilted, partially cancelled cam
     assert.ok(cam.position.distanceTo(start) < 1e-7);
     assert.equal(cam.fov, 35);
   }
+});
+
+test('flight heading uses local north, wraps at the seam and holds at a pole', () => {
+  const up = new THREE.Vector3(0, 0, 1);
+  const forward = new THREE.Vector3(0, 1, 0);
+  for (const angle of [0, 45, 90, 180, 270, 359]) {
+    const f = forward.clone().applyAxisAngle(up, -angle * Math.PI / 180);
+    assert.equal(heading(up, f), angle);
+    assert.equal(heading(up.clone().negate(), f.setX(-f.x)), angle);
+  }
+  assert.equal(heading(forward, up, 218), 218);
 });

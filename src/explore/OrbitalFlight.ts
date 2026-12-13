@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { AnchorTopic, BodyView } from '../bodies/BodyView';
 import type { BodySpec } from '../cosmos/spec';
 import { reducedMotion } from '../ui/motion';
-import { sighting } from './sighting';
+import { heading, sighting } from './sighting';
 import { FlightCamera } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
 import { advanceGreatCircle } from './SurfaceFlight';
@@ -292,6 +292,7 @@ export class OrbitalFlight implements ExploreSession {
       kind: 'orbital',
       modeLabel: this.modeLabel,
       altitudeKm: Math.round(Math.max(0.1, this.radius - 1) * this.bodyRadiusKm),
+      heading: heading(this.dir, this.fwd),
       altitudeNorm: THREE.MathUtils.clamp((this.radius - this.env.minR) / Math.max(this.env.maxR - this.env.minR, 0.1), 0, 1),
       speedNorm: 0.52,
       boost: 0,
@@ -373,6 +374,7 @@ export class OrbitalFlight implements ExploreSession {
 
     // Update telemetry & nearest BodyAnchor callout.
     const rSpan = Math.max(0.1, this.env.maxR - this.env.minR);
+    this.telemetry.heading = heading(this.dir, this.fwd, this.telemetry.heading);
     this.telemetry.altitudeKm = Math.max(10, Math.round(Math.max(0.08, this.radius - 0.95) * this.bodyRadiusKm * 0.35));
     this.telemetry.altitudeNorm = THREE.MathUtils.clamp((this.radius - this.env.minR) / rSpan, 0, 1);
     const maxSpeed = this.env.cruiseSpeed * 1.9;

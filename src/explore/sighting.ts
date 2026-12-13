@@ -10,3 +10,11 @@ export function sighting(name: string, up: Vector3, forward: Vector3, target: Ve
   if (Math.abs(side) < along * 0.24) return '↑ ' + name;
   return (side < 0 ? '↖ ' : '↗ ') + name;
 }
+
+/** Bearing in the body's local frame, clockwise from the +Y pole.
+ * At a pole longitude is undefined. Keep the last resolved course. */
+export function heading(up: Vector3, forward: Vector3, last = 0): number {
+  if (up.x * up.x + up.z * up.z < 1e-8) return last;
+  const east = forward.x * up.z - forward.z * up.x;
+  return (Math.round(Math.atan2(east, forward.y) * 180 / Math.PI) + 360) % 360;
+}

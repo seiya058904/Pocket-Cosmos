@@ -3,6 +3,7 @@ import type { TerrestrialView } from '../bodies/terrestrial/TerrestrialView';
 import type { BodySpec } from '../cosmos/spec';
 import { propScale } from '../planet/params';
 import { reducedMotion } from '../ui/motion';
+import { heading } from './sighting';
 import { FlightCamera } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
 import { SurfaceSampler, type GroundSample } from './SurfaceSampler';
@@ -238,6 +239,7 @@ export class SurfaceFlight implements ExploreSession {
       kind: 'surface',
       modeLabel: this.modeLabel,
       altitudeKm: Math.round((this.radius - g0.radius) * this.bodyRadiusKm),
+      heading: heading(this.dir, this.fwd),
       altitudeNorm: 0.35,
       speedNorm: 0.55,
       boost: 0,
@@ -328,6 +330,7 @@ export class SurfaceFlight implements ExploreSession {
     const g = this.sampleOut; // Last physics substep, camera uses a separate sample.
     const altUnits = Math.max(0, this.radius - g.radius);
     const altRange = Math.max(1e-4, (this.tuning.maxAltMul - this.tuning.minAltMul) * this.unit);
+    this.telemetry.heading = heading(this.dir, this.fwd, this.telemetry.heading);
     this.telemetry.altitudeKm = Math.max(1, Math.round(altUnits * this.bodyRadiusKm * 0.28));
     this.telemetry.altitudeNorm = THREE.MathUtils.clamp((this.targetAlt - this.tuning.minAltMul) / (this.tuning.maxAltMul - this.tuning.minAltMul), 0, 1);
     const maxSpeed = this.unit * this.tuning.cruiseMul * 1.85;

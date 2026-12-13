@@ -24,6 +24,8 @@ export interface ExploreTelemetry {
   modeLabel: string;
   /** Approximate altitude above surface / cloud-deck / reference envelope in km. */
   altitudeKm: number;
+  /** Local heading in degrees clockwise from north. */
+  heading: number;
   /** 0..1 normalized altitude within the allowed flight band. */
   altitudeNorm: number;
   /** 0..1 normalized speed indicator (cruise ~0.55, boost ~1.0, brake ~0.22). */

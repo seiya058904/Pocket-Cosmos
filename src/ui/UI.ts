@@ -223,6 +223,7 @@ export class UI {
   private readonly exploreLandmark: HTMLElement;
   private readonly exploreAltLabel: HTMLElement;
   private readonly exploreAlt: HTMLElement;
+  private readonly exploreHeading = h('span', { class: 'num course' });
   private readonly exploreSpeedFill: HTMLElement;
   private readonly exploreViewBtn: HTMLButtonElement;
   private readonly exploreLightBtn: HTMLButtonElement;
@@ -382,6 +383,8 @@ export class UI {
       h(
         'div',
         { class: 'explore-telemetry' },
+        h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '航向' }), this.exploreHeading),
+        h('span', { class: 'tele-sep' }),
         h('span', { class: 'tele-item' }, this.exploreAltLabel, this.exploreAlt),
         h('span', { class: 'tele-sep' }),
         h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '航速' }), h('span', { class: 'explore-speed' }, this.exploreSpeedFill)),
@@ -548,6 +551,8 @@ export class UI {
   updateExploreHud(t: ExploreTelemetry): void {
     const altLabel = t.kind === 'orbital' ? '轨距' : '高度';
     if (this.exploreAltLabel.textContent !== altLabel) this.exploreAltLabel.textContent = altLabel;
+    const course = String(t.heading).padStart(3, '0') + '°';
+    if (this.exploreHeading.textContent !== course) this.exploreHeading.textContent = course;
     const km = t.altitudeKm;
     const altText = km >= 1e11
       ? `${Math.max(0.01, km / 9.461e12).toFixed(2)} ly`
@@ -560,9 +565,8 @@ export class UI {
     this.exploreSpeedFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, t.speedNorm)).toFixed(3)})`;
     this.exploreSpeedFill.classList.toggle('is-boost', t.boost > 0.25);
     const lm = t.nearestLandmark ?? (t.overLava ? '熔岩海面' : t.overWater ? '海域上空' : '');
-    const lmText = lm;
-    if (this.exploreLandmark.textContent !== lmText) {
-      this.exploreLandmark.textContent = lmText;
+    if (this.exploreLandmark.textContent !== lm) {
+      this.exploreLandmark.textContent = lm;
       this.exploreLandmark.classList.toggle('is-empty', !lm);
     }
     const viewLabel = t.viewMode === 'chase' ? '追尾' : '座舱';
@@ -717,10 +721,12 @@ export class UI {
     // The grid persists even on a first direct flight from the museum.
     // Measure its outer edge. The portrait grid has inner safe-area padding.
     const grid = this.exhibit;
-    const right = grid.offsetLeft ? grid.offsetWidth - (grid.firstElementChild as HTMLElement).offsetLeft + 2 * grid.offsetLeft : 0;
+    // The grid lives inside the page margin. Align the projected centre
+    // with the viewing tools, including this margin at wide resolutions.
+    const right = grid.offsetLeft ? innerWidth - grid.offsetLeft - (grid.firstElementChild as HTMLElement).offsetLeft : 0;
     const bottom = right ? 0 : innerHeight - grid.offsetTop;
     this.pinRight = innerWidth - right - 8;
-    this.pinBottom = innerHeight - (bottom || 90) - 6;
+    this.pinBottom = innerHeight - (bottom || Math.max(90, grid.offsetTop + 32)) - 6;
     this.root.style.setProperty('--subject-x', (innerWidth - right) / 2 + 'px');
     this.root.style.setProperty('--subject-bottom', bottom + 'px');
     if (this.hintBounds) this.positionHint();

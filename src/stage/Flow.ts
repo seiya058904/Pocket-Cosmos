@@ -1604,7 +1604,7 @@ export class Flow {
     }, { passive: false });
     window.addEventListener('keydown', (e) => {
       if (this.ui.modalOpen || e.defaultPrevented || e.target instanceof HTMLInputElement) return;
-      if (e.key === 'Escape' && e.repeat) return;
+      if (e.repeat && (e.key === 'Escape' || e.code === 'KeyH' || e.code === 'KeyP')) return;
       if (this.launchAfterTakeOut && e.key === 'Escape') {
         this.exitExplore();
         return;

@@ -270,6 +270,7 @@ button:active:not(:disabled) {
 
 .hud-top {
   position: absolute;
+  z-index: 1;
   top: calc(var(--safe-top) + (var(--bar-height) - var(--tool)) / 2);
   left: calc(var(--safe-left) + var(--edge));
   right: calc(var(--safe-right) + var(--edge));
@@ -432,6 +433,11 @@ button:active:not(:disabled) {
   letter-spacing: normal;
 }
 .lock-note:empty { display: none; }
+@media (max-width: 680px) {
+  .pod-picker .open-btn { padding-inline: 8px; gap: 5px; }
+  .open-btn .price, .open-btn .lock-note:not(:empty) { padding-left: 7px; margin-left: 2px; font-size: 13px; }
+  .open-btn:disabled { font-size: 14px; }
+}
 
 /* ---------- exhibition: a plate for the specimen, viewing tools under it ---------- */
 
@@ -1460,6 +1466,7 @@ button:active:not(:disabled) {
 .explore-telemetry { padding: 12px 18px; min-height: 54px; gap: 20px; }
 .tele-item { font-size: 14px; gap: 10px; }
 .tele-item .num { color: var(--ivory); font-size: 20px; min-width: 84px; }
+.tele-item .course { min-width: 44px; font-variant-numeric: tabular-nums; }
 .tele-sep { height: 20px; width: 1px; background: var(--hairline-strong); }
 .explore-speed { display: block; width: 102px; height: 5px; background: var(--hairline-strong); }
 .explore-speed-fill {
@@ -1497,11 +1504,10 @@ button:active:not(:disabled) {
   transition: opacity var(--dur-quick) var(--ease-standard);
 }
 
-@media (pointer: coarse) {
-  .pure-restore:focus { opacity: 0.65; }
+@media (hover: hover) {
+  .pure-restore:hover { opacity: 1; }
 }
 
-.pure-restore:hover,
 .pure-restore:focus-visible {
   opacity: 1;
 }
@@ -1631,6 +1637,36 @@ button:active:not(:disabled) {
   .facts { gap: 22px; }
 }
 
+@media (min-width: 2800px) and (min-height: 1550px) {
+  :root {
+    --key: 80px; --tool: 68px; --rail: min(24vw, 880px); --edge: 3vw;
+    --fs-caption: 20px; --fs-small: 22px; --fs-body: 25px; --fs-title: 28px; --fs-heading: 36px;
+    --sp-2: 14px; --sp-3: 20px; --sp-4: 26px; --sp-5: 40px; --bar-height: 130px;
+  }
+  button svg, .back-link svg { width: 32px; height: 32px; }
+  .tier-option svg, .stardust .glyph { width: 24px; height: 24px; }
+  .btn, .text-btn { padding-inline: 34px; gap: 14px; }
+  .icon-btn { padding-inline: 0; }
+  .wordmark .orbit-mark { width: 54px; height: 54px; }
+  .wordmark .zh, .explore-name, .tele-item .num, .museum-bar .title { font-size: 36px; }
+  .pod-picker { width: 830px; }
+  .tier-name, .label .name { font-size: 74px; }
+  .tier-row { margin-block: 24px 36px; }
+  .tier-desc, .label .kind, .serial, .count, .open-btn .price, .selection,
+  .tele-item, .explore-badge, .explore-tools .text-btn, .flight-help { font-size: 24px; }
+  .open-btn { min-width: 440px; min-height: 92px; font-size: 30px; }
+  .dials { margin: 56px 0; }
+  .dial svg { width: 132px; height: 96px; }
+  .head { padding-right: 110px; padding-bottom: 32px; }
+  .seal-slot { width: 96px; height: 96px; }
+  .explore-speed { width: 152px; height: 7px; }
+  .flight-help { top: calc(var(--safe-top) + 125px); }
+  .explore-telemetry { padding: 20px 30px; gap: 32px; }
+  .sheet .panel { width: min(860px, 90vw); }
+  .setting-row .switch { font-size: var(--fs-small); }
+  .codex .plates { grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); }
+}
+
 @media (max-width: 1020px) {
   .discoveries { display: none; }
   .library-nav { gap: 0; }
@@ -1678,7 +1714,7 @@ button:active:not(:disabled) {
 @media (max-width: 760px) and (orientation: portrait), (max-aspect-ratio: 4/5) {
   .exhibit {
     inset: auto 0 0;
-    height: min(47dvh, 430px);
+    height: clamp(min(54dvh, 312px), 45dvh, 430px);
     min-height: calc(204px + var(--safe-bottom));
     padding: 12px calc(var(--edge) + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(var(--edge) + var(--safe-left));
     grid-template-columns: minmax(0, 1fr);
@@ -1744,6 +1780,8 @@ button:active:not(:disabled) {
   .museum-bar { flex-wrap: nowrap; }
   .museum-bar .filters { width: auto; }
   .museum-bar .stats { display: none; }
+  #ui[data-mode='museum'] .toasts { left: calc(var(--safe-left) + var(--edge)); transform: none; top: 64px; max-width: 28vw; justify-items: start; }
+  .toast { white-space: normal; max-width: 82vw; }
   .title-card { top: calc(var(--safe-top) + 12%); }
   .title-card .name { font-size: 34px; }
   #ui[data-mode='appraisal'] .hint, #ui[data-mode='inspect'] .hint { bottom: 62px; }
@@ -1774,6 +1812,8 @@ button:active:not(:disabled) {
   .explore-row .icon-btn { width: 40px; }
   .explore-cta { font-size: 13px; }
   .explore-cta svg { display: none; }
+  .explore-ident { max-width: 145px; }
+  .explore-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 100%; }
 }
 
 @media (max-width: 370px) {
@@ -1783,7 +1823,14 @@ button:active:not(:disabled) {
   .museum-actions .btn { padding-inline: 7px; font-size: 14px; }
   .museum-actions .icon-btn { width: 38px; }
   .museum-actions { gap: 4px; }
+  .actions .btn { padding-inline: 6px; gap: 5px; font-size: 14px; }
+  .museum-bar .stats { font-size: 12px; }
+  .explore-telemetry { max-width: 142px; }
+  .tele-item { gap: 5px; }
+  .tele-item .num { overflow-wrap: anywhere; }
   .selection { min-width: 38px; }
+  .details { gap: 6px; }
+  .facts { gap: 4px; padding-top: 6px; }
   .setting-row.backup { grid-template-columns: 1fr auto; }
   .backup > span:first-child { grid-column: 1 / -1; }
   .setting-row [role=group] button { padding-inline: 4px; }
@@ -1813,6 +1860,7 @@ button:active:not(:disabled) {
   .explore-tool { padding: 0 8px; gap: 4px; }
   .flight-help { top: calc(var(--safe-top) + 130px); }
   .explore-bottom { flex-direction: column-reverse; align-items: start; gap: 6px; }
+  .tele-item .num { min-width: 0; }
   .explore-speed { width: 64px; }
   .explore-telemetry { padding: 8px 12px; gap: 8px; }
   .tele-item .num { font-size: 17px; min-width: 0; }
