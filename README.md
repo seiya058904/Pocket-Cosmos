@@ -1,7 +1,5 @@
 <p align="center">
-  <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/cover.webp" width="100%" alt="Pocket Cosmos — real-time WebGL 2 black hole with golden accretion disc, Einstein ring, and violet polar jets." />
-  </a>
+  <a href="https://seiya058904.github.io/Pocket-Cosmos/"><img src="docs/media/readme-cover.svg" width="100%" alt="Pocket Cosmos — Fine arcs of amber light fold around the dark center of a black hole." /></a>
 </p>
 
 <!-- project:start -->
@@ -39,6 +37,12 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 </p>
 
 <p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC REVEALS &nbsp;·&nbsp; SURFACE &amp; ORBITAL FLIGHT &nbsp;·&nbsp; GLASS-ORB MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
+
+<p align="center">
+  <a href="https://seiya058904.github.io/Pocket-Cosmos/">
+    <img src="docs/media/cover.webp" width="100%" alt="Pocket Cosmos — real-time WebGL 2 black hole with golden accretion disc, Einstein ring, and violet polar jets." />
+  </a>
+</p>
 
 ---
 
