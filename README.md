@@ -32,7 +32,7 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
   <a href="#fly-your-discoveries">Flight &amp; recon</a> ·
   <a href="#exploration-pods">Exploration pods</a> ·
   <a href="#your-museum">Your museum</a> ·
-  <a href="#play--controls">Controls</a> ·
+  <a href="#play-controls">Controls</a> ·
   <a href="#development">Development</a>
 </p>
 
@@ -45,6 +45,8 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 </p>
 
 ---
+
+<a id="the-experience"></a>
 
 ## ✨ The experience
 
@@ -85,6 +87,8 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 </table>
 
 ---
+
+<a id="celestial-collection"></a>
 
 ## 🌌 Celestial collection
 
@@ -139,6 +143,8 @@ Every discovery receives a procedurally composed Chinese name, catalogue serial,
 
 ---
 
+<a id="fly-your-discoveries"></a>
+
 ## 🧭 Fly your discoveries
 
 **Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or any glass orb in your museum — skimming low over coastal villages, forests, ridges, and sunlit cloud decks on terrestrial worlds, or banking across planetary rings, Dyson shells, and relativistic event horizons across all 28 archetypes.
@@ -181,6 +187,8 @@ Every discovery receives a procedurally composed Chinese name, catalogue serial,
 
 ---
 
+<a id="exploration-pods"></a>
+
 ## 🚀 Exploration pods
 
 Progress from nearby space toward rare cosmic wonders. Your **discovery count** unlocks new tiers while **stardust (✦)** pays for openings — sold specimens still count toward unlocks.
@@ -196,6 +204,8 @@ Progress from nearby space toward rare cosmic wonders. Your **discovery count** 
 
 ---
 
+<a id="your-museum"></a>
+
 ## 🏛️ Your museum
 
 Your kept discoveries live inside a circular observatory of glass orbs and brass stands. Glide through the ring, filter by family, lift any specimen out to rotate and inspect up close, or launch straight into **surface flight** and **orbital recon**.
@@ -208,6 +218,8 @@ Your kept discoveries live inside a circular observatory of glass orbs and brass
 > Saves belong to the browser profile and site address you used. Export a backup before clearing browser data or switching devices.
 
 ---
+
+<a id="play-controls"></a>
 
 ## 🎮 Play & controls
 
@@ -255,6 +267,8 @@ Built with **TypeScript · Three.js · Vite · WebGL 2 · Web Audio**.
 Deep-dive docs: [Architecture](docs/ARCHITECTURE.md) · [Visual Design](docs/DESIGN.md) · [Game Systems](docs/GAME-SYSTEMS.md) · [Audio](docs/AUDIO.md) · [Browser QA](scripts/qa/README.md).
 
 ---
+
+<a id="development"></a>
 
 ## ⚙️ Development
 
