@@ -89,6 +89,12 @@ test('museum milestones and codex rewards become claimable once', () => {
   const claimed = game.claimRewards();
   assert.ok(claimed.length === 0 || game.podsOwned(1) >= before);
   assert.equal(game.claimRewards().length, 0, 'nothing twice');
+  const kit = new GameSystemsKit(game);
+  game.sellFromMuseum(game.museum[0].id);
+  const goals = kit.codex().goals;
+  assert.equal(goals[0].current, 4);
+  assert.equal(goals[0].target, 10, 'selling never reopens an earned milestone');
+  assert.equal(goals[1].target, 6);
 });
 
 test('GameKit adapter maps the model onto the UI views', async () => {
@@ -103,7 +109,13 @@ test('GameKit adapter maps the model onto the UI views', async () => {
   const entry = kit.collect();
   assert.equal(entry?.value, view.value);
   assert.equal(kit.totalValue(), view.value);
+  const page = kit.codex();
+  assert.equal(page.archetypes.find(a => a.id === spec.archetype)?.exhibitId, entry!.id);
+  assert.equal(page.archetypes.find(a => a.id === 'yellowdwarf')?.pod, PODS[2].fullName);
+  assert.equal(page.goals[0].current, 1);
+  assert.equal(page.goals[1].current, 1);
   assert.equal(kit.sellFromMuseum(entry!.id), view.value);
+  assert.ok(kit.codex().archetypes.every(a => !a.exhibitId));
   assert.equal(kit.balance(), view.value);
   assert.equal(await kit.open(3), null);
   assert.ok(kit.drainNotices().length >= 1);

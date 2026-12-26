@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import type { BodySpec } from '../cosmos/spec';
-import type { AppraisalView, PodTierView } from '../ui/UI';
+import type { AppraisalView, CodexPageView, PodTierView } from '../ui/UI';
 import type { MuseumItem, OrbVisual } from './Museum';
 
 /*
@@ -102,10 +102,7 @@ export interface CollectionEntry extends MuseumItem {
   acquiredAt: number;
 }
 
-export interface CodexPage {
-  archetypes: Array<{ id: string; family: string; name: string; nameEn: string; blurb: string; seen: boolean; count: number; best: number }>;
-  traits: Array<{ id: string; name: string; desc: string; seen: boolean; count: number }>;
-}
+export type CodexPage = CodexPageView;
 
 export interface PendingBody {
   spec: BodySpec;

@@ -206,10 +206,14 @@ export class Flow {
     else if (this.state === 'inspect') this.putBack();
   }
 
-  openMuseum(): void {
+  openMuseum(focusId?: string | null): void {
     if (this.state !== 'observatory' && !(this.state === 'travel' && this.travelDest === 'observatory')) return;
     this.audio.unlock();
-    this.enterMuseum(null);
+    if (focusId !== undefined) {
+      this.museumFilter = 'all';
+      this.ui.setFilter('all');
+    }
+    this.enterMuseum(focusId ?? null);
   }
 
   museumStep(dir: -1 | 1): void {
@@ -829,6 +833,9 @@ export class Flow {
     this.ui.setMode(inspect ? 'inspect' : 'appraisal');
     const exploreLabel = this.exploreLabelFor(hero.spec);
     if (inspect) {
+      // A direct trip from collection can bypass the observatory after a purchase or reward.
+      this.ui.setBalance(this.game.balance());
+      this.ui.setPods(this.game.pods(), this.ui.tier);
       this.ui.showAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售', exploreLabel });
     } else {
       this.ui.showAppraisal(hero.appraisal, { exploreLabel });

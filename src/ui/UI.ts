@@ -1,4 +1,5 @@
 import type { ExploreTelemetry } from '../explore/types';
+import type { SaveStatus } from '../save/store';
 import { cssEase, DUR, motion } from '../stage/Timeline';
 import { h, icon, ICONS } from './dom';
 import { animateIn, exitMs, reducedMotion } from './motion';
@@ -72,9 +73,21 @@ const EMBLEM: Record<string, [string, string]> = {
 };
 
 export interface CodexPageView {
-  archetypes: Array<{ id: string; family: string; name: string; nameEn: string; blurb: string; seen: boolean; count: number; best: number }>;
+  archetypes: Array<{ id: string; family: string; name: string; nameEn: string; blurb: string; seen: boolean; count: number; best: number; pod?: string; exhibitId?: string }>;
   traits: Array<{ id: string; name: string; desc: string; seen: boolean; count: number }>;
+  goals: Array<{ label: string; current: number; target?: number; reward?: string }>;
+  families: Array<{ family: string; seen: number; total: number; reward?: string }>;
 }
+
+interface SaveSummary {
+  discovered: number;
+  count: number;
+  balance: number;
+  pods: number;
+  pending?: string;
+}
+
+type SavePreview = { current: SaveSummary; backup: SaveSummary; repaired: boolean };
 
 export interface PlaqueView {
   id: string;
@@ -102,7 +115,7 @@ export interface UIHandlers {
   onOpenPod(): void;
   onCollect(): void;
   onSell(): void;
-  onMuseum(): void;
+  onMuseum(focusId?: string | null): void;
   onCodex(): void;
   onBack(): void;
   onMuseumStep(dir: -1 | 1): void;
@@ -121,6 +134,8 @@ export interface UIHandlers {
   onSkip(): void;
   onSetting<K extends keyof SettingsView>(key: K, value: SettingsView[K]): void;
   onExportSave(): void;
+  onRetrySave(): boolean;
+  onPreviewSave(text: string): SavePreview | null;
   onImportSave(text: string): string | null;
   onResetSave(): void;
   getSettings(): SettingsView;
@@ -168,6 +183,8 @@ export class UI {
   private readonly settingsBtn: HTMLButtonElement;
   private balance = 0;
   private saveSessionNote: HTMLElement | null = null;
+  private saveStatus: SaveStatus = 'ready';
+  private readonly saveHelp = h('div', { class: 'setting-status', role: 'status' });
   private balanceTimer: (() => void) | null = null;
 
   // observatory
@@ -680,12 +697,15 @@ export class UI {
       let b = this.tierStrip.children[i] as HTMLButtonElement | undefined;
       if (!b) {
         b = h('button', { class: 'tier-option interactive', onclick: () => this.stepTier(i - this.selectedTier) },
-          h('span', { text: tier.name.replace(/探索舱$/, '') }), icon(ICONS.lock));
+          h('span', { text: tier.name.replace(/探索舱$/, '') }), h('span', { class: 'tier-stock num' }), icon(ICONS.lock));
         this.tierStrip.append(b);
       }
       const locked = !tier.unlocked && !tier.owned;
       b.classList.toggle('locked', locked);
-      b.setAttribute('aria-label', locked ? tier.name + '，' + tier.lockNote : tier.name);
+      const stock = b.querySelector<HTMLElement>('.tier-stock')!;
+      stock.textContent = tier.owned ? `×${tier.owned}` : '';
+      stock.hidden = !tier.owned;
+      b.setAttribute('aria-label', locked ? tier.name + '，' + tier.lockNote : tier.owned ? `${tier.name}，余 ${tier.owned} 个` : tier.name);
       b.setAttribute('aria-pressed', String(i === this.selectedTier));
       b.tabIndex = i === this.selectedTier ? 0 : -1;
     }
@@ -699,6 +719,25 @@ export class UI {
       return;
     }
     // Ownership permits opening a gift before purchases unlock (Game.openBlocker).
+    if (!p.owned && (!p.unlocked || !p.affordable)) {
+      const alternative = this.pods.find(t => t.owned > 0) ?? this.pods.find(t => t.unlocked && t.affordable);
+      const cheapest = this.cheapestPod();
+      if (alternative) {
+        this.tierDesc.replaceChildren(h('button', {
+          class: 'pod-link interactive',
+          text: `切换到${alternative.name}${alternative.owned ? ` · 免费 ×${alternative.owned}` : ''}`,
+          onclick: () => {
+            this.stepTier(alternative.tier - this.selectedTier);
+            (this.tierStrip.children[this.selectedTier] as HTMLElement).focus({ preventScroll: true });
+          },
+        }));
+      } else if (cheapest) {
+        this.tierDesc.replaceChildren(h('button', {
+          class: 'pod-link interactive', text: `还差 ${formatNumber(cheapest.price - this.balance)} 星尘 · 去收藏馆出售`,
+          onclick: () => this.handlers.onMuseum(null),
+        }));
+      }
+    }
     if (!p.unlocked && p.owned <= 0) {
       this.openBtn.append(icon(ICONS.lock), h('span', { text: '未解锁' }), this.lockNote);
       this.openBtn.disabled = true;
@@ -709,6 +748,10 @@ export class UI {
     this.openBtn.append(h('span', { text: p.owned ? '开启探索舱' : '购买并开启' }), this.lockNote);
     if (p.owned <= 0) this.openBtn.append(h('span', { class: 'price', text: `✦ ${formatNumber(p.price)}` }));
     this.openBtn.disabled = p.owned <= 0 && !p.affordable;
+  }
+
+  private cheapestPod(): PodTierView | undefined {
+    return this.pods.filter(t => t.unlocked).sort((a, b) => a.price - b.price)[0];
   }
 
   /** Height (px) the pod picker covers at the bottom, so the pod can be framed above it. */
@@ -791,7 +834,7 @@ export class UI {
       h('div', { class: 'fact reveal-item' }, h('dt', { text: '文明' }), h('dd', {}, civScale, h('span', { text: v.civName }), v.civStage > 0 ? h('span', { class: 'num muted', text: `　K ${v.kIndex.toFixed(1)}` }) : null)),
       v.resources.length ? h('div', { class: 'fact reveal-item' }, h('dt', { text: '矿藏' }), h('dd', { text: v.resources.join('、') })) : null,
       v.traits.length
-        ? h('div', { class: 'fact reveal-item' }, h('dt', { text: '特质' }), h('dd', {}, h('span', { class: 'traits' }, ...v.traits.map((t) => h('span', { class: 'trait', title: t.desc, text: t.name })))))
+        ? h('div', { class: 'fact reveal-item' }, h('dt', { text: '特质' }), h('dd', {}, this.traitList(v.traits, false)))
         : null,
     );
     const amount = h('span', { class: 'num', text: '0' });
@@ -827,10 +870,15 @@ export class UI {
 
   private confirmSale(v: AppraisalView): void {
     let close = () => {};
+    const after = this.balance + v.value;
+    const cheapest = this.cheapestPod();
+    const gap = cheapest && this.pods.every(t => !t.owned) && after < cheapest.price
+      ? `，买${cheapest.name.replace(/探索舱$/, '舱')}还差 ${formatNumber(cheapest.price - after)}` : '';
     const cancel = h('button', { class: 'btn interactive', text: '取消', onclick: () => close() });
     const panel = h('div', { class: 'panel interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '出售藏品', tabindex: '-1' },
       h('h2', { text: '出售藏品' }),
       h('p', { text: `「${v.name}」将化为 ${formatNumber(v.value)} 星尘，无法找回。` }),
+      h('p', { text: `出售后有 ${formatNumber(after)} 星尘${gap}。` }),
       h('div', { class: 'actions' }, cancel, h('button', {
         class: 'btn danger interactive', text: '确认出售',
         onclick: () => {
@@ -1082,7 +1130,13 @@ export class UI {
    * and closing plays the exit before removal and hands focus back to where it was.
    */
   private openModal(el: HTMLElement, focusEl: HTMLElement): () => void {
-    this.modal?.close();
+    if (this.modal) {
+      // Switching between settings and the comparison should never superimpose both panels.
+      const previous = this.modal;
+      previous.close();
+      previous.el.remove();
+      el.classList.add('replacing');
+    }
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1126,6 +1180,30 @@ export class UI {
 
   // ---------------------------------------------------------------- codex
 
+  private traitList(traits: Array<{ name: string; desc: string; seen?: boolean }>, codex: boolean): HTMLElement {
+    const detail = h('span', { class: 'trait-detail', role: 'status', hidden: true });
+    let selected: HTMLButtonElement | null = null;
+    const buttons = traits.map(t => {
+      if (t.seen === false) return h('span', { class: 'trait-chip unseen', title: '尚未发现', text: '？？' });
+      const button = h('button', {
+        class: codex ? 'trait-chip interactive' : 'trait interactive', text: t.name, title: t.desc, 'aria-expanded': 'false',
+        onclick: () => {
+          selected?.setAttribute('aria-expanded', 'false');
+          selected = selected === button ? null : button;
+          selected?.setAttribute('aria-expanded', 'true');
+          detail.hidden = !selected;
+          detail.textContent = selected ? t.desc : '';
+          if (selected) {
+            selected.after(detail);
+            detail.scrollIntoView({ block: 'nearest' });
+          }
+        },
+      });
+      return button;
+    });
+    return h('span', { class: codex ? 'trait-list' : 'traits' }, ...buttons, detail);
+  }
+
   openCodex(page: CodexPageView): void {
     const FAMILY_NAMES: Record<string, string> = { terrestrial: '行星', giant: '巨行星', star: '恒星', structure: '巨构', anomaly: '异常天体' };
     const seen = page.archetypes.filter((a) => a.seen).length;
@@ -1145,6 +1223,11 @@ export class UI {
       ),
       h('button', { class: 'btn close interactive', text: '关闭', onclick: () => close() }),
     );
+    const goals = h('section', {}, h('h3', { text: '下一份奖励' }),
+      h('div', { class: 'milestones' }, ...page.goals.map(g => h('div', {},
+        h('span', { text: g.label }),
+        h('span', { class: 'num', text: g.target ? `${g.current}/${g.target}` : String(g.current) }),
+        h('span', { text: g.reward ?? '已全部领取' })))));
     const sections: HTMLElement[] = [];
     for (const fam of ['terrestrial', 'giant', 'star', 'structure', 'anomaly']) {
       const list = page.archetypes.filter((a) => a.family === fam);
@@ -1157,8 +1240,15 @@ export class UI {
           const chip = createSeal(Math.max(0, a.best));
           chip.classList.add('stamped');
           meta.append(chip as unknown as HTMLElement, h('span', { class: 'num', text: `×${a.count}` }));
+          if (a.exhibitId) meta.append(h('button', {
+            class: 'exhibit-link interactive', text: '看馆藏', 'aria-label': `查看${a.name}馆藏`,
+            onclick: () => {
+              close();
+              this.handlers.onMuseum(a.exhibitId);
+            },
+          }));
         } else {
-          meta.append(h('span', { text: '尚未发现' }));
+          meta.append(h('span', { text: a.pod ? `可在${a.pod.replace(/探索舱$/, '舱')}发现` : '尚未发现' }));
         }
         return h(
           'div',
@@ -1168,27 +1258,83 @@ export class UI {
           meta,
         );
       });
-      sections.push(h('section', {}, h('h3', { text: FAMILY_NAMES[fam] ?? fam }), h('div', { class: 'plates' }, ...plates)));
+      const family = page.families.find(f => f.family === fam);
+      const title = h('h3', { text: FAMILY_NAMES[fam] ?? fam });
+      if (family) title.append(h('span', { class: 'family-progress',
+        text: `${family.seen}/${family.total}${family.reward ? ` · 集齐获得${family.reward}` : ''}` }));
+      sections.push(h('section', {}, title, h('div', { class: 'plates' }, ...plates)));
     }
     const traits = h(
       'section',
       {},
       h('h3', { text: '特质' }),
-      h(
-        'div',
-        { class: 'trait-list' },
-        ...page.traits.map((t) => h('span', { class: `trait-chip ${t.seen ? '' : 'unseen'}`, title: t.seen ? t.desc : '尚未发现', text: t.seen ? t.name : '？？' })),
-      ),
+      this.traitList(page.traits, true),
     );
-    const sheet = h('div', { class: 'codex interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '图鉴', tabindex: '-1' }, head, ...sections, traits);
+    const sheet = h('div', { class: 'codex interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '图鉴', tabindex: '-1' }, head, goals, ...sections, traits);
     close = this.openModal(sheet, sheet);
   }
 
   // ---------------------------------------------------------------- settings
 
-  showReadOnlySave(): void {
-    this.saveSessionNote = h('span', { class: 'save-session-note', role: 'status', text: '本页进度仅保留在当前会话' });
-    this.top.append(this.saveSessionNote);
+  setSaveStatus(status: SaveStatus): void {
+    if (this.saveStatus === status) return;
+    this.saveStatus = status;
+    this.saveSessionNote?.remove();
+    this.saveSessionNote = null;
+    this.saveHelp.replaceChildren();
+    if (status === 'ready') return;
+    const retry = () => h('button', {
+      class: 'text-btn interactive', text: '重试保存',
+      onclick: () => this.toast(this.handlers.onRetrySave() ? '进度已保存' : '仍未保存，请先导出备份'),
+    });
+    const readOnly = status === 'read-only';
+    const unsaved = status === 'unsaved';
+    const note = h('span', { class: 'save-session-note', role: 'status' },
+      readOnly ? '本页进度仅保留在当前会话' : unsaved ? '进度未保存' : '本地保存已暂停',
+      unsaved && retry(),
+      !readOnly && h('button', { class: 'text-btn interactive', text: '导出备份', onclick: () => this.handlers.onExportSave() }));
+    this.saveSessionNote = note;
+    (this.mode === 'museum' ? this.museumBar : this.top).append(note);
+    this.saveHelp.append(readOnly ? '先导出本页进度，再关闭其他游戏窗口并重新加载。'
+      : unsaved ? '进度未保存。请先导出备份，检查浏览器存储空间后重试。'
+      : '本地保存已暂停。请先导出本页进度，再重新加载。');
+    if (unsaved) this.saveHelp.append(retry());
+  }
+
+  private confirmImport(source: string, preview: SavePreview): void {
+    let close = () => {};
+    const cancel = h('button', { class: 'btn interactive', text: '取消', onclick: () => this.openSettings() });
+    const problem = h('p', { class: 'setting-status', role: 'status' });
+    const { current, backup, repaired } = preview;
+    const row = (label: string, a: number | string, b: number | string) => h('tr', {},
+      h('th', { scope: 'row', text: label }),
+      ...[a, b].map(value => h('td', { text: typeof value === 'number' ? formatNumber(value) : value })));
+    const panel = h('div', { class: 'panel interactive', role: 'dialog', 'aria-modal': 'true', 'aria-label': '导入存档', tabindex: '-1' },
+      h('h2', { text: '导入存档' }),
+      h('p', { text: '确认后将用备份替换当前进度。' }),
+      h('table', { class: 'save-compare' },
+        h('thead', {}, h('tr', {}, h('th'), h('th', { scope: 'col', text: '当前' }), h('th', { scope: 'col', text: '备份' }))),
+        h('tbody', {},
+          row('已探索', current.discovered, backup.discovered),
+          row('馆藏', current.count, backup.count),
+          row('星尘', current.balance, backup.balance),
+          row('探索舱', current.pods, backup.pods),
+          row('待鉴赏', current.pending ?? '无', backup.pending ?? '无'))),
+      repaired && h('p', { class: 'setting-status', text: '备份中有异常数据，以上为修复后的进度。' }),
+      h('button', { class: 'text-btn interactive', text: '导出当前存档', onclick: () => this.handlers.onExportSave() }),
+      problem,
+      h('div', { class: 'actions' }, cancel, h('button', {
+        class: 'btn danger interactive', text: '确认导入',
+        onclick: () => {
+          if (this.modal?.el !== sheet) return;
+          const error = this.handlers.onImportSave(source);
+          if (error) problem.textContent = error;
+          else close();
+        },
+      })));
+    const sheet = h('div', { class: 'sheet interactive', onclick: (e: Event) => e.target === sheet && close() }, panel);
+    close = this.openModal(sheet, panel);
+    cancel.focus({ preventScroll: true });
   }
 
   openSettings(): void {
@@ -1245,18 +1391,18 @@ export class UI {
         return;
       }
       if (this.modal?.el !== sheet) return;
-      const problem = this.handlers.onImportSave(source);
-      if (!problem) {
-        close();
+      const preview = this.handlers.onPreviewSave(source);
+      if (preview) {
+        this.confirmImport(source, preview);
         return;
       }
-      importStatus.textContent = problem;
+      importStatus.textContent = '无法读取这个存档文件';
       importBtn.disabled = false;
       if (document.activeElement === document.body) importBtn.focus({ preventScroll: true });
     };
     let confirmReset = false;
     const reset = h('button', { class: 'text-btn danger interactive', text: '重新开始' });
-    importBtn.disabled = file.disabled = reset.disabled = this.saveSessionNote !== null;
+    importBtn.disabled = file.disabled = reset.disabled = this.saveStatus !== 'ready' && this.saveStatus !== 'unsaved';
     reset.onclick = () => {
       if (!confirmReset) {
         confirmReset = true;
@@ -1283,7 +1429,7 @@ export class UI {
         reset,
       ),
       file,
-      this.saveSessionNote ? h('p', { class: 'setting-status', text: '先导出本页进度，再关闭其他游戏窗口并重新加载。' }) : null,
+      this.saveHelp,
       importStatus,
       h('button', { class: 'btn interactive', text: '完成', onclick: () => close() }),
     );

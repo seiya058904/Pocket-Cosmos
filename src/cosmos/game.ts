@@ -174,8 +174,8 @@ export class Game {
   }
 
   /** Write pending changes now (e.g. before navigating away). */
-  flush(): void {
-    this.store?.flush();
+  flush(): boolean {
+    return this.store?.flush() ?? false;
   }
 
   // --- Queries -------------------------------------------------------------------------------------
@@ -575,11 +575,17 @@ export class Game {
     return exportSaveText(this.data, this.now());
   }
 
+  /** Run the same migration and specimen checks for preview and commit, on a detached document. */
+  prepareImport(text: string) {
+    const r = parseSaveText(text, this.now());
+    if (r.ok) recoverSavedRenders(this.catalog, r.data, r.repairs);
+    return r;
+  }
+
   /** Replace the current game with a backup. Returns an error code on failure (state unchanged). */
   importSave(text: string): { ok: true; repairs: string[] } | { ok: false; error: string } {
-    const r = parseSaveText(text, this.now());
+    const r = this.prepareImport(text);
     if (!r.ok) return r;
-    recoverSavedRenders(this.catalog, r.data, r.repairs);
     if (this.store && !this.store.replace(r.data)) return { ok: false, error: 'storage' };
     const before = this.data.balance;
     this.data = r.data;
@@ -590,7 +596,9 @@ export class Game {
     this.emit('balance', { balance: this.data.balance, delta: this.data.balance - before, reason: 'import' });
     this.emit('pods', { pods: [...this.data.pods] as Quad });
     this.emit('pending', { pending: this.data.pending });
-    this.changed('import', true);
+    // replace() already committed the import. Keep the previous slot as a fallback.
+    // Unlocks and reward offers are derived on load, claims and rescue have their own writes.
+    this.emit('change', { reason: 'import' });
     return { ok: true, repairs: r.repairs };
   }
 

@@ -69,7 +69,7 @@ const handlers: UIHandlers = {
   onOpenPod: () => void flow.openPod(),
   onCollect: () => flow.collect(),
   onSell: () => flow.sell(),
-  onMuseum: () => flow.openMuseum(),
+  onMuseum: (id) => flow.openMuseum(id),
   onCodex: () => ui.openCodex(game.codex()),
   onBack: () => flow.back(),
   onMuseumStep: (d) => flow.museumStep(d),
@@ -99,11 +99,13 @@ const handlers: UIHandlers = {
     const blob = new Blob([game.exportSave()], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `pocket-cosmos-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `pocket-cosmos-${new Date().toISOString().replaceAll(':', '-')}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     ui.toast('存档已导出');
   },
+  onRetrySave: () => game.retrySave(),
+  onPreviewSave: (text) => game.previewImport(text),
   onImportSave: (text) => {
     const result = game.importSave(text);
     if (result === 'ok') {
@@ -120,8 +122,7 @@ const handlers: UIHandlers = {
 };
 const ui = new UI(document.getElementById('ui')!, handlers);
 // The game model loads the catalog and the local save (the loader stays up meanwhile).
-const game = await GameSystemsKit.create();
-if (game.saveReadOnly) ui.showReadOnlySave();
+const game = await GameSystemsKit.create(status => ui.setSaveStatus(status));
 ui.setMuted(audio.muted());
 audio.setVolumes(settings.master, settings.music, settings.sfx);
 flow = new Flow(stage, ui, game, fx, audio, settings);

@@ -21,6 +21,7 @@ export interface StorageLike {
 }
 
 export type SaveWarningCode = 'unavailable' | 'quota' | 'write-failed' | 'conflict' | 'recovered' | 'repaired' | 'corrupt' | 'newer-version';
+export type SaveStatus = 'ready' | 'unsaved' | 'read-only' | 'blocked' | 'unavailable';
 
 export interface SaveWarning {
   code: SaveWarningCode;
@@ -49,6 +50,7 @@ export interface SaveStoreOptions {
   debounceMs?: number;
   now?: () => number;
   onWarning?: (w: SaveWarning) => void;
+  onStatus?: (status: SaveStatus) => void;
 }
 
 export const SAVE_KEY = 'pocketcosmos.save';
@@ -198,6 +200,7 @@ export class SaveStore {
   readonly key: string;
   private storage: StorageLike | null;
   private readonly readOnly: boolean;
+  private readonly onStatus?: (status: SaveStatus) => void;
   private readonly debounceMs: number;
   private readonly now: () => number;
   private readonly handlers = new Set<(w: SaveWarning) => void>();
@@ -217,6 +220,7 @@ export class SaveStore {
     this.key = opts.key ?? SAVE_KEY;
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
     this.readOnly = opts.readOnly ?? false;
+    this.onStatus = opts.onStatus;
     this.debounceMs = opts.debounceMs ?? 1200;
     this.now = opts.now ?? (() => Date.now());
     if (opts.onWarning) this.handlers.add(opts.onWarning);
@@ -225,9 +229,24 @@ export class SaveStore {
     }
   }
 
-  /** Whether saves reach persistent storage. */
+  /** A queued debounce is normal. Only a failed write needs the player's attention. */
+  get status(): SaveStatus {
+    if (this.readOnly) return 'read-only';
+    if (!this.storage) return 'unavailable';
+    if (this.blocked) return 'blocked';
+    return this.dirty && this.warnedFailure ? 'unsaved' : 'ready';
+  }
+
   get persistent(): boolean {
-    return !!this.storage && !this.blocked && !this.readOnly;
+    return this.status === 'ready';
+  }
+
+  private reportStatus(): void {
+    try {
+      this.onStatus?.(this.status);
+    } catch {
+      // A UI failure must not interrupt a committed replacement before the game adopts it.
+    }
   }
 
   private slotKey(s: 'a' | 'b'): string {
@@ -385,6 +404,12 @@ export class SaveStore {
 
   /** Write any queued save now. Returns false if it couldn't reach storage. */
   flush(): boolean {
+    const saved = this.commit();
+    this.reportStatus();
+    return saved;
+  }
+
+  private commit(): boolean {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -434,8 +459,10 @@ export class SaveStore {
   replace(data: SaveData, discardBackup = false): boolean {
     const previous = this.dirty;
     this.dirty = data;
-    if (!this.flush()) {
+    if (!this.commit()) {
       this.dirty = previous;
+      if (!previous) this.warnedFailure = false;
+      this.reportStatus();
       return false;
     }
     // Reset discards the old progress only after the fresh save is safely stored.
@@ -448,6 +475,7 @@ export class SaveStore {
         // The fresh slot is still valid.
       }
     }
+    this.reportStatus();
     return true;
   }
 

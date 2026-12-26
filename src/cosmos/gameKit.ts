@@ -1,13 +1,17 @@
 import type { CodexPage, CollectionEntry, GameKit, PendingBody } from '../stage/kits';
 import type { AppraisalView, PodTierView } from '../ui/UI';
-import { acquireSaveWriter, SaveStore } from '../save/store';
-import type { CollectionItem } from '../save/schema';
+import { acquireSaveWriter, SaveStore, type SaveStatus, type SaveWarning } from '../save/store';
+import type { CollectionItem, SaveData } from '../save/schema';
 import type { Appraisal } from './appraisal';
 import { loadCatalog, type Catalog } from './catalog';
-import { FAMILY_WEIGHTS, type RewardGrant } from './economy';
+import {
+  CODEX_ARCHETYPE_MILESTONES, CODEX_TRAIT_MILESTONES, FAMILY_COMPLETE_GRANT,
+  FAMILY_WEIGHTS, MUSEUM_MILESTONES, type Milestone, type RewardGrant,
+} from './economy';
 import { Game, GameError, measureAndAppraise, type GameErrorCode } from './game';
 import { PODS, POD_TIERS, isPodTier } from './pods';
-import type { BodySpec } from './spec';
+import { archetypeWeights } from './roll';
+import { GRADES, type BodySpec } from './spec';
 
 /** The UI's appraisal card data from a stored appraisal snapshot. */
 export function toAppraisalView(spec: BodySpec, a: Appraisal, catalog: Catalog): AppraisalView {
@@ -67,8 +71,12 @@ export class GameSystemsKit implements GameKit {
 
   constructor(game: Game, readonly saveReadOnly = false) {
     this.game = game;
-    for (const w of game.warnings) this.notices.push(w.message);
-    game.on('warning', (w) => this.notices.push(w.message));
+    const notify = (w: SaveWarning) => {
+      // Retryable failures have a live status. A queued toast could outlive the failure.
+      if (w.code !== 'quota' && w.code !== 'write-failed') this.notices.push(w.message);
+    };
+    game.warnings.forEach(notify);
+    game.on('warning', notify);
     game.on('unlock', ({ tier }) => this.notices.push(`${PODS[tier].fullName}已解锁`));
     game.on('rescue', ({ tier }) => this.notices.push(`赠送${PODS[tier].fullName} ×1`));
     game.on('reward', () => queueMicrotask(() => this.game.claimRewards()));
@@ -79,15 +87,17 @@ export class GameSystemsKit implements GameKit {
   }
 
   /** Load the catalog and the local save, request persistent storage, flush on page hide. */
-  static async create(): Promise<GameSystemsKit> {
+  static async create(onStatus?: (status: SaveStatus) => void): Promise<GameSystemsKit> {
     const catalog = await loadCatalog();
     const saveReadOnly = !(await acquireSaveWriter());
-    const store = new SaveStore({ readOnly: saveReadOnly });
+    const store = new SaveStore({ readOnly: saveReadOnly, onStatus });
     if (!saveReadOnly) {
       store.attachLifecycle();
       void store.requestPersistence();
     }
-    return new GameSystemsKit(new Game({ catalog, store }), saveReadOnly);
+    const kit = new GameSystemsKit(new Game({ catalog, store }), saveReadOnly);
+    onStatus?.(store.status);
+    return kit;
   }
 
   balance(): number {
@@ -108,7 +118,36 @@ export class GameSystemsKit implements GameKit {
   }
 
   codex(): CodexPage {
-    return this.game.codexEntries();
+    const { archetypes, traits } = this.game.codexEntries();
+    const { rewards, codex } = this.game.state;
+    const next = (label: string, current: number, milestones: readonly Milestone[]) => {
+      const target = milestones.find(m => !rewards.claimed.includes(m.id));
+      return { label, current, target: target?.count, reward: target && grantText(target.grant) };
+    };
+    const goals = [
+      next('馆藏', this.game.museum.length, MUSEUM_MILESTONES),
+      next('天体', Object.keys(codex.archetypes).length, CODEX_ARCHETYPE_MILESTONES),
+      next('特质', Object.keys(codex.traits).length, CODEX_TRAIT_MILESTONES),
+    ];
+    const families = this.game.codex().families.map(f => ({
+      ...f, reward: f.total >= 2 && !rewards.claimed.includes(`codex:family:${f.family}`)
+        ? grantText(FAMILY_COMPLETE_GRANT[f.family]) : undefined,
+    }));
+    // Only suggest pods whose actual draw pool includes the archetype.
+    const firstPod = new Map<string, string>();
+    for (const tier of POD_TIERS) {
+      for (const grade of GRADES) {
+        if (!PODS[tier].odds[grade]) continue;
+        for (const { def } of archetypeWeights(this.game.catalog, tier, grade)) {
+          if (!firstPod.has(def.id)) firstPod.set(def.id, PODS[tier].fullName);
+        }
+      }
+    }
+    const entries = archetypes.map(a => ({
+      ...a, pod: firstPod.get(a.id),
+      exhibitId: this.game.museum.find(item => item.spec.archetype === a.id)?.id,
+    }));
+    return { archetypes: entries, traits, goals, families };
   }
 
   explorationNote(): string {
@@ -189,6 +228,20 @@ export class GameSystemsKit implements GameKit {
 
   exportSave(): string {
     return this.game.exportSave();
+  }
+
+  retrySave(): boolean {
+    return this.game.flush();
+  }
+
+  previewImport(text: string) {
+    const result = this.game.prepareImport(text);
+    if (!result.ok) return null;
+    const summary = (s: SaveData) => ({
+      discovered: s.discovered, count: s.collection.length, balance: s.balance,
+      pods: s.pods.reduce((sum, n) => sum + n, 0), pending: s.pending?.spec.name,
+    });
+    return { current: summary(this.game.state), backup: summary(result.data), repaired: result.repairs.length > 0 };
   }
 
   importSave(text: string): 'ok' | 'invalid' | 'storage' {

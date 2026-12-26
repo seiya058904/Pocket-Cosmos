@@ -210,8 +210,10 @@ Progress from nearby space toward rare cosmic wonders. Your **discovery count** 
 
 Your kept discoveries live inside a circular observatory of glass orbs and brass stands. Glide through the ring, filter by family, lift any specimen out to rotate and inspect up close, or launch straight into **surface flight** and **orbital recon**.
 
-- **Automatic local saves** preserve your museum, codex progress, and stardust in your browser.
-- **Portable backups** via **设置 → 存档** let you export and import your collection across browsers.
+- **Automatic local saves** preserve your museum, codex progress, and stardust in your browser. If a write fails, export a backup or retry from the warning.
+- **Portable backups** via **设置 → 存档** let you compare progress and export your current save before confirming a replacement.
+- **Pod inventory** shows free pods, including gifts received before a tier unlocks. Switching tiers never spends stardust.
+- **Codex** shows upcoming rewards, pod clues and links to matching exhibits. Tap a discovered trait in the codex or appraisal to read its description.
 - **Offline &amp; installable:** works offline once cached, and installable as a PWA where supported.
 
 > [!IMPORTANT]

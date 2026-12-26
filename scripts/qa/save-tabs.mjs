@@ -45,8 +45,34 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
     await writer.bringToFront();
     await openButton(writer).tap();
     await waitAppraisal(writer);
+    await writer.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'pocketcosmos.save.a' || key === 'pocketcosmos.save.b') {
+          throw new DOMException('QA quota', 'QuotaExceededError');
+        }
+        return original.call(this, key, value);
+      };
+      window.__restoreWrites = () => { Storage.prototype.setItem = original; };
+    });
     await collectButton(writer).tap();
     await state(writer, 'museum');
+    const warning = writer.getByRole('status').filter({ hasText: '进度未保存' });
+    await warning.waitFor();
+    await writer.screenshot({ path: join(out, 'unsaved.png'), animations: 'disabled' });
+    const retry = warning.getByRole('button', { name: '重试保存' });
+    await retry.tap();
+    assert.ok(await warning.isVisible(), 'The warning survives another failed write');
+    const [emergency] = await Promise.all([
+      writer.waitForEvent('download'), warning.getByRole('button', { name: '导出备份' }).tap(),
+    ]);
+    const pieces = [];
+    for await (const piece of await emergency.createReadStream()) pieces.push(piece);
+    assert.deepEqual(JSON.parse(Buffer.concat(pieces).toString('utf8')).data, await saved(writer));
+    await writer.evaluate(() => window.__restoreWrites());
+    await retry.tap();
+    await warning.waitFor({ state: 'detached' });
+    result.failedWriteExportAndRetry = true;
     await writer.locator('.museum-bar .back-link').tap();
     await state(writer, 'observatory');
     const kept = await saved(writer);
@@ -87,11 +113,18 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
     await writer.bringToFront();
     const writeSettings = await settings(writer);
     const replacement = { ...kept, balance: kept.balance + 123 };
+    await writeSettings.locator('input[type=file]').setInputFiles({
+      name: 'save-tabs.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(replacement)),
+    });
+    const preview = writer.getByRole('dialog', { name: '导入存档' });
+    await preview.waitFor();
+    assert.equal(await writer.locator('.sheet').count(), 1, 'Only the comparison remains on screen');
+    assert.deepEqual(await preview.locator('tr').filter({ hasText: '星尘' }).locator('td').allTextContents(),
+      [String(kept.balance), String(replacement.balance)]);
+    await writer.screenshot({ path: join(out, 'import-preview.png') });
     await Promise.all([
       writer.waitForEvent('framenavigated', { predicate: (frame) => frame === writer.mainFrame() }),
-      writeSettings.locator('input[type=file]').setInputFiles({
-        name: 'save-tabs.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(replacement)),
-      }),
+      writer.getByRole('button', { name: '确认导入', exact: true }).tap(),
     ]);
     await ready(writer);
     assert.equal(await writer.evaluate(() => window.__pc.game.saveReadOnly), false, 'Reload after import reacquires the lock');

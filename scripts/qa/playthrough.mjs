@@ -198,6 +198,7 @@ if (opts.stress) {
       const upload = settings.locator('input[type=file]');
       const reloaded = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame());
       await upload.setInputFiles({ name: basename(download.suggestedFilename()), mimeType: 'application/json', buffer: backup });
+      await click(page.getByRole('button', { name: '确认导入', exact: true }));
       await reloaded;
       await page.waitForLoadState();
       await page.waitForFunction(() => document.body.classList.contains('ready') && !document.getElementById('loader'), null, { timeout: 90_000 });

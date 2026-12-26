@@ -303,6 +303,70 @@ test('blocked import and reset preserve the running game and the newer browser s
   assert.deepEqual(newGame(storage).state, active.state);
 });
 
+test('preview is detached and a confirmed import leaves the previous slot recoverable', () => {
+  const storage = new MemoryStorage();
+  const game = newGame(storage);
+  const kit = new GameSystemsKit(game);
+  const source = newGame(new MemoryStorage(), 42);
+  const body = source.openPod(0);
+  const backup = source.exportSave();
+  const readDisk = () => storage.keys().map(k => [k, storage.getItem(k)]);
+  const disk = readDisk();
+  assert.equal(kit.previewImport('bad json'), null);
+  const preview = kit.previewImport(backup)!;
+  assert.equal(preview.current.discovered, 0);
+  assert.equal(preview.backup.discovered, 1);
+  assert.equal(preview.backup.pending, body.spec.name);
+  assert.equal(game.pending, null);
+  assert.deepEqual(readDisk(), disk);
+  assert.equal(kit.importSave(backup), 'ok');
+  assert.equal(newGame(storage).pending?.id, body.id);
+  const { slot } = JSON.parse(storage.getItem(SAVE_KEY)!);
+  storage.setItem(`${SAVE_KEY}.${slot}`, 'damaged');
+  const recovered = newGame(storage);
+  assert.equal(recovered.state.masterSeed, 1234);
+  assert.equal(recovered.pending, null);
+});
+
+test('a failing status display cannot split the running and persisted game during import', () => {
+  const storage = new MemoryStorage();
+  const store = new SaveStore({ storage, onStatus: () => { throw new Error('broken display'); } });
+  const game = new Game({ catalog, store, seed: () => 1 });
+  const source = newGame(new MemoryStorage(), 2);
+  assert.equal(game.importSave(source.exportSave()).ok, true);
+  assert.equal(game.state.masterSeed, 2);
+  assert.deepEqual(newGame(storage).state, game.state);
+});
+
+test('save status clears on a successful retry without replaying a rejected import', () => {
+  class Intermittent extends MemoryStorage {
+    full = false;
+    override setItem(key: string, value: string) {
+      if (this.full) throw new Error('quota');
+      super.setItem(key, value);
+    }
+  }
+  const storage = new Intermittent();
+  const statuses: string[] = [];
+  const store = new SaveStore({ storage, onWarning: quiet, onStatus: s => statuses.push(s) });
+  const game = new Game({ catalog, store, seed: () => 123 });
+  storage.full = true;
+  const other = newGame(new MemoryStorage(), 456).exportSave();
+  assert.equal(game.importSave(other).ok, false);
+  assert.equal(statuses.at(-1), 'ready', 'no unsaved gameplay yet');
+  const body = game.openPod(0);
+  assert.equal(statuses.at(-1), 'unsaved');
+  assert.equal(game.importSave(other).ok, false);
+  assert.equal(game.flush(), false);
+  assert.equal(statuses.at(-1), 'unsaved');
+  storage.full = false;
+  assert.equal(game.flush(), true);
+  assert.equal(statuses.at(-1), 'ready');
+  const restored = newGame(storage);
+  assert.equal(restored.state.masterSeed, 123);
+  assert.equal(restored.pending?.id, body.id);
+});
+
 test('import and reset only succeed once the replacement survives reload', () => {
   class QuotaStorage extends MemoryStorage {
     full = false;

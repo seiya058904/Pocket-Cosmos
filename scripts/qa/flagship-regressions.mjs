@@ -17,9 +17,10 @@ function upload(dialog, data) {
 }
 
 async function importAndReload(page, dialog, data) {
+  await upload(dialog, data);
   await Promise.all([
     page.waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame(), timeout: 15_000 }),
-    upload(dialog, data),
+    page.getByRole('button', { name: '确认导入', exact: true }).click(),
   ]);
   await page.waitForFunction(() => document.body.classList.contains('ready') && !document.getElementById('loader'), null, { timeout: 90_000 });
 }
@@ -48,11 +49,26 @@ const scenarios = {
     assert.deepEqual(await saved(page), before, 'The same save survives reload');
     result.foreignBackupRejected = true;
 
+    await upload(await settings(page), { ...before, balance: before.balance + 123 });
+    const preview = page.getByRole('dialog', { name: '导入存档' });
+    await preview.waitFor();
+    assert.deepEqual(await saved(page), before, 'Preview has no side effects');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), preview.getByRole('button', { name: '导出当前存档' }).click(),
+    ]);
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')).data, before);
+    await preview.getByRole('button', { name: '取消' }).click();
+    await dialog.waitFor();
+    assert.deepEqual(await saved(page), before, 'Cancel preserves the current game');
+    result.importPreviewAndCancel = true;
+
     const broken = structuredClone(before);
     broken.collection[0].appraisal.minerals = {};
     const recoverCollectionRender = broken.collection[0].spec.family !== 'terrestrial';
     if (recoverCollectionRender) broken.collection[0].spec.render = {};
-    await importAndReload(page, await settings(page), broken);
+    await importAndReload(page, dialog, broken);
     const repaired = await saved(page);
     assert.equal(repaired.collection.length, before.collection.length);
     assert.equal(repaired.collection[0].appraisal.value, before.collection[0].appraisal.value);

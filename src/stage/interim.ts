@@ -282,7 +282,7 @@ export class InterimGame implements GameKit {
   }
 
   codex() {
-    return { archetypes: [], traits: [] };
+    return { archetypes: [], traits: [], goals: [], families: [] };
   }
 
   drainNotices() {
