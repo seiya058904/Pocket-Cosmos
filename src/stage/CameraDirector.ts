@@ -79,6 +79,7 @@ export class CameraDirector {
   private time = 0;
   /** Gentle idle drift (radians/second of azimuth) applied around the target while scripted. */
   drift = 0;
+  private driftPhase = 0;
   private driftAngle = 0;
 
   constructor(private readonly stage: Stage) {
@@ -94,7 +95,7 @@ export class CameraDirector {
     this.current.target.copy(this.stage.controls.target);
     this.current.up.copy(cam.up);
     this.current.fov = this.stage.fov;
-    this.driftAngle = 0;
+    this.driftPhase = this.driftAngle = 0;
     return cloneShot(this.current);
   }
 
@@ -138,7 +139,12 @@ export class CameraDirector {
     const cam = this.stage.camera;
     const s = this.current;
     const calm = reducedMotion();
-    if (this.drift !== 0 && !calm) this.driftAngle += this.drift * dt;
+    // The observatory's engraved plate should never turn edge-on or
+    // obscure the instrument, even if this scene stays open for hours.
+    if (this.drift !== 0 && !calm) {
+      this.driftPhase += this.drift * dt / 0.16;
+      this.driftAngle = 0.16 * Math.sin(this.driftPhase);
+    }
     if (calm) this.shakeAmount = 0;
     _a.subVectors(s.position, s.target);
     if (this.driftAngle !== 0) _a.applyAxisAngle(s.up, this.driftAngle);
@@ -165,6 +171,6 @@ export class CameraDirector {
     if (this.driftAngle === 0) return;
     _a.subVectors(this.current.position, this.current.target).applyAxisAngle(this.current.up, this.driftAngle);
     this.current.position.copy(this.current.target).add(_a);
-    this.driftAngle = 0;
+    this.driftPhase = this.driftAngle = 0;
   }
 }

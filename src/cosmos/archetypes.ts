@@ -92,12 +92,11 @@ export const FAMILIES: readonly BodyFamily[] = ['terrestrial', 'giant', 'star', 
 /** Load every family that loads successfully (failures are logged and skipped). */
 export async function loadAllFamilies(): Promise<FamilyModule[]> {
   const out: FamilyModule[] = [];
-  for (const f of FAMILIES) {
-    try {
-      out.push(await loadFamily(f));
-    } catch (err) {
-      console.error(`Body family "${f}" failed to load`, err);
-    }
-  }
+  // Start all chunk requests together. Keep catalogue order stable for seeded rolls.
+  const results = await Promise.allSettled(FAMILIES.map(loadFamily));
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') out.push(result.value);
+    else console.error(`Body family "${FAMILIES[i]}" failed to load`, result.reason);
+  });
   return out;
 }

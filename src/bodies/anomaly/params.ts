@@ -3,7 +3,7 @@ import type { BuiltBody } from '../../cosmos/archetypes';
 import type { Grade } from '../../cosmos/spec';
 
 /*
- * Render parameters and deterministic builders for the three anomaly archetypes. Everything here
+ * Render parameters and deterministic builders for the anomaly archetypes. Everything here
  * is plain data (JSON-serialisable, no Three.js) so `measure()` can run in Node.
  * Colours are linear RGB.
  */
@@ -179,7 +179,54 @@ export interface ProtoDiscParams {
   radiusAu: number;
 }
 
-export type AnomalyParams = BlackHoleParams | ShatteredParams | NebulaParams | ProtoDiscParams;
+export interface CometParams {
+  kind: 'comet';
+  seed: number;
+  variant: 'contact' | 'needle' | 'sundiver' | 'splinter';
+  /** Half axes, neck radius factor and shear define the resolved solid. */
+  axes: Vec3;
+  waist: number;
+  shear: number;
+  ice: number;
+  tilt: number;
+  phase: number;
+  spin: number;
+  tail: number;
+  bend: number;
+  fan: number;
+  gas: Vec3;
+  ion: Vec3;
+  dust: Vec3;
+  pits: { u: number; v: number; width: number; depth: number; jet: number }[];
+  fragments: { offset: Vec3; size: number; speed: number }[];
+  radiusKm: number;
+  density: number;
+  tempK: number;
+}
+
+export interface GalaxyParams {
+  kind: 'galaxy';
+  variant: 'grand' | 'barred' | 'cartwheel' | 'tidal';
+  seed: number;
+  arms: number;
+  winding: number;
+  bar: number;
+  phase: number;
+  spin: number;
+  tiltX: number;
+  tiltZ: number;
+  height: number;
+  dust: number;
+  activity: number;
+  offset: Vec3;
+  bulge: Vec3;
+  disc: Vec3;
+  knots: Vec3;
+  radiusLy: number;
+  stars: number;
+}
+
+export type AnomalyParams = BlackHoleParams | ShatteredParams | NebulaParams | ProtoDiscParams | CometParams | GalaxyParams;
 
 // ------------------------------------------------------------------------------------------------
 // helpers
@@ -553,6 +600,82 @@ const PROTODISC_PALETTES: Record<ProtoDiscParams['variant'], { star: number; a: 
   spiral_arms: { star: 0xd8ecff, a: 0xf0c27a, b: 0x4e3a78, jet: 0xa4b8ff },
   bipolar_birth: { star: 0xe6f2ff, a: 0xff9258, b: 0x5c2440, jet: 0x6ce8ff },
 };
+
+export function buildGalaxy(seed: number, grade: Grade): BuiltBody {
+  const rng = new Rng(mixSeed(seed, 0xee197));
+  const variant = weighted(rng, [
+    ['grand', 4], ['barred', 3], ['cartwheel', 1.65], ['tidal', grade > 2 ? 2.2 : 1],
+  ] as const);
+  const traits = [({ grand: 'grand_design', barred: 'stellar_bar', cartwheel: 'ringburst', tidal: 'tidal_bridge' })[variant]];
+  const burst = rng.chance(.13 + .12 * grade) || variant === 'cartwheel';
+  if (burst) traits.push('starburst');
+  const [old, young, hii] = rng.pick([
+    [0xffcc89, 0x75bcff, 0xff5267], [0xffd5a1, 0x7a93ff, 0xff428d],
+    [0xffe2b5, 0x66deee, 0xff8174], [0xffb981, 0xab90ff, 0xff6674],
+  ]);
+  const radiusLy = rng.int(210, 940) * 100;
+  const p: GalaxyParams = {
+    kind: 'galaxy', variant, seed: seed >>> 0,
+    arms: variant === 'grand' ? rng.pick([2, 2, 3, 4]) : variant === 'cartwheel' ? rng.int(11, 17) : 2,
+    winding: round((variant === 'barred' ? rng.range(2.1, 3.15) : rng.range(2.5, 4.35)) * (rng.chance(.5) ? 1 : -1)),
+    bar: variant === 'barred' ? round(rng.range(.255,.391)) : 0,
+    phase: round(rng.range(-Math.PI,Math.PI)),
+    spin: round(rng.range(.021,.058)),
+    tiltX: round(rng.range(.29,.58)), tiltZ: round(rng.range(-.42,.29)),
+    height: round(rng.range(.83,1.32)), dust: round(rng.range(.72,1.41)),
+    activity: round(burst ? rng.range(.85,1.46) : rng.range(.18,.47)),
+    offset: rv([rng.next(), rng.next(), rng.next()]),
+    bulge: rv(srgb(old)), disc: rv(srgb(young)), knots: rv(srgb(hii)),
+    radiusLy,
+    stars: Math.round(radiusLy ** 2 * rng.range(25,135) / 1e8) * 1e8,
+  };
+  return { render: p as unknown as Record<string, unknown>, traits, civ: 0 };
+}
+
+export function buildComet(seed: number, grade: Grade): BuiltBody {
+  const rng = new Rng(mixSeed(seed, 0xcc46e1));
+  const variant = weighted(rng, [
+    ['contact', 3], ['needle', 2], ['sundiver', 2], ['splinter', grade > 2 ? 2.4 : 1],
+  ] as const);
+  const traits: string[] = ['ion_tail'];
+  if (variant === 'contact') traits.push('double_lobe');
+  if (variant === 'splinter') traits.push('comet_train');
+  const active = variant === 'sundiver' || rng.chance(.22 + grade * .13);
+  if (active) traits.push('ice_geysers');
+  const jets = active ? rng.int(5,9) : 0;
+  const hot = variant === 'sundiver';
+  const ice = round(hot ? rng.range(.09, .21) : rng.range(.25, .58));
+  const axes: Vec3 = variant === 'needle' ? [.845,.218,.246]
+    : variant === 'contact' ? [.756,.41,.39] : hot ? [.52,.416,.39] : [.564,.355,.413];
+  const p: CometParams = {
+    kind: 'comet', seed: seed >>> 0, variant, axes,
+    waist: round(variant === 'contact' ? rng.range(.51,.63) : rng.range(.045,.24)),
+    shear: round(rng.range(-.115,.121)),
+    ice,
+    tilt: round(rng.range(-.73,.73)),
+    phase: round(rng.range(-.73,.73)),
+    spin: round(rng.range(.087,.175) * (rng.chance(.5) ? 1 : -1)),
+    tail: round(rng.range(3.57,4.32)),
+    bend: round(rng.range(.74,1.31) * (rng.chance(.5) ? 1 : -1)),
+    fan: round(hot ? rng.range(1.27,1.58) : variant === 'needle' ? .58 : rng.range(.81,1.13)),
+    gas: rv(srgb(hot ? 0xffbe6c : rng.pick([0x73ffd3,0x53e7ff,0x68ffb1]))),
+    ion: rv(srgb(rng.pick([0x5484ff,0x77c8ff,0x7e8bff,0x55bbff]))),
+    dust: rv(srgb(hot ? 0xff8d42 : rng.pick([0xffcc93,0xffd8a7,0xffb873]))),
+    pits: Array.from({ length: rng.int(19,28) }, (_, i) => ({
+      u: round(rng.range(.14,.86)), v: round(rng.range(0, 2 * Math.PI)),
+      width: round(rng.range(.082,.235)), depth: round(rng.range(.053,.164)),
+      jet: i < jets ? round(rng.range(.45,1.05)) : 0,
+    })),
+    fragments: [], radiusKm: rng.int(3,41), density: rng.int(342,780), tempK: rng.int(hot ? 470 : 125, hot ? 715 : 229),
+  };
+  if (variant === 'splinter') {
+    p.fragments = Array.from({ length: rng.int(4,7) }, (_, i) => ({
+      offset: rv([.84 + i * .248, rng.range(-.34,.37), rng.range(-.28,.28)]),
+      size: round(rng.range(.084,.16) / (1.+.22*i)), speed: round(rng.range(.16,.44)),
+    }));
+  }
+  return { render: p as unknown as Record<string, unknown>, traits, civ: 0 };
+}
 
 export function buildProtoDisc(seed: number, grade: Grade): BuiltBody {
   const rng = new Rng(mixSeed(seed, 0x970d15));

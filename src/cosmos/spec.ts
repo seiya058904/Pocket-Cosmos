@@ -20,12 +20,14 @@ export type ArchetypeId =
   | 'xeno'
   | 'ecumenopolis'
   | 'eyeball'
+  | 'skyisles'
   // giants
   | 'jovian'
   | 'icegiant'
   | 'exoticgiant'
   | 'hotjupiter'
   | 'roguegiant'
+  | 'tempest'
   // stars
   | 'reddwarf'
   | 'yellowdwarf'
@@ -33,15 +35,19 @@ export type ArchetypeId =
   | 'whitedwarf'
   | 'pulsar'
   | 'binary'
+  | 'magnetar'
   // megastructures
   | 'dyson'
   | 'ringworld'
   | 'alderson'
+  | 'cylinder'
   // anomalies
   | 'blackhole'
   | 'shattered'
   | 'nebula'
-  | 'protodisc';
+  | 'protodisc'
+  | 'comet'
+  | 'galaxy';
 
 /**
  * A fully resolved, persistable description of one body. Everything needed to rebuild it exactly

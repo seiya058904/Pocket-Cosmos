@@ -1,9 +1,10 @@
 import type { ArchetypeDef, FamilyModule, TraitDef } from '../../cosmos/archetypes';
 import type { BodySpec, Grade } from '../../cosmos/spec';
+import { CylinderView } from './CylinderView';
 import { AldersonView } from './AldersonView';
 import { DysonView } from './DysonView';
 import { RingworldView } from './RingworldView';
-import { buildAlderson, buildDyson, buildRingworld, measureStructure, type StructureRender } from './params';
+import { buildCylinder, buildAlderson, buildDyson, buildRingworld, measureStructure, type StructureRender } from './params';
 
 /*
  * Megastructures (civilisation stage 6): Dyson structures and ringworlds around a composed star.
@@ -47,9 +48,24 @@ const archetypes: ArchetypeDef[] = [
       return { render: { structure: render } as Record<string, unknown>, traits: [...traits], civ: 6 };
     },
   },
+  {
+    id: 'cylinder',
+    family: 'structure',
+    name: '星海方舟',
+    nameEn: 'Orbital Habitat',
+    blurb: '旋转的巨筒里，河流、街市和田野铺向头顶，轴心列车驶过人造昼夜。',
+    gradeWeights: [0, 0, 1.75, 3.4, 3],
+    build(seed: number, grade: Grade) {
+      const { render, traits } = buildCylinder(seed, grade);
+      return { render: { structure: render }, traits, civ: 5 };
+    },
+  },
 ];
 
 const traits: TraitDef[] = [
+  { id: 'axial_rail', name: '轴心列车', desc: '客运列车沿光轴穿梭，连接两端的太空港', valueMul: 1.1, topic: 'civilization' },
+  { id: 'counterspin', name: '双生方舟', desc: '一对居住舱向相反方向自转，由转运桥相连', valueMul: 1.21, topic: 'trait' },
+  { id: 'sun_wings', name: '折光翼', desc: '两组折叠镜翼将阳光送入居住带', valueMul: 1.14, topic: 'energy' },
   { id: 'construction', name: '建造中', desc: '工程无人机仍在前沿焊接框架，蓝图已铺满未完工的部分', valueMul: 1.08, topic: 'civilization' },
   { id: 'docks', name: '轨道港', desc: '旋转的港口空间站，货船川流不息', valueMul: 1.15, topic: 'civilization' },
   { id: 'engine', name: '恒星引擎', desc: '巨型反射镜把星光推向一侧，喷出推动整个星系的等离子尾焰', valueMul: 1.32, topic: 'energy' },
@@ -71,6 +87,7 @@ const family: FamilyModule = {
   traits,
   createView(spec, opts) {
     const r = renderOf(spec);
+    if (r.kind === 'cylinder') return new CylinderView(r, spec.traits, opts);
     if (r.kind === 'dyson') return new DysonView(r, spec.traits, opts);
     if (r.kind === 'alderson') return new AldersonView(r, spec.traits, opts);
     return new RingworldView(r, spec.traits, opts);

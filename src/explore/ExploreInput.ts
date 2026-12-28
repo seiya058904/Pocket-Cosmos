@@ -1,6 +1,6 @@
 import type { ExploreInputState } from './types';
 
-export type ExploreAction = 'exit' | 'toggleView' | 'toggleLight' | 'togglePure' | 'photo';
+export type ExploreAction = 'exit' | 'toggleGuide' | 'toggleView' | 'toggleLight' | 'togglePure' | 'photo';
 
 const STICK_RADIUS = 54;
 const DEADZONE = 0.14;
@@ -23,7 +23,7 @@ function makeEl<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, pare
 
 /**
  * Unified exploration input handler:
- * - Keyboard: WASD / Arrows steer & altitude, Shift boost, Space hover-brake, V view, L light, H pure, P photo, Esc exit.
+ * - Keyboard: WASD / Arrows steer & altitude, Shift boost, Space hover-brake, V view, G surface guide, L light, H pure, P photo, Esc exit.
  * - Desktop mouse drag on canvas: gentle free-look around the craft (springs back on release).
  * - Touch: floating engraved left thumbstick (steer + climb) + right-side boost / slow-glide pads.
  * - Gamepad: standard left stick + triggers / face buttons when connected.
@@ -245,6 +245,11 @@ export class ExploreInput {
       return;
     }
     if (!e.repeat) {
+      if (e.code === 'KeyG') {
+        e.preventDefault();
+        this.onAction('toggleGuide');
+        return;
+      }
       if (e.code === 'KeyV') {
         e.preventDefault();
         this.onAction('toggleView');

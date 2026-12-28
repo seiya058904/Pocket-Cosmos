@@ -1,7 +1,8 @@
 # Status and hand-off
 
-Where the project stands, so a new session can pick up without re-reading history. Update it at
-each milestone. Read `DESIGN.md` and `ARCHITECTURE.md` first.
+Current release **5.0.0** · See [V5](V5.md) for the six additions, interaction changes, save invariants and desktop test results. Use [Architecture](ARCHITECTURE.md) and [Browser QA](../scripts/qa/README.md) for development.
+
+## Historical milestones
 
 ## Done
 

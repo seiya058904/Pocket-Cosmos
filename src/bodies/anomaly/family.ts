@@ -1,11 +1,13 @@
 import type { ArchetypeDef, FamilyModule } from '../../cosmos/archetypes';
 import type { BodySpec } from '../../cosmos/spec';
 import type { BodyView } from '../BodyView';
+import { GalaxyView } from './GalaxyView';
+import { CometView } from './CometView';
 import { BlackHoleView } from './BlackHoleView';
 import { measureAnomaly } from './measure';
-import { acquireNoise3D } from './noise3d';
+import { acquireNoise3D } from '../../render/noise3d';
 import { NebulaView } from './NebulaView';
-import { buildBlackHole, buildNebula, buildProtoDisc, buildShattered, type AnomalyParams } from './params';
+import { buildGalaxy, buildComet, buildBlackHole, buildNebula, buildProtoDisc, buildShattered, type AnomalyParams } from './params';
 import { ProtoDiscView } from './ProtoDiscView';
 import { ShatteredView } from './ShatteredView';
 import { ANOMALY_TRAITS } from './traits';
@@ -52,6 +54,20 @@ const archetypes: ArchetypeDef[] = [
     gradeWeights: [0, 0, 1.4, 3, 3.8],
     build: buildProtoDisc,
   },
+  {
+    id: 'comet', family: 'anomaly',
+    name: '彗星', nameEn: 'Active Comet',
+    blurb: '冰岩在恒星风中苏醒，尘埃与离子划出两道长尾。',
+    gradeWeights: [0, 2.4, 3.1, 2.1, 1.1],
+    build: buildComet,
+  },
+  {
+    id: 'galaxy', family: 'anomaly',
+    name: '星系', nameEn: 'Galaxy',
+    blurb: '数百亿颗恒星环绕明亮的星核，尘埃暗带与新生星团编织出光的长河。',
+    gradeWeights: [0, 0, 1.25, 3.5, 5],
+    build: buildGalaxy,
+  },
 ];
 
 const family: FamilyModule = {
@@ -64,6 +80,8 @@ const family: FamilyModule = {
     if (p.kind === 'blackhole') return new BlackHoleView(p, o);
     if (p.kind === 'shattered') return new ShatteredView(p, o);
     if (p.kind === 'nebula') return new NebulaView(p, o);
+    if (p.kind === 'galaxy') return new GalaxyView(p, o);
+    if (p.kind === 'comet') return new CometView(p, o);
     if (p.kind === 'protodisc') return new ProtoDiscView(p, o);
     throw new Error(`unknown anomaly render kind in ${spec.archetype}`);
   },

@@ -8,21 +8,19 @@ import type { AudioKit, FxKit } from './stage/kits';
 import { Stage } from './stage/Stage';
 import { UI, type SettingsView, type UIHandlers } from './ui/UI';
 
-function supportsWebGL2(): boolean {
+function createStage(level: QualityLevel): Stage {
   try {
-    return !!document.createElement('canvas').getContext('webgl2');
-  } catch {
-    return false;
+    // Let the renderer create the only WebGL context. A separate capability
+    // probe also starts the GPU process and can exhaust the tab's context limit.
+    return new Stage(document.getElementById('viewport')!, level);
+  } catch (err) {
+    document.getElementById('loader')?.remove();
+    const msg = document.createElement('div');
+    msg.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;text-align:center;color:#bac3d0;padding:24px';
+    msg.textContent = '无法启动观星台。请开启硬件加速，使用支持 WebGL 2 的浏览器重试。';
+    document.body.appendChild(msg);
+    throw err;
   }
-}
-
-if (!supportsWebGL2()) {
-  document.getElementById('loader')?.remove();
-  const msg = document.createElement('div');
-  msg.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;text-align:center;color:#9098b8;padding:24px';
-  msg.innerHTML = '<p>口袋宇宙需要 WebGL 2。<br>请使用新版 Chrome、Edge、Safari 或 Firefox。</p>';
-  document.body.appendChild(msg);
-  throw new Error('WebGL2 not supported');
 }
 
 const SETTINGS_KEY = 'pocketcosmos.settings';
@@ -54,7 +52,16 @@ function saveSettings(s: SettingsView): void {
 }
 
 const settings = loadSettings();
-const stage = new Stage(document.getElementById('viewport')!, settings.quality);
+// Give the browser an opportunity to paint the loader before the graphics
+// driver starts. A background tab may not receive animation frames.
+if (!document.hidden) await new Promise<void>((resolve) => {
+  const limit = window.setTimeout(resolve, 100);
+  requestAnimationFrame(() => window.setTimeout(() => {
+    window.clearTimeout(limit);
+    resolve();
+  }, 0));
+});
+const stage = createStage(settings.quality);
 // Dev aid: preview another sky (?sky=<seed>).
 const skySeed = Number(new URLSearchParams(location.search).get('sky'));
 if (import.meta.env.DEV && Number.isFinite(skySeed) && skySeed > 0) stage.space.build(stage.renderer, stage.scene, skySeed, true);
@@ -72,14 +79,17 @@ const handlers: UIHandlers = {
   onMuseum: (id) => flow.openMuseum(id),
   onCodex: () => ui.openCodex(game.codex()),
   onBack: () => flow.back(),
+  onFindExhibit: () => flow.findExhibit(),
   onMuseumStep: (d) => flow.museumStep(d),
   onMuseumTakeOut: () => flow.takeOut(),
   onMuseumExplore: () => flow.exploreFromMuseum(),
   onExplore: () => flow.enterExplore(),
   onExploreExit: () => flow.exitExplore(),
   onExploreToggleView: () => flow.toggleExploreView(),
+  onExploreToggleGuide: () => flow.toggleExploreGuide(),
   onExploreToggleLight: () => flow.toggleExploreLight(),
   onTogglePureView: () => flow.togglePureView(),
+  onTour: () => flow.toggleTour(),
   onPhoto: () => flow.capturePhoto(),
   onMuseumSell: () => flow.sellInspected(),
   onMuseumPutBack: () => flow.putBack(),
@@ -144,7 +154,7 @@ stage.start();
 void flow.start().then(() => {
   document.getElementById('loader')?.classList.add('done');
   document.body.classList.add('ready');
-  window.setTimeout(() => document.getElementById('loader')?.remove(), 1400);
+  window.setTimeout(() => document.getElementById('loader')?.remove(), 550);
 });
 
 // Offline support in production builds. A new version installs in the background and takes over

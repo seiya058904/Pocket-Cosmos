@@ -224,3 +224,62 @@ test('malformed prop buffers, kinds and villages recover through the worker fall
     assert.equal(retry.pendingCount, 0);
   }
 });
+
+const hero = {
+  frequency: 8,
+  props: { params: DEFAULT_PARAMS, maxInstances: 32, heightFieldSize: 128 as const, flight: true },
+};
+
+test('hero faces arrive out of order and reproduce one serial bake byte for byte', async (t) => {
+  const workers = installFakeWorker(t);
+  const pool = new TerrainService(3);
+  t.after(() => pool.dispose());
+  const ready = pool.generate(shape, hero);
+  assert.equal(pool.pendingCount, 7);
+  const order = [];
+  while (pool.pendingCount) {
+    // Keep the first two jobs suspended until all the other replies have arrived.
+    const worker = workers.find((w) => w.jobs.length)!;
+    const job = worker.jobs.shift()!;
+    const buffers: Transferable[] = [];
+    const result = runTerrainJob(job, buffers);
+    if (result.heightFace) {
+      assert.deepEqual(buffers, [result.heightFace.data.buffer]);
+      order.push(result.heightFace.index);
+    }
+    worker.onmessage?.({ data: structuredClone(result, { transfer: buffers }) });
+  }
+  assert.notDeepEqual(order, [0, 1, 2, 3, 4, 5]);
+  const serial = runTerrainJob({ ...hero, shape, id: 1, terrain: true, moons: false, preview: false }, null);
+  assert.deepEqual((await ready).terrain, serial.terrain);
+});
+
+test('an invalid face retries the unfinished pieces without publishing a partial surface', async (t) => {
+  const workers = installFakeWorker(t);
+  const pool = new TerrainService(2);
+  t.after(() => pool.dispose());
+  const ready = pool.generate(shape, hero);
+  const worker = workers.find((w) => w.jobs[0].heightFace)!;
+  const job = worker.jobs[0];
+  worker.onmessage?.({ data: { id: job.id, ok: true, ms: 2, heightFace: { index: 5, data: new Uint16Array(0) } } });
+  const field = (await ready).terrain?.heightField;
+  assert.equal(field?.faces.length, 6);
+  assert.ok(field.faces.every(face => face.length === 128 * 128 * 2));
+  assert.ok(workers.every((w) => w.terminated));
+  assert.equal(pool.pendingCount, 0);
+});
+
+test('cancelling a split hero drops the queued faces and rejects only its own work', async (t) => {
+  const workers = installFakeWorker(t);
+  const pool = new TerrainService(2);
+  t.after(() => pool.dispose());
+  const token = { cancelled: false };
+  const done = assert.rejects(pool.generate(shape, { ...hero, token }), /cancelled/);
+  token.cancelled = true;
+  const next = pool.generate(shape, { terrain: false });
+  for (const worker of workers) worker.onmessage?.({ data: runTerrainJob(worker.jobs[0], null) });
+  const free = workers.find(w => w.jobs[1])!;
+  free.finish(1);
+  await Promise.all([done, next]);
+  assert.equal(pool.pendingCount, 0);
+});

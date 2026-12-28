@@ -246,6 +246,7 @@ export class InterimGame implements GameKit {
       id: p.spec.id,
       spec: p.spec,
       name: p.spec.name,
+      kind: p.appraisal.kind,
       code: p.spec.code,
       grade: p.spec.grade,
       value: p.appraisal.value,

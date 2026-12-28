@@ -4,11 +4,12 @@ import * as THREE from 'three';
 import { loadAllFamilies } from '../src/cosmos/archetypes';
 import { buildSpec } from '../src/cosmos/buildSpec';
 import { GRADES } from '../src/cosmos/spec';
+import { SurfaceGuide } from '../src/explore/SurfaceGuide';
 import { FlightCamera } from '../src/explore/cameraArc';
 import { ScoutCraft } from '../src/explore/ScoutCraft';
 import { SHADOW_LAYER } from '../src/render/SunShadow';
 import { heading, sighting } from '../src/explore/sighting';
-import { OrbitalFlight, orbitalEnvelopeFor } from '../src/explore/OrbitalFlight';
+import { OrbitalFlight, orbitalEnvelopeFor, orbitalScale } from '../src/explore/OrbitalFlight';
 import { SurfaceFlight, advanceGreatCircle } from '../src/explore/SurfaceFlight';
 import { SurfaceSampler, type GroundSample } from '../src/explore/SurfaceSampler';
 import { generateTerrain } from '../src/planet/generator';
@@ -126,7 +127,7 @@ test('SurfaceSampler produces finite terrain, ocean/lava flags, prop ceilings, a
   }
 });
 
-test('orbitalEnvelopeFor defines safe, finite flight envelopes for all 18 non-terrestrial archetypes', async () => {
+test('orbitalEnvelopeFor defines safe, finite flight envelopes for all 23 non-terrestrial archetypes', async () => {
   const families = await loadAllFamilies();
   const nonTerr = families.filter((f) => f.family !== 'terrestrial');
   let count = 0;
@@ -139,17 +140,17 @@ test('orbitalEnvelopeFor defines safe, finite flight envelopes for all 18 non-te
         const env = orbitalEnvelopeFor(spec, extent);
 
         assert.ok(env.modeLabel.length > 0, `${archetype.id} modeLabel`);
-        assert.ok(Number.isFinite(env.minR) && env.minR > 0.5, `${archetype.id} minR`);
+        assert.ok(Number.isFinite(env.minR) && env.minR >= (['pulsar','whitedwarf','galaxy'].includes(archetype.id) ? 0.33 : 0.5), `${archetype.id} minR`);
         assert.ok(Number.isFinite(env.startR) && env.startR > env.minR, `${archetype.id} startR > minR`);
         assert.ok(Number.isFinite(env.maxR) && env.maxR > env.startR, `${archetype.id} maxR > startR`);
         assert.ok(Number.isFinite(env.cruiseSpeed) && env.cruiseSpeed > 0, `${archetype.id} cruiseSpeed`);
 
-        const expectLight = family.family === 'giant' || family.family === 'structure' || archetype.id === 'shattered';
+        const expectLight = family.family === 'giant' || family.family === 'structure' || ['shattered', 'comet'].includes(archetype.id);
         assert.equal(env.usesKeyLight, expectLight, `${archetype.id} usesKeyLight honesty`);
       }
     }
   }
-  assert.equal(count, 18);
+  assert.equal(count, 23);
 });
 
 test('scout batches preserve the hull, shadow casters and independent gimbal', () => {
@@ -158,9 +159,70 @@ test('scout batches preserve the hull, shadow casters and independent gimbal', (
     const meshes = craft.body.children.filter((m): m is THREE.Mesh => m instanceof THREE.Mesh);
     assert.equal(meshes.length, 7);
     assert.equal(meshes.filter(m => m.layers.isEnabled(SHADOW_LAYER)).length, shadows ? 5 : 0);
-    assert.equal(meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0), 1852);
+    assert.equal(meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0), 4810);
     craft.dispose();
   }
+});
+
+test('ion wake history is timed in seconds, stays finite, freezes during photos and clears on detach', () => {
+  const scout = new ScoutCraft(false);
+  const size = .025;
+  const fwd = new THREE.Vector3(0,0,1);
+  for (const hz of [30,60,90,120,144,240]) {
+    for (let i = 0; i < hz; i++) {
+      scout.root.position.z = i/hz;
+      scout.updateEffects(i/hz,1/hz,1,size,fwd);
+    }
+    const { geometry } = scout.wake;
+    const count = geometry.drawRange.count;
+    assert.ok(count>0 && count<=geometry.index!.count);
+    const last = geometry.index!.getX(count-1);
+    const pos = geometry.getAttribute('position');
+    const age = geometry.getAttribute('aAge');
+    assert.ok(age.getX(last) > .88 && age.getX(last) <= 1,hz+'Hz');
+    assert.ok(Math.abs(pos.getZ(last)-pos.getZ(9)+.375)<.043,hz+'Hz');
+    for (let i=0; i<=last; i++) assert.ok(Number.isFinite(pos.getX(i)+pos.getY(i)+pos.getZ(i)));
+    const old = pos.getZ(last);
+    scout.updateEffects((hz-1)/hz,0,1,size,fwd);
+    assert.equal(pos.getZ(last),old);
+    assert.equal(geometry.drawRange.count,count);
+    scout.detach();
+    assert.equal(geometry.drawRange.count,0);
+  }
+  scout.dispose();
+});
+
+test('flight distance tracks the body radius, including small nuclei, stellar remnants and tilted discs', async () => {
+  const families = await loadAllFamilies();
+  const sun = new THREE.Vector3(.62,.3,.72).normalize();
+  const scene = new THREE.Scene();
+  const craft = new ScoutCraft(false);
+  for (const family of families) {
+    if (family.family === 'terrestrial') continue;
+    for (const def of family.archetypes) {
+      if (def.id === 'cylinder') continue;
+      const spec = buildSpec(def,2,3);
+      const { nominal, visible } = orbitalScale(spec);
+      assert.ok(nominal>0 && visible>0,def.id);
+      const radiusKm = (await family.measure(spec)).radiusKm;
+      const cam = new THREE.PerspectiveCamera(35,1.8,.05,100);
+      const body = { root: new THREE.Group(), extent: 1.7, anchors: () => [] };
+      const f = new OrbitalFlight(body,scene,spec,radiusKm,sun,()=>{},[],craft);
+      f.syncOrbitPose(new THREE.Vector3(1,.3,4),cam.up,35);
+      f.setDiveBlend(1);
+      const projected = new THREE.Vector3();
+      for (let i=0; i<90; i++) {
+        f.update(i/30,1/30,{...controls,climb:-1,boost:i>35,turn:i>60 ? .7 : 0},cam,1280,720);
+        cam.updateMatrixWorld();
+        projected.copy(craft.root.position).project(cam);
+        assert.ok(Math.abs(projected.y)<.58 && Math.abs(projected.x)<.18,def.id+' '+i+' '+projected.toArray());
+        assert.ok(Math.abs(f.telemetry.altitudeKm*nominal/radiusKm-f.radius)<1e-5,def.id);
+        if (def.id==='comet') assert.ok(f.telemetry.altitudeKm<300);
+      }
+      f.dispose();
+    }
+  }
+  craft.dispose();
 });
 
 const controls = { turn: 0, climb: 0, boost: false, brake: false, lookYaw: 0, lookPitch: 0 };
@@ -203,6 +265,36 @@ test('inclined ring crossing respects the rendered plane and keeps the camera co
   assert.ok(passes > 0 && passes < 600);
   flight.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('the guide flies across the pole and the date line, visits every unique site and releases control', () => {
+  for (const hz of [24,60,120]) {
+    const sites = [
+      new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,-1),new THREE.Vector3(.002,0,-1),
+      new THREE.Vector3(-1,-.2,.24),new THREE.Vector3(0,-1,0),new THREE.Vector3(1,.4,-.3),
+    ].map((dir,i)=>({ dir:dir.normalize(), label:String(i) }));
+    const g = new SurfaceGuide(sites);
+    const up = new THREE.Vector3(0,0,1), nose = new THREE.Vector3(0,1,0);
+    const nearest = sites.map(()=>Infinity);
+    g.start(up,nose);
+    assert.equal(g.name,'0');
+    const dt = 1/hz;
+    let yaw = 0;
+    for (let i=0; g.name && i<hz*140; i++) {
+      const turn = g.steer(up,nose,dt);
+      assert.ok(Number.isFinite(turn) && Math.abs(turn)<1);
+      yaw += (-turn*1.78-yaw)*(1-Math.exp(-dt*8.5));
+      nose.applyAxisAngle(up,yaw*dt);
+      advanceGreatCircle(up,nose,.26*dt*g.cruise);
+      sites.forEach((p,i) => nearest[i]=Math.min(nearest[i],up.angleTo(p.dir)));
+    }
+    assert.ok(nearest.every(d=>d<.098),'closest approaches '+nearest);
+    assert.equal(g.name,null);
+    assert.equal(g.cruise,1);
+    g.start(up,nose);
+    g.stop();
+    assert.equal(g.steer(up,nose,dt),0);
+  }
 });
 
 test('sighting direction follows steering across a pole', () => {

@@ -125,6 +125,38 @@ export class DysonView extends StructureBase {
       const out = c;
       const inn = scale3(c, -1);
       const m = corners.length;
+      // Raised receiver rings on the apertures, carried by the same rigid
+      // transform and birth time as the underlying pentagon or hexagon.
+      if (this.hero && rnd > .68) {
+        const point = (i: number, z: number, radius: number): V3 => {
+          const a = i * Math.PI / 6;
+          const x = rc * radius * Math.cos(a);
+          const y = rc * radius * Math.sin(a);
+          return [c[0]*z + t1[0]*x + t2[0]*y, c[1]*z + t1[1]*x + t2[1]*y, c[2]*z + t1[2]*x + t2[2]*y];
+        };
+        for (const side of [1, -1]) {
+          const forward = side === 1 ? out : inn;
+          const z0 = side === 1 ? Rg : Ri;
+          // Each row [depth, aperture radius]. The flared lip overhangs
+          // the body, so use the full axial + radial normal at each bevel.
+          const profile = [[-.045,.294],[.073,.266],[.107,.193],[.107,.13],[.037,.102]];
+          for (let i = 0; i < 12; ++i) {
+            for (let j = 1; j < profile.length; ++j) {
+              const [z1, r1] = profile[j-1];
+              const [z2, r2] = profile[j];
+              const a = point(i, z0 + side * z1 * rc, r1);
+              const b = point(i + 1, z0 + side * z1 * rc, r1);
+              const d = point(i, z0 + side * z2 * rc, r2);
+              const e = point(i + 1, z0 + side * z2 * rc, r2);
+              const axis = scale3(forward, rc * (r1 - r2));
+              const expect = sub3(axis, scale3(sub3(c, point(i, 1, 1)), z2 - z1));
+              const part = j === 2 ? 5 : 4;
+              emit(a, b, e, part, expect);
+              emit(a, e, d, part, expect);
+            }
+          }
+        }
+      }
       for (let k = 0; k < m; k++) {
         const j = (k + 1) % m;
         const mid = norm3(lerp3(qo[k], qo[j], 0.5));

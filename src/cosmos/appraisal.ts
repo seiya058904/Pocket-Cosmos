@@ -209,6 +209,7 @@ const LY_KM = 9.4607e12;
 
 /** Radius for display: km with thousands separators, AU or light-years for enormous things. */
 export function formatKm(km: number): string {
+  if (km >= LY_KM * 1000) return `${groupDigits(sig3(km / LY_KM))} 光年`;
   if (km >= LY_KM * 0.05) return `${round(km / LY_KM, km >= LY_KM * 10 ? 0 : 1)} 光年`;
   if (km >= AU_KM * 0.2) return `${round(km / AU_KM, km >= AU_KM * 10 ? 0 : 2)} AU`;
   return `${groupDigits(km)} km`;
@@ -282,7 +283,12 @@ function scaleOf(spec: BodySpec, f: BodyFeatures): ScaleAttribute {
   while (cls < SCALE_BREAKS.length && position >= SCALE_BREAKS[cls]) cls++;
   const className = SCALE_CLASSES[cls];
   const mass = f.massEarths;
-  const massText = mass > 0 ? (mass >= 1000 ? `${groupDigits(mass)} M⊕` : `${round(mass, mass < 10 ? 2 : 0)} M⊕`) : '';
+  const stars = spec.archetype === 'galaxy' ? ex(f, 'stars') : undefined;
+  const kg = spec.archetype === 'comet' || spec.archetype === 'cylinder' ? ex(f, 'massKg') : undefined;
+  let massText = '';
+  if (kg) massText = kg >= 1e15 ? `${sig3(kg / 1e15)} 万亿吨` : `${sig3(kg / 1e11)} 亿吨`;
+  else if (stars) massText = `${sig3(mass / (332946 * 1e8))} 亿 M☉`;
+  else if (mass > 0) massText = mass >= 1000 ? `${groupDigits(mass)} M⊕` : `${round(mass, mass < 10 ? 2 : 0)} M⊕`;
   const tempText = f.temperatureK > 0 ? `${groupDigits(f.temperatureK)} K` : '';
   return {
     className,
@@ -292,7 +298,7 @@ function scaleOf(spec: BodySpec, f: BodyFeatures): ScaleAttribute {
     text: km > 0 ? `${className} · ${formatKm(km)}` : className,
     position,
     topic: 'scale',
-    detail: [massText && `质量 ${massText}`, tempText && `温度 ${tempText}`].filter(Boolean).join(' · ') || '尺度未测',
+    detail: [stars && `恒星 ${groupDigits(stars / 1e8)} 亿颗`, massText && `质量 ${massText}`, tempText && `温度 ${tempText}`].filter(Boolean).join(' · ') || '尺度未测',
   };
 }
 

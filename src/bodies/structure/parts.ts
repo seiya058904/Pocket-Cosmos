@@ -112,6 +112,24 @@ export function nozzleGeometry(): THREE.BufferGeometry {
   return b.build();
 }
 
+/** Paired gantries with a sheltered gallery, mast and outward-facing signal. */
+export function pylonGeometry(): THREE.BufferGeometry {
+  const b = new Builder(2710);
+  b.facet = 0;
+  b.ao = p => .69 + .31 * p[1];
+  b.box(-.48,.48,-.049,.19,-.43,.43,KIT.dark);
+  b.box(-.41,.41,.16,.78,-.31,.31,KIT.panel);
+  b.box(-.435,.435,.46,.51,-.321,.321,KIT.window);
+  b.box(-.5,.5,.76,.86,-.41,.41,KIT.frame);
+  b.box(-.35,.35,.86,.93,-.32,.32,KIT.dark);
+  for (const s of [-1,1]) {
+    b.frustum([s*.44,.11,0], [s*.26,.9,0], .25, .14, 4, KIT.frame);
+  }
+  b.frustum([0,.93,0], [0,1.16,0], .117, .045, 5, KIT.frame);
+  b.box(-.068,.068,1.14,1.18,-.068,.068,KIT.glow);
+  return b.build();
+}
+
 /** Shadow square: a dark panel with a structural rim (local x along the orbit, y along the axis). */
 export function squareGeometry(): THREE.BufferGeometry {
   const b = new Builder(2601);

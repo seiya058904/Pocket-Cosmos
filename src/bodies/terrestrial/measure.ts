@@ -1,3 +1,4 @@
+import { isSkyChart } from './skyChart';
 import { clamp, smoothstep } from '../../core/math';
 import { Rng, mixSeed } from '../../core/rng';
 import { emptyFeatures, type BodyFeatures } from '../../cosmos/features';
@@ -369,7 +370,17 @@ export function measurePlanet(params: PlanetParams, raw: Raw = {}): BodyFeatures
 /** Measure from a spec's render data (what the worker runs). */
 export function measureRender(render: unknown, seed: number): BodyFeatures {
   const { params, raw } = planetParamsOf({ render: (isObject(render) ? render : {}) as Record<string, unknown>, seed });
-  return measurePlanet(params, raw);
+  const f = measurePlanet(params, raw);
+  if (isObject(render) && isSkyChart(render.sky)) {
+    const { style, islands } = render.sky;
+    f.exotic = r4(Math.min(1,.43+islands.length*.01));
+    f.extra = { ...f.extra, islands: islands.length, falls: islands.reduce((s,i)=>s+i.streams,0) };
+    if (style === 'hanging_gardens') {
+      f.artifice = Math.max(.18,f.artifice);
+      f.settlements += islands.length;
+    }
+  }
+  return f;
 }
 
 // --- Worker client -------------------------------------------------------------------------------

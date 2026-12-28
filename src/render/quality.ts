@@ -6,7 +6,7 @@ export interface QualityDefines {
   SHADOW_OCTAVES: number;
   /** 1 = clouds cast shadows on the surface. */
   CLOUD_SHADOWS: number;
-  /** 1 = sun shadow map (2048², 16-tap filter). */
+  /** 1 = sun shadow map (2048², nine weighted PCF lookups). */
   SUN_SHADOWS: number;
   [key: string]: number;
 }
@@ -16,7 +16,6 @@ export interface QualitySettings {
   maxPixelRatio: number;
   msaa: number;
   atmoSteps: number;
-  atmoLightSteps: number;
   maxFrequency: number;
   /** Instance budget for trees, rocks and houses. */
   maxProps: number;
@@ -31,7 +30,6 @@ export function qualitySettings(level: QualityLevel): QualitySettings {
         maxPixelRatio: 1,
         msaa: 0,
         atmoSteps: 8,
-        atmoLightSteps: 3,
         maxFrequency: 80,
         maxProps: 1500,
         defines: { SUN_STEPS: 3, CLOUD_OCTAVES: 3, SHADOW_OCTAVES: 2, CLOUD_SHADOWS: 0, SUN_SHADOWS: 0 },
@@ -42,7 +40,6 @@ export function qualitySettings(level: QualityLevel): QualitySettings {
         maxPixelRatio: 1.6,
         msaa: 2,
         atmoSteps: 12,
-        atmoLightSteps: 4,
         maxFrequency: 120,
         maxProps: 3500,
         defines: { SUN_STEPS: 4, CLOUD_OCTAVES: 4, SHADOW_OCTAVES: 3, CLOUD_SHADOWS: 1, SUN_SHADOWS: 1 },
@@ -53,7 +50,6 @@ export function qualitySettings(level: QualityLevel): QualitySettings {
         maxPixelRatio: 2,
         msaa: 4,
         atmoSteps: 16,
-        atmoLightSteps: 6,
         maxFrequency: 192,
         maxProps: 6000,
         defines: { SUN_STEPS: 6, CLOUD_OCTAVES: 5, SHADOW_OCTAVES: 3, CLOUD_SHADOWS: 1, SUN_SHADOWS: 1 },

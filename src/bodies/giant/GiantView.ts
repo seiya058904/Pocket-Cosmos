@@ -1,11 +1,17 @@
 import * as THREE from 'three';
+import { Discharges } from './Discharges';
+import { reducedMotion } from '../../ui/motion';
+import { RingSwarm } from '../../render/RingSwarm';
+import { createRingGeometry, RING_BLEND } from '../../render/materials/rings';
+import { acquireNoise3D } from '../../render/noise3d';
+import { createAuroraGeometry, createAuroraMaterial } from '../../render/materials/aurora';
+import { acquireCellular } from '../../render/cellular';
+import { MIE_HEIGHT, RAYLEIGH_HEIGHT } from '../../render/opticalDepth';
 import type { ViewOptions } from '../../cosmos/archetypes';
 import type { QualityLevel } from '../../render/quality';
 import type { AtmosphereSource, BodyAnchor, BodyEmission, BodyView, AnchorTopic } from '../BodyView';
 import { BAND_TEX, RING_TEX, buildBandProfile, buildRingProfile, giantExtent, type GiantRender } from './params';
 import {
-  AURORA_FRAG,
-  AURORA_VERT,
   GLOW_FRAG,
   GLOW_VERT,
   MAX_MOONS,
@@ -35,7 +41,7 @@ function lin(hex: string): THREE.Color {
 
 interface AnchorDef {
   anchor: BodyAnchor;
-  frame: 'spin' | 'tilt' | 'body' | 'storm' | 'moon' | 'night' | 'tail' | 'hot';
+  frame: 'spin' | 'tilt' | 'body' | 'storm' | 'arc' | 'moon' | 'night' | 'tail' | 'hot';
   local: THREE.Vector3;
 }
 
@@ -63,6 +69,7 @@ export class GiantView implements BodyView {
   private readonly uTime = { value: 0 };
   private readonly uScale = { value: 1 };
 
+  private readonly arcs?: Discharges;
   private readonly planet: THREE.Mesh;
   private readonly planetMat: THREE.ShaderMaterial;
   private readonly bandTex: THREE.DataTexture;
@@ -71,6 +78,7 @@ export class GiantView implements BodyView {
   private readonly ringTex: THREE.DataTexture | null = null;
   private readonly ring: THREE.Mesh | null = null;
   private readonly ringMat: THREE.ShaderMaterial | null = null;
+  private readonly rubble: RingSwarm | null = null;
   private readonly moons: THREE.InstancedMesh | null = null;
   private readonly moonMat: THREE.ShaderMaterial | null = null;
   private readonly moonInfo: THREE.InstancedBufferAttribute | null = null;
@@ -142,6 +150,7 @@ export class GiantView implements BodyView {
     this.festoonWind = this.windAt(prof.festoonLat) * render.wind;
 
     const shared = {
+      uWeatherNoise: { value: acquireNoise3D() },
       uTime: this.uTime,
       uSunDir: { value: this.sunDir },
       uSunColor: { value: this.sunColor },
@@ -190,6 +199,8 @@ export class GiantView implements BodyView {
       uniforms: {
         ...shared,
         uRadius: { value: 1 },
+        uCells: { value: acquireCellular() },
+        uToLocal: { value: new THREE.Matrix3() },
         uBandTex: { value: this.bandTex },
         uWindTex: { value: this.windTex },
         uWind: { value: render.wind },
@@ -220,6 +231,8 @@ export class GiantView implements BodyView {
         uHex: { value: render.hexagon },
         uHexRot: { value: 0 },
         uHexCol: { value: lin(render.hexColor) },
+        uOvals: { value: 0 },
+        uAuroraTint: { value: lin(render.auroraA) },
         uLightning: { value: render.lightning },
         uLightningCol: { value: lin(render.lightningColor).multiplyScalar(2.2) },
         uThermal: { value: render.thermal },
@@ -256,10 +269,20 @@ export class GiantView implements BodyView {
     this.planet = new THREE.Mesh(new THREE.SphereGeometry(1, seg[0], seg[1]), this.planetMat);
     this.planet.name = 'GiantClouds';
     this.spin.add(this.planet);
+    if (render.kind === 'tempest') {
+      if (this.hero) {
+        this.arcs = new Discharges(render,this.uScale);
+        this.spin.add(this.arcs.mesh);
+      }
+      this.planetMat.defines.TEMPEST = 1;
+      this.planetMat.uniforms.uOrganised = { value: render.cells ?? 1 };
+      this.planetMat.uniforms.uBursts = { value: this.arcs?.bursts ?? Array.from({ length:8 },()=>new THREE.Vector4(0,1,0,0)) };
+    }
 
     if (rings && this.ringTex) {
       this.ringMat = new THREE.ShaderMaterial({
         name: 'GiantRings',
+        ...RING_BLEND,
         uniforms: {
           ...shared,
           uNormal: this.planetMat.uniforms.uRingNormal,
@@ -278,11 +301,16 @@ export class GiantView implements BodyView {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      this.ring = new THREE.Mesh(ringGeometry(this.hero ? 256 : 96), this.ringMat);
+      this.ring = new THREE.Mesh(createRingGeometry(this.hero ? 256 : 96), this.ringMat);
       this.ring.name = 'GiantRings';
       this.ring.renderOrder = 2;
       this.ring.frustumCulled = false;
       this.tilt.add(this.ring);
+      if (this.hero) {
+        this.rubble = new RingSwarm(rings.seed, rings.inner, rings.outer, this.ringTex.image.data as Uint8Array,
+          shared, this.ringMat.uniforms.uReveal);
+        this.tilt.add(this.rubble.root);
+      }
     }
 
     const nMoons = Math.min(render.moons.length, MAX_MOONS);
@@ -311,24 +339,10 @@ export class GiantView implements BodyView {
     }
 
     if (render.aurora > 0) {
-      this.auroraMat = new THREE.ShaderMaterial({
-        name: 'GiantAurora',
-        uniforms: {
-          uTime: this.uTime,
-          uSunDir: { value: this.sunDir },
-          uCenter: { value: this.center },
-          uAmt: { value: render.aurora },
-          uColA: { value: lin(render.auroraA).multiplyScalar(1.4) },
-          uColB: { value: lin(render.auroraB).multiplyScalar(1.4) },
-        },
-        vertexShader: AURORA_VERT,
-        fragmentShader: AURORA_FRAG,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      });
-      this.aurora = new THREE.Mesh(auroraGeometry(render.seed, this.hero ? 192 : 96), this.auroraMat);
+      this.auroraMat = createAuroraMaterial({ ...shared, uPlanetCenter: shared.uCenter }, 0.25 + (render.rogue ?? 0) * 0.58);
+      this.auroraMat.uniforms.uColorA.value.set(render.auroraA).multiplyScalar(1.4);
+      this.auroraMat.uniforms.uColorB.value.set(render.auroraB).multiplyScalar(1.4);
+      this.aurora = new THREE.Mesh(createAuroraGeometry(render.seed, this.hero ? 256 : 96, true), this.auroraMat);
       this.aurora.name = 'GiantAurora';
       this.aurora.renderOrder = 4;
       this.aurora.frustumCulled = false;
@@ -348,6 +362,7 @@ export class GiantView implements BodyView {
         defines: { STEPS: this.hero ? 14 : 9 },
         uniforms: {
           uTime: this.uTime,
+          uWeatherNoise: shared.uWeatherNoise,
           uLen: { value: len },
           uWidth: { value: width },
           uBoxMin: { value: new THREE.Vector3(-half, 0, -half) },
@@ -391,8 +406,8 @@ export class GiantView implements BodyView {
     const mx = Math.max(sky.r, sky.g, sky.b, 1e-4);
     this.atmoHeight = 0.03 + 0.03 * render.hazeAmt;
     const density = 0.08 + 0.2 * render.hazeAmt;
-    const scaleR = this.atmoHeight * 0.26;
-    const scaleM = this.atmoHeight * 0.11;
+    const scaleR = this.atmoHeight * RAYLEIGH_HEIGHT;
+    const scaleM = this.atmoHeight * MIE_HEIGHT;
     const kR = (0.2 * density) / scaleR;
     this.betaR0.set(Math.pow(sky.r / mx, 0.6) * kR, Math.pow(sky.g / mx, 0.6) * kR, Math.pow(sky.b / mx, 0.6) * kR);
     const kM = (0.035 * density) / scaleM;
@@ -400,9 +415,16 @@ export class GiantView implements BodyView {
     this.atmo = { center: new THREE.Vector3(), inner: 1, outer: 1 + this.atmoHeight, betaR: new THREE.Vector3(), betaM: new THREE.Vector3(), scaleR, scaleM, intensity: 1 };
 
     const main = storms.find((s) => s.kind !== 0) ?? storms[0];
-    this.spinPhase = main ? main.lon * DEG - render.tiltAz * DEG - Math.PI / 2 - 0.45 - 6 * render.spin - 2.4 : (render.seed % 628) / 100;
+    if (main) {
+      // The reveal ends on +X. Match that direction in the tilted
+      // globe's own coordinates, also when the axis almost lies flat.
+      const d = new THREE.Vector3(.442,render.kind === 'tempest' ? .076 : .262,.896);
+      d.applyQuaternion(this.tilt.quaternion.clone().invert());
+      const focus = main.lon*DEG + (render.variant === 'couplet' ? 14*DEG : 0);
+      this.spinPhase = focus-Math.atan2(d.z,d.x)-7*(render.spin-main.drift)-2.4;
+    } else this.spinPhase = (render.seed % 628) / 100;
 
-    this.emissionOut.color.set(render.nightGlow);
+    this.emissionOut.color.set(render.kind === 'tempest' ? render.lightningColor : render.nightGlow);
     this.layoutMoons();
     this.buildAnchors();
     this.setReveal(1);
@@ -443,7 +465,8 @@ export class GiantView implements BodyView {
       u.uRingOpacity.value = this.render.rings.opacity * smooth(0.3, 1, ringRv);
     }
     if (this.auroraMat) {
-      this.auroraMat.uniforms.uAmt.value = this.render.aurora * late;
+      u.uOvals.value = this.render.aurora * late;
+      this.auroraMat.uniforms.uAurora.value = u.uOvals.value;
       this.aurora!.visible = late > 0.001;
     }
     if (this.tailMat) {
@@ -453,9 +476,10 @@ export class GiantView implements BodyView {
     const n = this.render.moons.length;
     this.moonGrow.length = Math.min(n, MAX_MOONS);
     for (let i = 0; i < this.moonGrow.length; i++) {
-      const a = 0.7 + i * 0.05;
+      // Budget time for the last moon's full radius and fading heat.
+      const a = 0.7 + i * Math.min(.05, .15 / Math.max(1,this.moonGrow.length-1));
       this.moonGrow[i] = smooth(a, a + 0.14, r);
-      if (this.moonInfo) this.moonInfo.setZ(i, (1 - smooth(a + 0.08, a + 0.26, r)) * smooth(a, a + 0.05, r));
+      if (this.moonInfo) this.moonInfo.setZ(i, (1 - smooth(a + 0.08, Math.min(1,a + 0.26), r)) * smooth(a, a + 0.05, r));
     }
     if (this.moonInfo) this.moonInfo.needsUpdate = true;
     const glow = 1.6 * appear * (1 - smooth(0.2, 0.62, r));
@@ -541,7 +565,10 @@ export class GiantView implements BodyView {
     if (!this.hero) return null;
     const oct = OCTAVES[level];
     if (this.planetMat.defines.OCTAVES === oct) return null;
-    const mat = this.planetMat.clone();
+    const mat = new THREE.ShaderMaterial({
+      name: this.planetMat.name, uniforms: this.planetMat.uniforms,
+      vertexShader: PLANET_VERT, fragmentShader: PLANET_FRAG,
+    });
     mat.defines = { ...this.planetMat.defines, OCTAVES: oct };
     mat.needsUpdate = true;
     return {
@@ -559,10 +586,14 @@ export class GiantView implements BodyView {
     const stormPos = u.uStorms.value as THREE.Vector4[];
     for (let i = 0; i < this.stormBase.length; i++) {
       const s = this.stormBase[i];
-      const lon = s.lon + s.drift * time;
+      const lon = s.lon + s.drift * (time-this.t0);
       const c = Math.cos(s.lat);
       stormPos[i].set(c * Math.cos(lon), Math.sin(s.lat), c * Math.sin(lon), s.size);
     }
+    const calm = reducedMotion();
+    const discharge = smooth(.73,.975,this.reveal);
+    this.arcs?.update(stormPos,time,discharge,calm);
+    u.uLightning.value = calm ? 0 : this.render.lightning * discharge;
     u.uHexRot.value = time * 0.015;
     u.uFestoonShift.value = -13 * this.festoonWind * time;
 
@@ -571,6 +602,7 @@ export class GiantView implements BodyView {
     this.uScale.value = Math.hypot(e[0], e[1], e[2]);
     this.center.setFromMatrixPosition(this.body.matrixWorld);
     const camDist = camera.position.distanceTo(this.center) / Math.max(this.uScale.value, 1e-4);
+    u.uToLocal.value.setFromMatrix4(this.spin.matrixWorld).transpose().multiplyScalar(1 / Math.max(this.uScale.value, 1e-6));
     u.uDetailBoost.value = THREE.MathUtils.clamp((2.9 - camDist) / 1.4, 0, 1);
     (u.uRingNormal.value as THREE.Vector3).set(0, 1, 0).transformDirection(this.tilt.matrixWorld);
 
@@ -588,6 +620,9 @@ export class GiantView implements BodyView {
       this.tailMat.uniforms.uMaxR.value = this.containment ?? 1e3;
     }
 
+    if (this.rubble && this.ringMat && r.rings) {
+      this.rubble.update(camDist, r.rings.outer, this.ringMat.uniforms.uReveal.value, Number(this.planetMat.defines.OCTAVES));
+    }
     this.updateMoons(time);
   }
 
@@ -630,8 +665,8 @@ export class GiantView implements BodyView {
     a.center.copy(this.center);
     a.inner = rad * s;
     a.outer = (rad + h) * s;
-    a.scaleR = h * 0.26 * s;
-    a.scaleM = h * 0.11 * s;
+    a.scaleR = h * RAYLEIGH_HEIGHT * s;
+    a.scaleM = h * MIE_HEIGHT * s;
     a.betaR.copy(this.betaR0).multiplyScalar(this.atmoHeight / h).divideScalar(s);
     a.betaM.copy(this.betaM0).multiplyScalar(this.atmoHeight / h).divideScalar(s);
     a.intensity = this.atmoK;
@@ -639,6 +674,10 @@ export class GiantView implements BodyView {
   }
 
   emission(): BodyEmission | null {
+    if (this.render.kind === 'tempest') {
+      this.emissionOut.intensity = .21*this.reveal;
+      return this.emissionOut;
+    }
     if (this.render.thermal <= 0) return null;
     this.emissionOut.intensity = 0.45 * this.render.thermal * this.reveal;
     return this.emissionOut;
@@ -652,13 +691,20 @@ export class GiantView implements BodyView {
     const greatIdx = r.storms.findIndex((s) => s.kind !== 0);
     add('scale', 'tilt', new THREE.Vector3(0.0, 0.05, 1.0));
     add('energy', 'spin', new THREE.Vector3(0.45, 0.32, 0.83).normalize());
-    if (greatIdx >= 0) add('trait', 'storm', new THREE.Vector3(greatIdx, 0, 0), r.storms[greatIdx].kind === 2 ? 'darkspot' : has('stormeye') ? 'stormeye' : 'greatspot');
+    if (r.kind === 'tempest') {
+      add('trait', this.arcs ? 'arc' : 'storm', new THREE.Vector3(), 'cloud_arc');
+      if (has('stormeye')) add('trait','storm',new THREE.Vector3(),'stormeye');
+      if (has('cyclone_pair')) add('trait','storm',new THREE.Vector3(1,0,0),'cyclone_pair');
+      if (has('storm_train')) add('trait','storm',new THREE.Vector3(2,0,0),'storm_train');
+      if (has('redsprites')) add('trait','storm',new THREE.Vector3(0,0,0),'redsprites');
+    } else if (greatIdx >= 0) add('trait', 'storm', new THREE.Vector3(greatIdx, 0, 0), r.storms[greatIdx].kind === 2 ? 'darkspot' : has('stormeye') ? 'stormeye' : 'greatspot');
     if (r.rings) add('trait', 'tilt', new THREE.Vector3(0, 0, (r.rings.inner + r.rings.outer) / 2), r.rings.opacity > 0.84 && r.rings.outer > 2.2 ? 'grandrings' : 'rings');
     if (r.moons.length >= 3) add('trait', 'moon', new THREE.Vector3(0, 0, 0), 'moons');
-    if (r.hexagon > 0 || r.aurora > 0) add('trait', 'tilt', new THREE.Vector3(0, 1.04, 0), r.hexagon > 0 ? 'hexagon' : 'aurora');
+    if (r.hexagon > 0) add('trait', 'tilt', new THREE.Vector3(0, 1.04, 0), 'hexagon');
+    if (r.aurora > 0) add('trait', 'tilt', new THREE.Vector3(.26, r.hexagon > 0 ? -.98 : .98, .22), 'aurora');
     if (r.escape > 0) add('trait', 'tail', new THREE.Vector3(0, 1.9, 0), 'escape');
     if (r.thermal > 0) add('trait', 'hot', new THREE.Vector3(), 'hotspot');
-    if (r.lightning > 0) add('trait', 'night', new THREE.Vector3(), 'lightning');
+    if (r.lightning > 0 && r.kind !== 'tempest') add('trait', 'night', new THREE.Vector3(), 'lightning');
     if (r.cirrus > 0) add('trait', 'spin', new THREE.Vector3(-0.35, 0.42, 0.84).normalize(), 'cirrus');
     for (const d of this.anchorDefs) this.anchorList.push(d.anchor);
   }
@@ -669,15 +715,39 @@ export class GiantView implements BodyView {
     return this.render.rings?.outer ?? this.extent;
   }
 
+  tourFocus(secondsAhead: number): THREE.Vector3 | undefined {
+    const best = new THREE.Vector3();
+    let score = -Infinity;
+    for (const [index, storm] of this.stormBase.entries()) {
+      const lon = storm.lon + storm.drift*(this.uTime.value-Math.max(this.t0,0))
+        + (storm.drift-this.render.spin) * secondsAhead;
+      const c = Math.cos(storm.lat);
+      const v = this.tmpV.set(c*Math.cos(lon), Math.sin(storm.lat), c*Math.sin(lon)).transformDirection(this.spin.matrixWorld);
+      const light = v.dot(this.sunDir);
+      if (light < .12) continue;
+      const weight = .46*light + storm.size + (this.render.storms[index]?.kind ? .46 : 0);
+      if (weight > score) {
+        score = weight;
+        best.copy(v);
+      }
+    }
+    return score > 0 ? best : undefined;
+  }
+
   anchors(): BodyAnchor[] {
     this.root.updateMatrixWorld(true);
     for (const d of this.anchorDefs) {
       const v = this.tmpV;
       switch (d.frame) {
+        case 'arc': {
+          const { x,y,z } = this.arcs!.bursts[0];
+          v.set(x,y,z).multiplyScalar(1.015).applyMatrix4(this.spin.matrixWorld);
+          break;
+        }
         case 'storm': {
           const i = d.local.x;
           const s = this.stormBase[i];
-          const lon = s.lon + s.drift * this.uTime.value;
+          const lon = s.lon + s.drift * (this.uTime.value-Math.max(0,this.t0));
           v.set(Math.cos(s.lat) * Math.cos(lon), Math.sin(s.lat), Math.cos(s.lat) * Math.sin(lon)).multiplyScalar(1.01).applyMatrix4(this.spin.matrixWorld);
           break;
         }
@@ -709,10 +779,12 @@ export class GiantView implements BodyView {
 
   dispose(): void {
     this.root.removeFromParent();
+    this.arcs?.dispose();
     this.planet.geometry.dispose();
     this.planetMat.dispose();
     this.bandTex.dispose();
     this.windTex.dispose();
+    this.rubble?.dispose();
     this.ringTex?.dispose();
     this.ring?.geometry.dispose();
     this.ringMat?.dispose();
@@ -726,66 +798,4 @@ export class GiantView implements BodyView {
     this.glow.geometry.dispose();
     this.glowMat.dispose();
   }
-}
-
-/** Annulus with per-vertex (t, angle); radii are applied in the vertex shader. */
-function ringGeometry(segments: number): THREE.BufferGeometry {
-  const count = (segments + 1) * 2;
-  const t = new Float32Array(count);
-  const angle = new Float32Array(count);
-  const pos = new Float32Array(count * 3);
-  for (let i = 0; i <= segments; i++) {
-    const a = (i / segments) * Math.PI * 2;
-    for (let k = 0; k < 2; k++) {
-      const idx = i * 2 + k;
-      t[idx] = k;
-      angle[idx] = a;
-      pos[idx * 3] = Math.cos(a) * (k + 1);
-      pos[idx * 3 + 2] = Math.sin(a) * (k + 1);
-    }
-  }
-  const index: number[] = [];
-  for (let i = 0; i < segments; i++) {
-    const a = i * 2;
-    index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('aT', new THREE.BufferAttribute(t, 1));
-  g.setAttribute('aAngle', new THREE.BufferAttribute(angle, 1));
-  g.setIndex(index);
-  return g;
-}
-
-/** Two wavy auroral curtains around the magnetic poles. */
-function auroraGeometry(seed: number, segments: number): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const index: number[] = [];
-  const bottom = 1.005;
-  const top = 1.11;
-  let base = 0;
-  for (const pole of [1, -1]) {
-    const ph = (seed % 1000) * 0.01 + pole;
-    for (let i = 0; i <= segments; i++) {
-      const u = i / segments;
-      const phi = u * Math.PI * 2;
-      const colat = 0.27 + 0.04 * Math.sin(3 * phi + ph * 7) + 0.02 * Math.sin(7 * phi + ph * 3);
-      const dx = Math.sin(colat) * Math.cos(phi);
-      const dy = Math.cos(colat) * pole;
-      const dz = Math.sin(colat) * Math.sin(phi);
-      positions.push(dx * bottom, dy * bottom, dz * bottom, dx * top, dy * top, dz * top);
-      uvs.push(u, 0, u, 1);
-    }
-    for (let i = 0; i < segments; i++) {
-      const a = base + i * 2;
-      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-    base += (segments + 1) * 2;
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('aUV', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(index);
-  return g;
 }

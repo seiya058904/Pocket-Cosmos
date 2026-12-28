@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import type { AnchorTopic, BodyView } from '../bodies/BodyView';
+import type { StarRender } from '../bodies/star/params';
+import type { GiantRender } from '../bodies/giant/params';
+import type { StructureRender } from '../bodies/structure/params';
+import type { CometParams } from '../bodies/anomaly/params';
 import type { BodySpec } from '../cosmos/spec';
 import { reducedMotion } from '../ui/motion';
 import { heading, sighting } from './sighting';
@@ -18,7 +22,6 @@ import type {
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
-const _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
@@ -56,16 +59,45 @@ export interface OrbitalEnvelope {
   usesKeyLight: boolean;
 }
 
+/**
+ * The catalogue lists the physical primary, while some views have an
+ * intentionally enlarged outer envelope. Keep the two radii separate.
+ * The visible radius is the feature the camera follows in a close pass.
+ */
+export function orbitalScale(spec: BodySpec): { nominal: number; visible: number } {
+  const p = spec.render;
+  const star = p.star as StarRender | undefined;
+  if (star) {
+    const visible = star.binary ? star.binary.sep*.25 + .5*star.radius
+      : star.pulsar || star.nebula ? .124 : star.magnetar ? star.radius*.76 : star.radius;
+    return { nominal: star.radius, visible };
+  }
+  const hull = p.structure as StructureRender | undefined;
+  if (hull) return { nominal: hull.radius, visible: hull.radius*.61 };
+  switch (spec.archetype) {
+    case 'blackhole': return { nominal: Number(p.rs), visible: Number(p.rs)*2.64 };
+    case 'protodisc': return { nominal: Number(p.discOut), visible: .47 };
+    case 'comet': {
+      const [a,b,c] = (p as unknown as CometParams).axes;
+      return { nominal: Math.cbrt(a*b*c), visible: .48*(a+b) };
+    }
+    case 'galaxy': return { nominal: 1, visible: .365 };
+    case 'nebula': return { nominal: 1.2, visible: .58 };
+    case 'shattered': return { nominal: 1, visible: .82 };
+    default: return { nominal: 1, visible: 1 };
+  }
+}
+
 export function orbitalEnvelopeFor(spec: BodySpec, extent: number): OrbitalEnvelope {
   const e = Math.max(1, extent);
   const arch = spec.archetype;
-  const hasRings = spec.traits.includes('grandrings') || spec.traits.includes('rings') || spec.traits.includes('halo') || spec.traits.includes('ring_debris');
+  const hasRings = Boolean((spec.render.giant as GiantRender | undefined)?.rings);
 
   if (spec.family === 'giant') {
-    const minR = Math.max(1.26, hasRings ? 1.32 : 1.24);
-    const startR = Math.max(1.62, Math.min(e * 1.05, 2.35));
+    const minR = 1.076;
+    const startR = hasRings ? Math.min(e * 1.04, 1.97) : arch === 'tempest' ? 1.38 : 1.51;
     return {
-      modeLabel: hasRings ? '星环掠飞' : arch === 'roguegiant' ? '暗域近轨' : '云顶近轨',
+      modeLabel: arch === 'tempest' ? '追逐风眼' : hasRings ? '星环掠飞' : arch === 'roguegiant' ? '暗域近轨' : '云顶近轨',
       minR,
       startR,
       maxR: Math.max(3.8, e * 2.05),
@@ -77,17 +109,24 @@ export function orbitalEnvelopeFor(spec: BodySpec, extent: number): OrbitalEnvel
     };
   }
   if (spec.family === 'star') {
-    const minR = Math.max(1.52, e * 0.78);
+    const compact = arch === 'pulsar' || arch === 'whitedwarf';
+    const minR = arch === 'magnetar' ? .576 : compact ? .34 : arch === 'binary' ? 1.52 : 1.185;
     return {
-      modeLabel: arch === 'binary' ? '双星巡游' : arch === 'pulsar' ? '脉冲巡视' : arch === 'whitedwarf' ? '星云巡游' : '日冕近轨',
+      modeLabel: arch === 'magnetar' ? '磁场穿行' : arch === 'binary' ? '双星巡游' : arch === 'pulsar' ? '脉冲巡视' : arch === 'whitedwarf' ? '星云巡游' : '日冕近轨',
       minR,
-      startR: Math.max(minR + 0.45, e * 1.08),
+      startR: compact ? 1.22 : arch === 'magnetar' ? 1.12 : Math.max(minR + .51, e * 1.12),
       maxR: Math.max(4.5, e * 2.3),
       startLat: 0.24,
-      cruiseSpeed: 0.48,
+      cruiseSpeed: compact ? .23 : arch === 'magnetar' ? .29 : .48,
       equatorialGuard: arch === 'binary' ? 0.14 : 0,
       subjectPull: 0.62,
       usesKeyLight: false,
+    };
+  }
+  if (arch === 'cylinder') {
+    return {
+      modeLabel: '方舟内航', minR: e*1.09, startR: e*1.67, maxR: e*3.6,
+      startLat: .21, cruiseSpeed: .36, equatorialGuard: 0, subjectPull: .69, usesKeyLight: true,
     };
   }
   if (spec.family === 'structure') {
@@ -109,6 +148,18 @@ export function orbitalEnvelopeFor(spec: BodySpec, extent: number): OrbitalEnvel
     };
   }
   // Anomalies
+  if (arch === 'galaxy') {
+    return {
+      modeLabel: '旋臂漫游', minR: .38, startR: 1.31, maxR: 3.81,
+      startLat: .34, cruiseSpeed: .21, equatorialGuard: 0, subjectPull: .43, usesKeyLight: false,
+    };
+  }
+  if (arch === 'comet') {
+    return {
+      modeLabel: '彗尾穿行', minR: 1.09, startR: 1.65, maxR: Math.max(4.6,e * 2.25),
+      startLat: .25, cruiseSpeed: .29, equatorialGuard: 0, subjectPull: .62, usesKeyLight: true,
+    };
+  }
   if (arch === 'nebula') {
     // Volumetric BackSide nebula: safely glide deep into the luminous star-forming dust cavity!
     const minR = Math.max(0.82, e * 0.56);
@@ -189,7 +240,8 @@ export class OrbitalFlight implements ExploreSession {
   private readonly env: OrbitalEnvelope;
   private readonly craft: ScoutCraft;
   private readonly unit: number;
-  private readonly bodyRadiusKm: number;
+  private readonly kmPerUnit: number;
+  private readonly visibleRadius: number;
   private readonly originalSun = new THREE.Vector3();
   private readonly planeNormal = new THREE.Vector3(0, 1, 0);
   private readonly ringEdge: number;
@@ -214,7 +266,6 @@ export class OrbitalFlight implements ExploreSession {
 
   // Smoothed chase camera state.
   private readonly camHeading = new THREE.Vector3(1, 0, 0);
-  private readonly camPosSmooth = new THREE.Vector3();
   private camSettled = false;
 
   readonly flightCamera = new FlightCamera();
@@ -236,10 +287,12 @@ export class OrbitalFlight implements ExploreSession {
     private readonly sharedCraft?: ScoutCraft,
   ) {
     this.originalSun.copy(initialSunWorld).normalize();
-    this.bodyRadiusKm = Math.max(5000, radiusKm || 60000);
+    const { nominal, visible } = orbitalScale(spec);
+    this.kmPerUnit = (radiusKm > 0 ? radiusKm : 1) / Math.max(.001,nominal);
+    this.visibleRadius = visible;
     this.env = orbitalEnvelopeFor(spec, body.extent);
     this.modeLabel = this.env.modeLabel;
-    this.unit = THREE.MathUtils.clamp(body.extent * 0.048, 0.055, 0.14);
+    this.unit = THREE.MathUtils.clamp(Math.min(body.extent * .041, this.env.minR * .069),.024,.116);
 
     // Start on an inclined scenic orbit approaching the sunlit 3/4 side.
     const lat = this.env.startLat;
@@ -272,6 +325,13 @@ export class OrbitalFlight implements ExploreSession {
         advanceGreatCircle(this.dir, this.fwd, -0.74);
       }
     }
+    if (spec.archetype === 'galaxy') {
+      // A tangent through an arm otherwise spends its entire orbit in
+      // the dust lane. Enter obliquely so the disc opens up before us.
+      const meridian = _v2.crossVectors(this.planeNormal,_v1.set(1,0,0)).normalize();
+      this.dir.copy(meridian).multiplyScalar(.68).addScaledVector(this.planeNormal,.74).normalize();
+      this.fwd.crossVectors(this.planeNormal,this.dir).normalize().applyAxisAngle(this.dir,-.43);
+    }
     this.camHeading.copy(this.fwd);
 
     this.radius = Math.max(this.env.startR, this.clearanceRadius());
@@ -284,14 +344,14 @@ export class OrbitalFlight implements ExploreSession {
 
     this.craft = sharedCraft ?? new ScoutCraft(false);
     this.craft.setVisible(true);
-    this.craft.root.scale.setScalar(this.unit * 0.72);
+    this.craft.root.scale.setScalar(this.unit * .635);
     this.scene.add(this.craft.root);
-    this.scene.add(this.craft.trailPoints);
+    this.scene.add(this.craft.wake);
 
     this.telemetry = {
       kind: 'orbital',
       modeLabel: this.modeLabel,
-      altitudeKm: Math.round(Math.max(0.1, this.radius - 1) * this.bodyRadiusKm),
+      altitudeKm: this.radius * this.kmPerUnit,
       heading: heading(this.dir, this.fwd),
       altitudeNorm: THREE.MathUtils.clamp((this.radius - this.env.minR) / Math.max(this.env.maxR - this.env.minR, 0.1), 0, 1),
       speedNorm: 0.52,
@@ -363,10 +423,8 @@ export class OrbitalFlight implements ExploreSession {
       time,
       clampedDt,
       this.boostSmooth,
-      this.unit * 0.72,
+      this.unit * .635,
       this.fwd,
-      camera,
-      viewportH,
       this.viewMode === 'chase' && this.diveBlend > 0.25,
     );
 
@@ -375,7 +433,7 @@ export class OrbitalFlight implements ExploreSession {
     // Update telemetry & nearest BodyAnchor callout.
     const rSpan = Math.max(0.1, this.env.maxR - this.env.minR);
     this.telemetry.heading = heading(this.dir, this.fwd, this.telemetry.heading);
-    this.telemetry.altitudeKm = Math.max(10, Math.round(Math.max(0.08, this.radius - 0.95) * this.bodyRadiusKm * 0.35));
+    this.telemetry.altitudeKm = this.radius * this.kmPerUnit;
     this.telemetry.altitudeNorm = THREE.MathUtils.clamp((this.radius - this.env.minR) / rSpan, 0, 1);
     const maxSpeed = this.env.cruiseSpeed * 1.9;
     this.telemetry.speedNorm = THREE.MathUtils.clamp(this.speed / Math.max(maxSpeed, 1e-4), 0, 1);
@@ -388,8 +446,11 @@ export class OrbitalFlight implements ExploreSession {
 
     this.audioOut.speed = this.telemetry.speedNorm;
     this.audioOut.boost = this.boostSmooth;
-    this.audioOut.altitude = 0.55 + 0.45 * this.telemetry.altitudeNorm;
-    this.audioOut.atmospheric = this.cloudDeck ? 0.35 : 0.08;
+    const clouds = this.cloudDeck ? 1-THREE.MathUtils.smoothstep(this.radius,1.07,1.76) : 0;
+    this.audioOut.altitude = (1-.89*clouds)*(.56+.44*this.telemetry.altitudeNorm);
+    this.audioOut.atmospheric = clouds*.95;
+    this.audioOut.bank = this.bank / .56;
+    this.audioOut.surface = clouds > 0 ? 'cloud' : undefined;
   }
 
   audioState(): FlightAudioState {
@@ -423,11 +484,15 @@ export class OrbitalFlight implements ExploreSession {
       this.fwd.addScaledVector(this.dir, -this.fwd.dot(this.dir)).normalize();
     }
 
-    const arcAngle = (this.speed * dt) / Math.max(this.radius, 0.8);
+    const arcAngle = (this.speed * dt) / Math.max(this.radius, .47);
     advanceGreatCircle(this.dir, this.fwd, arcAngle);
 
     // Orbital radius adjustment (W = expand orbit, S = dip closer to safe inner perimeter).
-    const climbSpeed = (this.env.maxR - this.env.minR) * 0.42;
+    // The same key travel covers a similar *fraction* of the visible
+    // body at all scales. Near the inner edge a tap trims altitude.
+    const span = this.env.maxR - this.env.minR;
+    const throttle = THREE.MathUtils.smoothstep(this.targetRadius-this.env.minR,0,span*.42);
+    const climbSpeed = span*(.16 + .42*throttle)*(1-.48*this.brakeSmooth);
     this.targetRadius = THREE.MathUtils.clamp(
       this.targetRadius + input.climb * climbSpeed * dt,
       this.env.minR,
@@ -521,64 +586,50 @@ export class OrbitalFlight implements ExploreSession {
     const minV = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(minH * 0.5) / Math.max(aspect, 0.35)));
     const chaseFov = Math.min(78, Math.max(baseFov + boostFov, minV));
 
-    const bodyRefR = this.cloudDeck ? 1 : Math.min(this.radius * 0.88, Math.max(0.88, this.body.extent * 0.56));
-    const limbDip = Math.acos(THREE.MathUtils.clamp(bodyRefR / Math.max(this.radius, 0.5), 0.15, 0.95));
-
-    if (this.viewMode === 'cockpit') {
-      _camPos.copy(this.dir).multiplyScalar(this.radius + u * 0.2).addScaledVector(this.fwd, u * 0.6);
-      const radial = _v4.copy(_camPos).normalize();
-      const fwdHoriz = _v5.copy(_v1).addScaledVector(radial, -_v1.dot(radial)).normalize();
-      const camPitch = THREE.MathUtils.clamp(limbDip * 0.96 + this.brakeSmooth * 0.22 - input.lookPitch * 0.34, 0.30, 1.36);
-      const lookDir = _v2
-        .copy(fwdHoriz)
-        .multiplyScalar(Math.cos(camPitch))
-        .addScaledVector(radial, -Math.sin(camPitch))
-        .normalize();
-      _camTarget.copy(_camPos).addScaledVector(lookDir, Math.max(1.5, this.radius * 0.8));
-      _camUp.copy(radial);
-      if (!reducedMotion() && Math.abs(this.bank) > 1e-4) {
-        _camUp.applyAxisAngle(fwdHoriz, this.bank * 0.24).normalize();
+    const bodyRefR = this.visibleRadius;
+    const chase = this.viewMode === 'chase';
+    const pull = this.env.subjectPull;
+    const offset = chase ? .136 : 0;
+    const back = chase ? u*(4.44 + this.boostSmooth*.73) : 0;
+    // Solve the sightline from the camera, not from the nose of the ship.
+    // An extended tail, a thin disc or stellar beams are not an opaque limb.
+    // The angular radius and the chase boom both change during a dive.
+    let aim = .9;
+    for (let i = 0; i < 3; i++) {
+      const lift = this.radius + back*Math.sin(aim-offset);
+      const aft = back*Math.cos(aim-offset);
+      const limb = Math.asin(Math.min(.987,bodyRefR/Math.hypot(lift,aft)));
+      const lead = limb*THREE.MathUtils.lerp(.94-.49*pull,.90,
+        THREE.MathUtils.smoothstep(limb,.39,1.16));
+      aim = THREE.MathUtils.clamp(Math.PI/2 - lead - Math.atan2(aft,lift)
+        + this.brakeSmooth*.18 - input.lookPitch*.51, .115,1.52);
+    }
+    if (chase) {
+      const angle = aim-offset;
+      _camPos.copy(this.dir).multiplyScalar(this.radius+Math.sin(angle)*back)
+        .addScaledVector(_v1,-Math.cos(angle)*back);
+      // The camera can still be on the far side of an inclined ring.
+      if (this.env.equatorialGuard) {
+        const min = this.clearanceRadius(_v3.copy(_camPos).normalize());
+        if (_camPos.lengthSq() < min*min) {
+          _camPos.setLength(min);
+          const sight = _v3.copy(this.craft.root.position).sub(_camPos).normalize();
+          aim = Math.min(1.535, Math.asin(THREE.MathUtils.clamp(-sight.dot(this.dir),-1,1))+offset);
+        }
       }
     } else {
-      // Geometrically invariant orbital framing: compute the true limb dip of this celestial body
-      // at the current orbital radius, place the camera behind & above along that sightline so the
-      // Scout Skiff ALWAYS sits ~7° above screen center while the colossal body fills the lower 60%.
-      const backDist = u * (4.1 + this.boostSmooth * 0.85);
-      const camPitch = THREE.MathUtils.clamp(limbDip + this.brakeSmooth * 0.14 - input.lookPitch * 0.28, 0.34, 1.32);
-      // Place camera slightly above the craft's sightline so the skiff sits ~6° above center.
-      const craftPitch = Math.max(0.12, camPitch - 0.13);
-      const backHoriz = Math.cos(craftPitch) * backDist;
-      const outLift = Math.sin(craftPitch) * backDist;
-      const backAngle = backHoriz / Math.max(this.radius, 0.8);
-      const camDir = _v2.copy(this.dir).multiplyScalar(Math.cos(backAngle)).addScaledVector(_v1, -Math.sin(backAngle)).normalize();
-      const wantPos = _v3.copy(camDir).multiplyScalar(this.radius + outLift);
-      if (!this.camSettled) {
-        this.camPosSmooth.copy(wantPos);
-        this.camSettled = true;
-      } else {
-        this.camPosSmooth.lerp(wantPos, 1 - Math.exp(-dt * 9.0));
-      }
-      _camPos.copy(this.camPosSmooth);
-
-      const radial = _v4.copy(_camPos).normalize();
-      const fwdHoriz = _v5.copy(_v1).addScaledVector(radial, -_v1.dot(radial)).normalize();
-      const lookDir = _v2
-        .copy(fwdHoriz)
-        .multiplyScalar(Math.cos(camPitch))
-        .addScaledVector(radial, -Math.sin(camPitch))
-        .normalize();
-      _camTarget.copy(_camPos).addScaledVector(lookDir, Math.max(1.5, this.radius * 0.8));
-
-      _camUp.copy(radial);
-      if (!reducedMotion() && Math.abs(this.bank) > 1e-4) {
-        _camUp.applyAxisAngle(fwdHoriz, this.bank * 0.2).normalize();
-      }
+      _camPos.copy(this.dir).multiplyScalar(this.radius+u*.15).addScaledVector(this.fwd,u*.52);
+    }
+    _camTarget.copy(_camPos).addScaledVector(_v1,Math.cos(aim)).addScaledVector(this.dir,-Math.sin(aim));
+    _camUp.copy(_v1).multiplyScalar(Math.sin(aim)).addScaledVector(this.dir,Math.cos(aim));
+    if (!reducedMotion() && Math.abs(this.bank) > 1e-4) {
+      _camUp.applyAxisAngle(_v2.copy(_camTarget).sub(_camPos).normalize(),this.bank*.23);
     }
 
     _mat.lookAt(_camPos, _camTarget, _camUp);
     const chaseQuat = _qA.setFromRotationMatrix(_mat);
     const clearance = this.env.equatorialGuard ? this.ringEdge * 1.08 : this.env.minR;
-    this.flightCamera.apply(camera, _camPos, chaseQuat, chaseFov, 0.02,
+    this.flightCamera.apply(camera, _camPos, chaseQuat, chaseFov, Math.min(.02,u*.2),
       aspect, this.diveBlend, dt, bodyRefR, clearance);
     // A chase camera trails the pilot and may cross the ring plane later.
     if (this.env.equatorialGuard) {

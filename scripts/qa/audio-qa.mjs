@@ -8,11 +8,14 @@ await run('audio-qa', opts, async ({ browser, url, report }) => {
   await page.goto(new URL('audio-lab.html', url).href);
   await page.waitForFunction(() => window.audioLab, null, { timeout: 30_000 });
   const rows = await page.evaluate(() => window.audioLab.runAll());
-  const expected = integer(opts.expected, 68, 'expected cases');
+  const expected = integer(opts.expected, 77, 'expected cases');
   report.result = { expected, count: rows.length, rows, session: null };
   if (rows.length !== expected) report.issues.push({ kind: 'audio-cases', text: `Expected ${expected} cases; found ${rows.length}` });
   for (const row of rows) {
     const hardcut = row.name === 'selftest.hardcut';
+    if ((row.group === 'score' || row.group === 'flight') && (row.activeS < 7 || row.nodesEnd)) {
+      report.issues.push({ kind: 'audio-tail', text: `${row.name}: ${row.activeS}s, ${row.nodesEnd} nodes remaining` });
+    }
     if (row.nan || row.clip || (hardcut ? row.clicks === 0 : row.clicks > 0)) {
       report.issues.push({ kind: 'audio-metric', text: `${row.name}: NaN=${row.nan}, clips=${row.clip}, clicks=${row.clicks}` });
     }
@@ -41,6 +44,9 @@ await run('audio-qa', opts, async ({ browser, url, report }) => {
     const session = await page.evaluate(() => window.audioLab.runSession());
     report.result.session = session;
     const { nan, clip, clicks } = session.metrics;
+    if (session.seconds >= 84 && (session.endNodes || session.endVoices || session.endGroups)) {
+      report.issues.push({ kind: 'audio-release', text: `${session.endNodes} nodes, ${session.endVoices} voices, ${session.endGroups} groups` });
+    }
     if (nan || clip || clicks) report.issues.push({ kind: 'audio-session', text: `NaN=${nan}, clips=${clip}, clicks=${clicks}` });
   }
   await collectRejections(page, report.issues);

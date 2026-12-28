@@ -4,6 +4,7 @@
  * (for screen-size-aware thin geometry). Positions are in the structure frame (body units).
  */
 import { NOISE_GLSL } from '../../render/shaders/noise';
+import { HABITAT_FIELD, HABITAT_LAND } from './habitat';
 
 export const COMMON = /* glsl */ `
 uniform float uTime;
@@ -30,7 +31,7 @@ const AA = /* glsl */ `
 // Antialiased grid lines: ~1 within half-width w (in cells) of every integer of x; where the
 // cells get finer than a pixel the lines fade to their mean coverage instead of moiré.
 float aaLines(float x, float w) {
-  float fw = fwidth(x);
+  float fw = max(fwidth(x), .00001);
   float d = abs(fract(x + 0.5) - 0.5);
   float l = 1.0 - smoothstep(w - fw * 0.75, w + fw * 0.75, d);
   return mix(l, 2.0 * w, smoothstep(0.35, 0.8, fw));
@@ -40,7 +41,7 @@ float aaKeep(float fw) { return 1.0 - smoothstep(0.3, 0.65, fw); }
 `;
 
 /** Lighting helpers (fragment). n, v are world-space unit vectors. */
-const LIGHT = /* glsl */ `
+export const LIGHT = /* glsl */ `
 ${AA}
 vec3 fillLight(vec3 n) {
   return vec3(0.05, 0.055, 0.09) * (0.65 + 0.35 * n.y) + vec3(0.02, 0.015, 0.012);
@@ -105,6 +106,39 @@ vec3 frameLit(vec3 alb, vec3 n, vec3 v, vec3 T) {
   vec3 dif = alb * mix(1.0, 0.32, metal) * (uSunColor * diff + fillLight(n));
   // Ceramic glaze: a clear coat over the body.
   return dif * (1.0 - F * (1.0 - metal)) + F * (uSunColor * lobe + env);
+}
+`;
+
+/** Engraved pressure hull with doors, recesses, warning lights and transit tubes. */
+export const ENGRAVING = /* glsl */ `
+vec3 plate(vec2 uv, vec3 base, vec3 trim, vec3 lamps, float clock) {
+  float mask = aaKeep(max(fwidth(uv.x), fwidth(uv.y)));
+  float wide = aaKeep(length(fwidth(uv * 4.)));
+  vec2 f = fract(uv);
+  vec2 wall = abs(f - .5);
+  vec2 grid = floor(uv);
+  float tone = hash11(grid.x * 9.53 + grid.y * 3.81);
+  float edge = max(aaLines(uv.x, .024), aaLines(uv.y, .061));
+  float bevel = max(aaLines(uv.x - .033, .01), aaLines(uv.y + .083, .021));
+  float well = max(wall.x * 1.91, wall.y * 2.31);
+  float recessed = smoothstep(.69, .78, well);
+  float rim = smoothstep(.59, .78, well) - smoothstep(.78, .93, well);
+  float service = aaLines(uv.y + .59, .112) * (1. - smoothstep(.21,.3,wall.x));
+  float wire = aaLines(uv.y * 3., .042);
+  float bolts = aaLines(uv.x * 2. + .18, .044) * aaLines(uv.y + .74, .054);
+  float louver = aaLines(uv.x * 14. + .47, .13) * service;
+  float tube = aaLines(uv.y + .31, .08);
+  float link = aaLines(uv.x * 11., .33) * tube;
+  float windowLight = smoothstep(.25, .62, hash11(floor(uv.x * 11.) + 64. * grid.y));
+  float convoy = aaLines(uv.x * .18 - clock, .072) * aaLines(uv.y + .32, .045);
+  vec3 wallColor = base * mix(.49, 1.23, tone);
+  wallColor *= (.76 + .24 * recessed - .13 * wire - .36 * service + .34 * louver);
+  wallColor += trim * (.069 * rim + .38 * bolts);
+  vec3 col = mix(base * .78, wallColor, mask);
+  col *= 1. - .78 * edge;
+  col += trim * (.276 * bevel + .028 * tube);
+  col += lamps * (.88 * link * mix(.22, windowLight * windowLight, wide) + convoy * 2.) * (.32 + .78 * mask);
+  return col;
 }
 `;
 
@@ -306,6 +340,7 @@ void main() {
 export const PANEL_FRAG = /* glsl */ `
 ${COMMON}
 ${LIGHT}
+${ENGRAVING}
 uniform vec3 uFrame;
 uniform vec3 uPanel;
 uniform vec3 uSheen;
@@ -372,7 +407,8 @@ void main() {
     F = mix(F, 0.12 + 0.88 * pow(1.0 - nv, 4.0), mirror);
     float shin = aaShin(np, mix(500.0, 2400.0, mirror));
     vec3 h = normalize(uSunDir + v);
-    float glint = pow(sat(dot(np, h)), shin) * (shin + 8.0) / 60.0 * sat(ndl * 4.0);
+    float glint = pow(sat(dot(np, h)), shin) * (shin + 8.0) / 93.0 * sat(ndl * 4.0);
+    glint /= 1.0 + glint * .18;
     vec3 body = uPanel * (0.8 + 0.3 * vSeed);
     if (uMatG.z > 0.0) {
       // Jade: soft clouded veins.
@@ -416,6 +452,21 @@ void main() {
     col *= 1.15 - 0.86 * gutter;
     col += uSheen * (F * 0.35 + 0.08 * (1.0 - gutter));
     col += uFrame * keep * (inlay * 0.5 + radial * smoothstep(0.85, 0.97, border) * 0.28);
+    // A mesh of cells sits under each curved glass cap. View-angle
+    // parallax moves the buried etchings independently from the lead frame.
+    vec2 offset = vec2(dot(v,T1), dot(v,T2)) * (.024 / (.42 + nv));
+    vec2 lens = (uv - offset) * 5.8;
+    float panes = max(aaLines(lens.x, .019), aaLines(lens.y * 1.85, .027));
+    float bank = hash11(floor(lens.x) * 5.3 + floor(lens.y * 1.85) * 43.1 + vSeed * 19.);
+    float strong = aaKeep(fpx * 7.);
+    vec3 dispersion = .5 + .5 * cos(6.283 * (vec3(.02,.42,.8) + nv * 1.8 + .13 * bank));
+    float copper = max(aaLines(lens.x * .5 + .041, .009), aaLines(lens.y * .4625, .01));
+    float ribs = aaLines(ang * 1.90986 + .07 * sin(24. * r), .018);
+    float print = (1. - gutter) * (.48 + .42 * vPanel.y) * strong;
+    col *= 1. + ((bank - .5)*.49 - .82 * panes) * print;
+    col += print * (.115 * dispersion * (.25 + bank) + .44 * copper * uFrame + .114 * uGlow * ribs);
+    float counter = aaLines(r * 3.7 + .17*uTime + vSeed, .047) * radial;
+    col += uGlow * print * counter * uLights * .56;
     float dial = smoothstep(0.68, 0.74, vPanel.y) * keep;
     float iris = 1.0 - smoothstep(0.34, 0.38, r);
     float gear = aaLines(r * 6.0 + 0.16, 0.065);
@@ -441,7 +492,27 @@ void main() {
     vec3 Ls = normalize(uStarPos - vWorld);
     vec3 hs = normalize(Ls + v);
     float th = dot(Tr, hs);
-    col += uInner * uStarColor * uStarPower * pow(sqrt(max(0.0, 1.0 - th * th)), 60.0) * 0.5 * inc;
+    col += uInner * uStarColor * uStarPower * pow(sqrt(max(0.0, 1.0 - th * th)), 60.0) * 0.36 * inc;
+    float tracks = aaLines(r * 5. + .06, .07);
+    float sunburst = aaLines(ang * 2.86479, .059);
+    float blades = aaLines(ang*1.90986 + r * .48, .034);
+    float bank = smoothstep(.04,.15,r) * (1.-smoothstep(.47,.63,r));
+    float grooves = aaLines(r * 19., .086) * aaKeep(fpx * 14.);
+    float hub = 1. - smoothstep(.08,.123,r);
+    float mask = sat(.81 * bank + .13 * blades);
+    vec3 cell = mix(uPanel, vec3(.05,.083,.134), .52) * (.65 + .62 * dot(n,v));
+    cell *= (1. - .62 * grooves) * (.61 + .31 * cos(ang * 12. + 4. * r));
+    cell += uStarColor * (blades * .268 + .046 + .16 * sunburst * inc) * uStarPower;
+    col = mix(col * .78, cell, mask);
+    col *= .92 - .27 * tracks - .24 * sunburst;
+    col += uGlow * (hub * .87 + tracks * .53 * (sunburst + .16) + .066 * blades) * uLights;
+  } else if (part > 3) {
+    vec3 tc = normalize(T1 * -uv.y + T2 * uv.x + 1.e-5);
+    float ribs = aaLines(ang * 1.90986, .074);
+    col = frameLit(uFrame * .7, n, v, tc);
+    col *= .8 - .45 * ribs;
+    col += uStarColor * uFrame * starIncidence(n, vWorld) * uStarPower * .42;
+    if (part == 5) col += uGlow * uLights * (.83 - .67 * ribs);
   } else {
     // Frame rim and walls: the palette's metal or ceramic; brushing runs around each cell.
     vec3 Tc = normalize(T1 * -uv.y + T2 * uv.x + 1e-5);
@@ -457,7 +528,13 @@ void main() {
     vec3 radial = normalize(T1 * uv.x + T2 * uv.y + 1e-5);
     vec3 face = normalize(n + (part == 0 ? 0.72 * keep * bevel : 0.0) * radial);
     col = frameLit(alb, face, v, Tc);
-    if (part == 0) col *= mix(0.82, 0.42 + 0.7 * smoothstep(0.05, 0.39, vBorder) - 0.85 * groove, keep);
+    if (part == 0) {
+      col *= mix(.82, max(.05, .42 + .7 * smoothstep(.05, .39, vBorder) - .85 * groove), keep);
+      float clasp = aaLines(ang * 1.90986 + .5, .085);
+      float trace = aaLines(vBorder * 2. + .31, .064) * clasp;
+      col *= 1. - .45 * clasp;
+      col += uGlow * trace * uLights * keep * .86;
+    }
     col += alb * uStarColor * uStarPower * starIncidence(n, vWorld) * 0.78;
   }
   col += uGlow * vFlash * 2.2;
@@ -549,7 +626,10 @@ void main() {
     if (part == 1) enamel = mix(enamel, uInner * uStarColor * uStarPower, 0.43);
     float well = smoothstep(0.14, 0.42, uv.y) * (1.0 - smoothstep(0.64, 0.91, uv.y));
     enamel *= (0.36 + 0.82 * well) * (1.0 - 0.52 * uv.x * big);
-    enamel += uSheen * well * big * pow(1.0 - uv.x, 4.0) * 0.26;
+    enamel += uSheen * well * big * pow(max(0.,1.0 - uv.x), 4.0) * 0.26;
+    float cells = max(aaLines(vPlate.x * 12., .062), aaLines(vPlate.y * 18., .048));
+    enamel *= 1. - .55 * cells * big;
+    enamel += uGlow * aaLines(vPlate.y * 2. + uTime * .27 + vRnd, .038) * well * .174 * big;
     float frame = max(max(rim, bus), max(seam, hub));
     col = mix(enamel * (1.0 - 0.36 * ribs), metal, frame);
     col += uGlow * (rim * 0.28 + hub * bus * 0.85);
@@ -607,6 +687,10 @@ export const KIT_VERT = /* glsl */ `
 ${COMMON}
 attribute float aPart;
 attribute float aAO;
+#ifdef PYLON
+uniform float uBuild;
+#endif
+varying vec3 vLocal;
 varying vec3 vWorld;
 varying vec3 vN;
 varying float vPart;
@@ -614,9 +698,15 @@ varying float vAO;
 void main() {
   vec4 lp = vec4(position, 1.0);
   vec3 ln = normal;
+  vLocal = position;
+#ifdef PYLON
+  lp.y *= uBuild;
+#endif
 #ifdef USE_INSTANCING
   lp = instanceMatrix * lp;
-  ln = mat3(instanceMatrix) * ln;
+  mat3 im = mat3(instanceMatrix);
+  vec3 scale2 = vec3(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
+  ln = im * (ln / max(scale2, vec3(1.e-9)));
 #endif
   vec4 wp = modelMatrix * lp;
   vWorld = wp.xyz;
@@ -630,6 +720,8 @@ void main() {
 export const KIT_FRAG = /* glsl */ `
 ${COMMON}
 ${LIGHT}
+${ENGRAVING}
+varying vec3 vLocal;
 uniform vec3 uFrame;
 uniform vec3 uPanel;
 uniform vec3 uGlow;
@@ -660,6 +752,25 @@ void main() {
     else col = keyLit(alb * vAO, n, v, aaShin(n, shin), part == 1 ? 2.4 : part == 3 ? 0.55 : 0.75);
     float rim = pow(1.0 - sat(dot(n, v)), 3.2);
     col += alb * uStarColor * uStarPower * (starInc * 0.58 + rim * 0.24);
+    vec2 uv = vLocal.xy + vLocal.z * vec2(.18, .65);
+    if (part == 1) {
+      // Individual photovoltaic banks under the cover glass. Dual bus bars
+      // pick up the star along the moving shadow squares and dock wings.
+      vec2 cell = uv * vec2(12., 21.);
+      float lines = max(aaLines(cell.x, .042), aaLines(cell.y, .065));
+      float collector = aaLines(cell.x / 4., .024);
+      float a = aaKeep(length(fwidth(cell)));
+      float facet = hash11(floor(cell.x)*79. + floor(cell.y));
+      vec3 interference = .5 + .5 * cos(6.28 * (dot(n,v) + vec3(.16, .54, .85) + .048 * facet * a));
+#ifdef PYLON
+      interference = mix(uFrame, vec3(.17, .23, .32), .63);
+#endif
+      col *= (1. - .9 * lines) * (.62 + .39 * a * facet);
+      col += (.26 + .74 * a) * (collector * uFrame * .68 + interference * (.095 + .095 * rim));
+      col += uGlow * uGlowAmt * .33 * collector * aaLines(cell.y * .3 + uTime * .57, .091);
+    } else if (part != 3) {
+      col = plate(uv * 7., col, uFrame, uGlow * uGlowAmt * .55, uTime * .25);
+    }
   }
   gl_FragColor = vec4(col * uFade, 1.0);
 }
@@ -715,6 +826,10 @@ void main() {
   float turb = 1.0;
   if (uTurb > 0.0) {
     float nz = snoise(vec3(x * 2.0, s * 6.0 - uTime * uFlow, 0.5));
+    float shock = .52 + .38 * cos(53. * s + 4. * nz - uTime * uFlow * 3.);
+    float edge = abs(x) - .24 * shock - .14;
+    halo += uTurb * (1. + nz) * exp(-edge * edge * 230.) * 1.31;
+    core *= 1. + uTurb * (.57 * nz + .48 * shock);
     turb = 1.0 + uTurb * nz;
     halo *= 0.8 + 0.4 * sat(nz + 0.5);
   }
@@ -770,7 +885,9 @@ void main() {
   // Thin-film interference: hue shifts with the viewing angle across the membrane.
   float ph = nv * 5.0 + vUv.x * 1.3 + vUv.y * 0.9;
   vec3 film = 0.5 + 0.5 * cos(6.283 * (ph + vec3(0.0, 0.33, 0.67)));
-  vec3 base = mix(vec3(0.75, 0.78, 0.85), film, 0.32);
+  float warp = aaLines((vUv.x + vUv.y) * 13., .074);
+  float weft = aaLines((vUv.x - vUv.y) * 13., .057);
+  vec3 base = mix(vec3(0.75, 0.78, 0.85), film, 0.49) * (1. - .22 * (warp + weft));
   vec3 col = keyLit(base * 0.55, n, v, 90.0, 0.7);
   col += mix(vec3(1.0), film, 0.45) * uStarColor * uStarPower * (0.3 + 0.45 * starIncidence(n, vWorld));
   float seams = max(aaLines(vUv.x * 4.0, 0.035), aaLines(vUv.y * 4.0, 0.035));
@@ -884,6 +1001,9 @@ void main() {
 // aAng: angle along the ring (atan2(z, x)). Segments fly in and lock with a flash.
 export const RING_VERT = /* glsl */ `
 ${COMMON}
+#if HABITAT
+${HABITAT_FIELD}
+#endif
 attribute vec4 aSeg;
 attribute float aAng;
 uniform float uSegDur;
@@ -899,6 +1019,9 @@ void main() {
   float p = sat((uReveal - aSeg.x) / uSegDur);
   vec3 pos = position;
   vec3 nrm = normal;
+#if HABITAT
+  pos += normal * relief(pos, aAng, aSeg.w);
+#endif
   if (p < 1.0) {
     float q = 1.0 - p;
     float qq = q * q;
@@ -943,24 +1066,21 @@ float squareShadow(float u, out float dusk) {
 
 export const RING_SURF_FRAG = /* glsl */ `
 ${COMMON}
-${NOISE_GLSL}
 ${RING_SHADOW}
 ${AA}
+${HABITAT_FIELD}
+${HABITAT_LAND}
 uniform vec3 uC0;
 uniform vec3 uC1;
 uniform vec3 uC2;
 uniform vec3 uC3;
 uniform vec3 uC4;
 uniform vec3 uC5;
-uniform vec3 uNoiseOff;
 uniform float uRingR;
 uniform float uRingW;
-uniform float uSea;
-uniform int uTerrainPattern;
 uniform float uCloud;
 uniform float uLife;
 uniform float uCities;
-uniform float uWater;
 uniform float uGreen;
 uniform float uClouds;
 uniform float uLights;
@@ -974,44 +1094,20 @@ varying float vPart;
 varying float vFlash;
 varying float vSegU;
 
-// fBm that drops octaves finer than a pixel (no shimmer when the ring is small).
-float fbmAA(vec3 p, float fw) {
-  float s = 0.0;
-  float a = 0.5;
-  float f = 1.0;
-  for (int i = 0; i < OCT; i++) {
-    float k = 1.0 - smoothstep(0.25, 0.6, fw * f);
-    s += a * snoise(p * f) * k;
-    f *= 2.03;
-    a *= 0.5;
-  }
-  return s;
-}
-
 void main() {
   vec3 n = normalize(vN);
   vec3 v = normalize(cameraPosition - vWorld);
   vec3 P = vec3(cos(vU) * uRingR, vV * uRingW * 0.5, sin(vU) * uRingR);
   float fw = length(fwidth(P)) * 2.2;
   vec3 Q = P * 2.2 + uNoiseOff;
-  float h = fbmAA(Q, fw);
-  float wet = fbmAA(Q * 0.7 + 17.3, fw * 0.7);
+  vec2 heights = habitat(Q, vU, vV, fw);
+  vec4 fine = crags(Q, fw);
+  float h = heights.x + fine.x;
+  float wet = heights.y;
   float edge = abs(vV);
-  if (uTerrainPattern == 1) {
-    float canal = abs(sin(vU * 18.0 + 0.65 * sin(vV * 3.1415927)));
-    h -= 0.23 * (1.0 - smoothstep(0.07, 0.26, canal));
-  } else if (uTerrainPattern == 2) {
-    h += 0.17 * (1.0 - abs(sin(vU * 24.0 + vV * 2.5 + wet * 2.0)));
-  } else if (uTerrainPattern == 3) {
-    h = 0.6 * h + 0.32 * fbmAA(Q * 2.2, fw * 2.2);
-  } else if (uTerrainPattern == 4) {
-    float rift = abs(sin(vU * 11.0 + 3.6 * vV + wet * 6.0));
-    h -= 0.28 * (1.0 - smoothstep(0.06, 0.32, rift));
-  }
-  // Mountains along the rim walls.
-  h += smoothstep(0.72, 0.98, edge) * 0.55;
   float sea = mix(-1.2, uSea, uWater);
-  float land = smoothstep(sea - 0.012, sea + 0.012, h);
+  float edgeWidth = clamp(.6 * fwidth(h), .004, .08);
+  float land = smoothstep(sea - edgeWidth, sea + edgeWidth, h);
   float depth = sat((sea - h) * 3.2);
   vec3 shallowShelf = mix(uC1, vec3(0.28, 0.82, 0.88), 0.28);
   vec3 ocean = mix(shallowShelf, uC0, smoothstep(0.0, 0.65, depth));
@@ -1031,42 +1127,46 @@ void main() {
   ground *= 1.0 + (patchv - 0.5) * 0.16 * life * (1.0 - smoothstep(0.004, 0.012, fw));
   vec3 snow = vec3(0.90, 0.94, 0.98);
   ground = mix(ground, snow, smoothstep(0.62, 0.8, h) * smoothstep(0.7, 0.95, edge) * uWater);
-  vec3 terra = mix(ocean, ground, land);
+  float rock = smoothstep(.1, .62, hl + .46 * fine.y);
+  ground *= (.74 + .84 * fine.z + .44 * rock + .22 * fine.w) * (1. - .21 * edge);
+  ocean *= .84 + .46 * fine.y;
+  float surf = 1. - smoothstep(.0, .052 + edgeWidth, abs(h - sea));
+  vec3 terra = mix(ocean, ground, land) + vec3(.42, .57, .63) * surf * (.42 + fine.y);
   vec3 alb = mix(bare, terra, smoothstep(0.0, 0.25, uWater));
 
   // Clouds drift along the ring; they shade the ground below.
   vec3 C = vec3(cos(vU - uTime * 0.012) * uRingR, vV * uRingW * 0.5, sin(vU - uTime * 0.012) * uRingR) * 3.4 + uNoiseOff.zxy;
-  float cf = fbmAA(C, fw * 1.5) + 0.25 * snoise(C * 0.35);
-  float cover = smoothstep(0.62 - uCloud, 0.95 - uCloud, cf * 0.5 + 0.5) * uClouds * (1.0 - smoothstep(0.85, 1.0, edge));
+  float cf = climate(C, fw * 1.5);
+  float cover = smoothstep(.62 - uCloud, .91 - uCloud, cf) * uClouds * (1. - smoothstep(.85, 1., edge));
+  vec3 mount = reliefNormal(n, vWorld, .038 * max(.0, h - sea) + .0027 * (fine.w + fine.z));
+  vec3 wave = reliefNormal(n, vWorld, .002 * fine.y + .001 * cellsAt(Q * 4.5 + .063 * uTime).r);
 
   // Starlight from the axis; shadow squares cut it into crisp night bands with luminous amber dusk edges.
   float dusk;
   float night = squareShadow(vU, dusk);
   vec3 L = normalize(uStarPos - vWorld);
-  float inc = 0.62 + 0.38 * sat(dot(n, L));
-  vec3 sunlit = uStarColor * mix(1.0, 0.82, cover) * inc * 1.18;
+  float inc = (.24 + .76 * sat(dot(mount, L))) * (.74 + .48 * sat(dot(mount, uSunDir)));
+  inc = mix(1., inc, land * uWater);
+  vec3 sunlit = uStarColor * mix(1.0, 0.59, cover) * inc * 1.17;
   vec3 col = alb * sunlit * (1.0 - 0.92 * night) * uStarPower;
   // Subtle sunlit ocean glint on inner ring seas.
   vec3 H = normalize(L + v);
-  col += uStarColor * pow(sat(dot(n, H)), 36.0) * (1.0 - land) * (1.0 - cover) * (1.0 - night) * 0.34 * uWater * uStarPower;
+  float glint = .21 * pow(sat(dot(wave,H)),28.) + 1.54 * pow(sat(dot(wave,H)), 370.);
+  col += uStarColor * glint * (1. - land) * (1. - cover) * (1. - night) * uWater * uStarPower;
+  col += vec3(.16,.31,.46) * pow(1. - sat(dot(wave, v)), 3.) * uWater * (1.-land) * (1.-night);
   col += alb * vec3(1.0, 0.48, 0.22) * dusk * 0.52 * uStarPower;
   col = mix(col, vec3(0.96, 0.98, 1.0) * uStarColor * (1.0 - 0.88 * night) * 1.08 * uStarPower + vec3(1.0, 0.54, 0.26) * dusk * 0.36, cover * 0.84);
   // Night lights: cities on land, harbour chains along the coasts.
-  if (uCities > 0.0 && night > 0.01) {
-    vec2 cc = vec2(vU * 520.0 / 6.2831853, vV * 9.0);
-    vec2 ci = floor(cc);
-    float rnd = fract(sin(dot(ci, vec2(41.3, 289.1))) * 43758.5453);
-    float spot = (1.0 - smoothstep(0.1, 0.42, length(fract(cc) - 0.5))) * step(0.55, rnd);
-    // Finer than a pixel the lights merge into their mean glow instead of crawling.
-    spot = mix(spot, 0.1, smoothstep(0.3, 0.8, length(fwidth(cc))));
-    float coast = (1.0 - smoothstep(0.0, 0.06, abs(h - sea))) * 0.85;
-    float city = (spot * land + coast) * (1.0 - cover * 0.7) * uCities * uLights;
-    col += vec3(1.0, 0.72, 0.36) * city * night * 2.55;
+  if (uCities > 0.0) {
+    vec2 map = vec2(vU * 2.14, vV * uRingW * .5);
+    vec3 city = settlements(Q, map, h, sea, land, fw);
+    col += city * night * (1. - cover * .78) * uCities * uLights;
   }
   // Air: luminous sky-blue atmosphere haze along grazing angles and inner retaining walls.
   float graze = 1.0 - sat(dot(n, v));
   float rimAir = smoothstep(0.65, 1.0, edge);
-  col += vec3(0.36, 0.64, 1.0) * (graze * graze * graze * 0.28 + rimAir * 0.14) * uWater * uStarPower * (1.0 - 0.78 * night);
+  col *= 1. - .44 * rimAir;
+  col += vec3(0.26, 0.53, 1.0) * (graze * graze * graze * 0.36 + rimAir * 0.125) * uWater * uStarPower * (1.0 - 0.88 * night);
   // Segment seams glint as they lock.
   float sd = abs(mod(vU - vSegU + 3.14159265, 6.2831853) - 3.14159265);
   col += uGlow * vFlash * (0.5 + 3.5 * (1.0 - smoothstep(0.0, 0.01, sd * uRingR - 0.06)));
@@ -1078,6 +1178,7 @@ void main() {
 export const RING_HULL_FRAG = /* glsl */ `
 ${COMMON}
 ${LIGHT}
+${ENGRAVING}
 ${RING_SHADOW}
 uniform vec3 uFrame;
 uniform vec3 uGlow;
@@ -1116,6 +1217,9 @@ void main() {
     float lock = aaLines(segU, 0.085);
     col *= 0.73 - 0.54 * track + 0.30 * lock;
     col += uFrame * (rail * (0.24 + 0.48 * lock) + spine * 0.11);
+    col = plate(vec2(segU * 2., vV * 5.), col + uFrame * .07, uFrame, uGlow * uLights, uTime * .23);
+    float diagonals = aaLines(segU * 3. + abs(vV) * 1.65, .027);
+    col += uFrame * (track * diagonals * .27 + rail * .21);
     col += uGlow * (lamp * 1.25 + lock * track * 0.16) * uLights;
   } else if (part == 1) {
     // Inner wall face: catches the starlight raking across the floor.
@@ -1125,7 +1229,11 @@ void main() {
     vec3 alb = mix(uFrame * 0.78, vec3(0.68, 0.64, 0.60), 0.45);
     col = keyLit(alb * 0.65, n, v, 38.0, 0.42);
     col += alb * uStarColor * uStarPower * (0.42 + 1.05 * inc) * (1.0 - 0.85 * night);
-    col *= 0.9 + 0.1 * sin(vV * 90.0) * aaKeep(fwidth(vV * 14.3));
+    float arch = aaLines(segU * 7. + .5 * abs(vV - .57), .07);
+    float seal = aaLines(vV + .18, .08);
+    float shade = .52 + .22 * vV + .31 * arch - .33 * seal;
+    col = plate(vec2(segU * 5., vV * 3.), col * shade, uFrame, uGlow * uLights, -.34 * uTime);
+    col += uGlow * uLights * .64 * seal * (.16 + .84 * night);
   } else if (part == 2) {
     // Wall top: a bright brass lip with port lights.
     col = frameLit(uFrame * 1.24, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
@@ -1140,6 +1248,9 @@ void main() {
     col = frameLit(uFrame, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
     col *= 0.76 - 0.62 * channel + 0.38 * bridge;
     col += uFrame * (0.32 * rail + 0.16 * bridge);
+    col = plate(vec2(segU * 3., vV * 3.), col, uFrame, uGlow * uLights, .36 * uTime);
+    float bridge2 = aaLines(segU * 5. + abs(vV-.5) * 1.6, .054);
+    col += uFrame * .25 * channel * bridge2;
     col += uGlow * channel * marker * uLights * 0.66;
   }
   col *= 0.92 + 0.08 * aaLines(segU, 0.012);
@@ -1152,6 +1263,10 @@ void main() {
 // Wide concentric-zone habitable megastructure disc around a gently bobbing central star.
 export const DISC_MEGA_VERT = /* glsl */ `
 ${COMMON}
+#if HABITAT
+${HABITAT_FIELD}
+#endif
+varying vec2 vAssembly;
 attribute vec4 aMeta; // birth, radial norm (0..1), angle (rad), part (0 surface, 1 rim/wall)
 uniform float uInnerR;
 uniform float uOuterR;
@@ -1162,6 +1277,10 @@ varying float vFlash;
 void main() {
   float p = sat((uReveal - aMeta.x) / 0.10);
   vec3 pos = position;
+  vAssembly = vec2(uReveal - aMeta.x, position.y);
+#if HABITAT
+  if (aMeta.w < .5) pos += normal * relief(pos, aMeta.z, aMeta.y);
+#endif
   if (p < 1.0) {
     float q = 1.0 - p;
     float r = length(pos.xz);
@@ -1177,14 +1296,18 @@ void main() {
   vN = normalize(mat3(modelMatrix) * normal);
   vMeta = aMeta;
   gl_Position = projectionMatrix * viewMatrix * wp;
-  if (p <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  // Adjacent rows can be at different stages of assembly. Clip per
+  // fragment instead of stretching half-born faces to a screen corner.
 }
 `;
 
 export const DISC_MEGA_FRAG = /* glsl */ `
 ${COMMON}
-${NOISE_GLSL}
 ${LIGHT}
+${ENGRAVING}
+${HABITAT_FIELD}
+${HABITAT_LAND}
+varying vec2 vAssembly;
 uniform vec3 uC0; // deep sea
 uniform vec3 uC1; // shallow sea
 uniform vec3 uC2; // lush green
@@ -1194,17 +1317,14 @@ uniform vec3 uC5; // cloud
 uniform vec3 uFrame;
 uniform vec3 uGlow;
 uniform vec3 uSheen;
-uniform vec3 uNoiseOff;
 uniform float uInnerR;
 uniform float uOuterR;
 uniform float uRibs;
 uniform float uTiers;
 uniform float uPrism;
-uniform float uSea;
 uniform float uCloud;
 uniform float uLife;
 uniform float uCities;
-uniform float uWater;
 uniform float uGreen;
 uniform float uClouds;
 uniform float uLights;
@@ -1213,20 +1333,8 @@ varying vec3 vN;
 varying vec4 vMeta;
 varying float vFlash;
 
-float fbmDisc(vec3 p, float fw) {
-  float s = 0.0;
-  float a = 0.5;
-  float f = 1.0;
-  for (int i = 0; i < OCT; i++) {
-    float k = 1.0 - smoothstep(0.25, 0.6, fw * f);
-    s += a * snoise(p * f) * k;
-    f *= 2.03;
-    a *= 0.5;
-  }
-  return s;
-}
-
 void main() {
+  if (vAssembly.x <= .0) discard;
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(cameraPosition - vWorld);
@@ -1242,7 +1350,14 @@ void main() {
     vec3 alb = uFrame * (1.0 - 0.18 * panels) * (part > 1.5 ? 1.18 : 0.88);
     vec3 col = frameLit(alb, n, v, normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-4));
     col += alb * uStarColor * uStarPower * starIncidence(n, vWorld) * 0.75;
-    col += uGlow * seam * uLights * 1.45;
+    float h = vAssembly.y;
+    float slot = 1. - smoothstep(.014, .022, abs(h));
+    float gasket = aaLines(h * 14., .084);
+    float truss = aaLines(ribU * 12. + abs(h) * 7., .05);
+    col *= (.68 - .53 * slot - .38 * gasket) * (1. - .29 * truss);
+    col = plate(vec2(ribU * 9., h * 31.), col, uFrame, uGlow * uLights, .32 * uTime);
+    col += uGlow * uLights * (.4 * seam + .58 * truss * slot + .04 * gasket);
+    col += uFrame * truss * (.18 + slot * .19);
     col += uGlow * vFlash * 1.6;
     gl_FragColor = vec4(col, 1.0);
     return;
@@ -1252,8 +1367,10 @@ void main() {
   vec3 P = vec3(cos(ang) * r, 0.0, sin(ang) * r);
   float fw = length(fwidth(P)) * 2.1;
   vec3 Q = P * 2.1 + uNoiseOff;
-  float h = fbmDisc(Q, fw);
-  float wet = fbmDisc(Q * 0.65 + 11.4, fw * 0.65);
+  vec2 heights = habitat(Q, ang, rn, fw);
+  vec4 fine = crags(Q, fw);
+  float h = heights.x + fine.x;
+  float wet = heights.y;
 
   // Three concentric climate zones across the disc radius:
   // inner sun-scorched arid/solar terrace -> lush habitable ocean & continent belt -> outer glacial frost rim.
@@ -1262,7 +1379,8 @@ void main() {
   float sea = mix(-1.2, uSea, uWater);
   // Keep inner & outer edges mostly solid continental shelves / ice shelves.
   float hZone = h + innerArid * 0.38 + outerFrost * 0.24;
-  float land = smoothstep(sea - 0.015, sea + 0.015, hZone);
+  float edgeWidth = clamp(.6 * fwidth(hZone), .004, .08);
+  float land = smoothstep(sea - edgeWidth, sea + edgeWidth, hZone);
   float depth = sat((sea - hZone) * 3.0);
   vec3 shallow = mix(uC1, vec3(0.32, 0.88, 0.92), 0.25 + 0.22 * uPrism);
   vec3 ocean = mix(shallow, uC0, smoothstep(0.0, 0.68, depth));
@@ -1278,7 +1396,10 @@ void main() {
   // Ice freezes outer coastal water into turquoise sea ice.
   vec3 frozenSea = mix(uC4 * 0.88, shallow * 0.95, 0.25);
   vec3 waterCol = mix(ocean, frozenSea, outerFrost * 0.88);
-  vec3 terra = mix(waterCol, ground, land);
+  ground *= .72 + .81 * fine.z + .31 * fine.w;
+  waterCol *= .87 + .52 * fine.y;
+  float surf = 1. - smoothstep(.0, .05 + edgeWidth, abs(hZone - sea));
+  vec3 terra = mix(waterCol, ground, land) + vec3(.28,.51,.52) * surf * (.39 + fine.y);
   vec3 alb = mix(bare, terra, smoothstep(0.0, 0.28, uWater));
 
   // Ornate radial astrolabe meridian ribs & concentric tier conduits.
@@ -1302,9 +1423,9 @@ void main() {
   metalMask = max(metalMask, band);
   // Swirling zonal weather clouds across the habitable belt.
   vec3 C = vec3(cos(ang - uTime * 0.018) * r, 0.0, sin(ang - uTime * 0.018) * r) * 3.0 + uNoiseOff.zxy;
-  float cf = fbmDisc(C, fw * 1.4) + 0.22 * snoise(C * 0.45);
+  float cf = climate(C, fw * 1.4);
   float beltMask = smoothstep(0.12, 0.26, rn) * (1.0 - smoothstep(0.76, 0.94, rn));
-  float cover = smoothstep(0.56 - uCloud, 0.90 - uCloud, cf * 0.5 + 0.5) * uClouds * beltMask * (1.0 - metalMask * 0.8);
+  float cover = smoothstep(0.61 - uCloud, 0.94 - uCloud, cf) * uClouds * beltMask * (1.0 - metalMask * 0.8);
 
   // Illumination from the gently bobbing central star + soft studio key light so both faces stay sculpted.
   vec3 toStar = uStarPos - vWorld;
@@ -1313,13 +1434,17 @@ void main() {
   float starDot = dot(n, Ls);
   float grazing = smoothstep(-0.08, 0.35, starDot);
   float radialFall = 1.0 / (0.52 + dStar * dStar * 0.30);
-  float keyDiff = sat(dot(n, uSunDir) * 0.5 + 0.5);
+  vec3 mount = reliefNormal(n, vWorld, .044 * max(.0, hZone - sea) + .0027 * (fine.w + fine.z));
+  vec3 wave = reliefNormal(n, vWorld, .002 * fine.y + .001 * cellsAt(Q * 4.5 + .065 * uTime).r);
+  float keyDiff = sat(dot(mount, uSunDir) * 0.53 + 0.47);
   vec3 starLight = uStarColor * (0.24 + 0.86 * grazing) * radialFall * uStarPower;
-  vec3 col = alb * (starLight + uSunColor * keyDiff * 0.18 + fillLight(n));
+  float shadeSlope = mix(1., .47 + .84 * sat(dot(mount, Ls) + .38), land * uWater);
+  vec3 col = alb * (starLight * shadeSlope + uSunColor * keyDiff * 0.26 + fillLight(mount));
+  col *= (1. - cover * .37);
 
   // Sunlit specular glint on habitable seas and inner solar mirrors.
   vec3 Hs = normalize(Ls + v);
-  float seaSpec = pow(sat(dot(n, Hs)), 32.0) * (1.0 - land) * (1.0 - outerFrost) * (1.0 - cover) * uWater;
+  float seaSpec = (.5 * pow(sat(dot(wave, Hs)), 30.) + 3.2 * pow(sat(dot(wave, Hs)), 275.)) * (1.0 - land) * (1.0 - outerFrost) * (1.0 - cover) * uWater;
   col += uStarColor * seaSpec * 0.48 * grazing * uStarPower;
   // Blend cloud deck.
   vec3 cloudLit = uC5 * (starLight * 0.92 + uSunColor * keyDiff * 0.28 + fillLight(n));
@@ -1335,20 +1460,22 @@ void main() {
     if (uPrism > 0.5 && rn < 0.22) ribCol += uSheen * (0.25 + 0.5 * pow(sat(dot(n, Hs)), 16.0));
     vec3 bronze = mix(uFrame, vec3(0.84, 0.52, 0.21), 0.39);
     vec3 scale = bronze * (0.065 + 0.65 * joint + 0.22 * ticks + 0.42 * raised);
-    ribCol = mix(ribCol * 0.63, scale, band);
+    ribCol = mix(ribCol * 0.37, scale, band);
+    float rib = max(aaLines(ribU, .004), aaLines(rn * (uTiers > 1.5 ? 3. : 2.), .0036));
+    float joints = aaLines(rn * 37., .048) * ribMask + aaLines(ribU * 13., .067) * tierRing;
+    ribCol = plate(vec2(ribU * 12., rn * 41.), ribCol, uFrame * .65, uGlow * uLights, .2 * uTime);
+    ribCol *= 1. - .45 * joints;
+    ribCol += uFrame * joints * .21 + rib * uGlow * uLights * .48;
     col = mix(col, ribCol, metalMask);
     float conduit = (aaLines(ribU, 0.008) + tierRing * 0.85) * uLights;
-    col += uGlow * conduit * 0.39;
+    col += uGlow * conduit * 0.16;
   }
 
   // Luminous metropolis arcs along habitable coasts when grazing twilight falls over this face.
   float dusk = 1.0 - smoothstep(-0.02, 0.38, starDot);
-  if (uCities > 0.0 && dusk > 0.05) {
-    float coast = (1.0 - smoothstep(0.0, 0.07, abs(hZone - sea))) * beltMask;
-    float cluster = smoothstep(0.15, 0.72, snoise(Q * 2.8 + 4.0));
-    float dots = pow(max(snoise(Q * 24.0), 0.0), 2.2);
-    float city = (coast * 0.7 + land * cluster * dots) * (1.0 - cover * 0.7) * (1.0 - metalMask) * uCities * uLights * beltMask;
-    col += vec3(1.0, 0.74, 0.38) * city * (0.25 + 0.95 * dusk) * 2.4;
+  if (uCities > 0.0) {
+    vec3 city = settlements(Q, P.xz, hZone, sea, land, fw);
+    col += city * (1. - cover * .74) * (1. - metalMask) * uCities * uLights * beltMask * (.08 + 1.28 * dusk);
   }
 
   // Thin sapphire atmospheric sheen over the habitable belt.

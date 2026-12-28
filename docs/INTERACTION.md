@@ -1,5 +1,16 @@
 # Pocket Cosmos · Interaction
 
+## V5 controls
+
+| Where | Action | Interruption or return |
+| --- | --- | --- |
+| Appraisal or inspection | Press C or select 自动运镜. The 26-second path ends at the specimen's portrait. Reduced motion steps through four views. | Drag, zoom or press C again. Escape closes pure viewing first. |
+| Surface flight with landmarks | G or 地标导览 sets a destination. | Turn to take control, or toggle guidance again. |
+| Orbital habitat | The approach passes through a rotating airlock. | Escape reverses the path, even partway through entry. |
+| Museum | / opens 查找. Combine search terms, sort by grade, date or value, choose with arrows and Enter. | Escape closes search. Composition keystrokes stay with the input method. Home and End navigate the shelf. |
+
+For V5 measurements and scope see [V5](V5.md). The following sections document earlier releases.
+
 ## Discovery — a7bc8cb
 
 Isolated production preview, Chrome 158.0.8127.108 / ANGLE D3D11 / RX 7900 XT.

@@ -9,6 +9,8 @@
  * `pump()` as rendering advances.
  */
 import { makeNoise, makeSpaceIR, softLimitCurve, type NoiseColor } from './impulse';
+import type { FlightAudioState } from '../explore/types';
+import type { Subject } from './motif';
 import { MoodLayer, MOODS } from './music';
 import * as fx from './sfx';
 import { clamp, Voice, type Dest, type VoiceOpts } from './synth';
@@ -23,13 +25,7 @@ export type UiSound = 'tap' | 'hover' | 'toggle' | 'back' | 'confirm' | 'error' 
 export type VolumeKind = 'master' | 'music' | 'sfx';
 export type Grade = 0 | 1 | 2 | 3 | 4;
 
-export interface FlightAudioParams {
-  speed: number;
-  boost: number;
-  altitude: number;
-  atmospheric: number;
-  presence?: number;
-}
+export type FlightAudioParams = FlightAudioState;
 
 export interface AudioSettings {
   master: number;
@@ -83,11 +79,22 @@ interface FlightRig {
   engGain: GainNode;
   windFilter: BiquadFilterNode;
   windGain: GainNode;
+  wakePan: StereoPannerNode;
+  drivePan: StereoPannerNode;
+  surfaceFilter: BiquadFilterNode;
+  surfaceGain: GainNode;
   out: GainNode;
   lastUpdate: number;
   disposeAt: number;
   disposed: boolean;
 }
+
+const PASS = {
+  water: { hz: 1460, q: .75, gain: .069 },
+  lava: { hz: 118, q: 1.1, gain: .086 },
+  hull: { hz: 364, q: 5.8, gain: .104 },
+  cloud: { hz: 560, q: .58, gain: .062 },
+};
 
 const STORAGE_KEY = 'pocketcosmos.audio';
 /** How far ahead (s) the music is scheduled; covers timer jitter and background throttling. */
@@ -122,6 +129,7 @@ export class AudioEngine {
 
   private ctx: BaseAudioContext | null = null;
   private graph: Graph | null = null;
+  private standby: Graph | null = null;
   private readonly realtime: boolean;
   private readonly persist: boolean;
   private readonly seed: number;
@@ -133,6 +141,7 @@ export class AudioEngine {
   private layers: MoodLayer[] = [];
   private dying: { layer: MoodLayer; at: number }[] = [];
   private wanted: Mood = 'silence';
+  private subject?: Subject;
   private playing: Mood = 'silence';
   private lastAt = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -203,17 +212,20 @@ export class AudioEngine {
 
   /** Prepare the buffers and a dormant context while the loader is still covering the scene. */
   prepare(): void {
-    if (!this.realtime || this.graph) return;
+    if (!this.realtime || this.graph || this.standby) return;
     if (!this.prepared && typeof AudioBuffer !== 'undefined') this.prepareBuffers();
     if (this.ctx || typeof window === 'undefined' || document.hidden) return;
     try {
       const ctx = this.createRealtimeContext();
       this.ctx = ctx;
-      // Keep the device idle on sites that already have autoplay permission. No nodes are
-      // connected and no sound is scheduled until unlock() runs in a user gesture.
-      if (ctx?.state === 'running') void ctx.suspend().catch(() => {});
+      // Preparing the convolver and limiter is expensive on the first click.
+      // No source is started and the output remains physically disconnected.
+      if (!ctx) return;
+      if (ctx.state === 'running') void ctx.suspend().catch(() => {});
+      this.standby = this.createMixer(ctx);
     } catch {
-      // Browsers that require a gesture at construction can still create it in unlock().
+      // Retry in the user gesture on browsers that restrict construction.
+      this.releaseContext();
     }
   }
 
@@ -251,6 +263,8 @@ export class AudioEngine {
     if (this.timer) clearInterval(this.timer);
     if (this.suspendTimer) clearTimeout(this.suspendTimer);
     this.timer = this.suspendTimer = null;
+    for (const l of this.layers) l.dispose();
+    for (const d of this.dying) d.layer.dispose();
     for (const v of this.voices) v.dispose();
     this.voices = [];
     if (this.flight) this.disposeFlightRig(this.flight, true);
@@ -259,7 +273,7 @@ export class AudioEngine {
     this.dyingFlights = [];
     const ctx = this.ctx as AudioContext | null;
     if (this.realtime && ctx && ctx.state !== 'closed') void ctx.close().catch(() => {});
-    this.graph = null;
+    this.graph = this.standby = null;
     this.ctx = null;
     this.staticNodes = 0;
     this.layers = [];
@@ -290,8 +304,7 @@ export class AudioEngine {
     }
   };
 
-  private build(): void {
-    const ctx = this.ctx!;
+  private createMixer(ctx: BaseAudioContext): Graph {
     const node = <T extends AudioNode>(n: T): T => {
       this.staticNodes++;
       return n;
@@ -323,7 +336,6 @@ export class AudioEngine {
     trim.connect(shaper);
     shaper.connect(post);
     post.connect(master);
-    master.connect(ctx.destination);
     // Shared space reverb.
     const reverbIn = gain(1);
     const rvHp = node(ctx.createBiquadFilter());
@@ -362,12 +374,19 @@ export class AudioEngine {
       pink: makeNoise(ctx, 'pink', 3, this.seed + 2),
       brown: makeNoise(ctx, 'brown', 3, this.seed + 3),
     };
-    this.graph = { buses, bedDuck, bedVis, reverbDuck, master, noise };
     this.prepared = null;
+    return { buses, bedDuck, bedVis, reverbDuck, master, noise };
+  }
+
+  private build(): void {
+    const ctx = this.ctx!;
+    this.graph = this.standby ?? this.createMixer(ctx);
+    this.standby = null;
+    this.graph.master.connect(ctx.destination);
     this.applyVolumes(0.02);
     const m = this.wanted;
     this.wanted = 'silence';
-    if (m !== 'silence') this.setMood(m, 3);
+    if (m !== 'silence') this.setMood(m, 3, this.subject);
   }
 
   // ------------------------------------------------------------------ settings
@@ -456,13 +475,15 @@ export class AudioEngine {
   }
 
   /** Crossfade to a mood. Before unlocking, the mood is remembered and starts on unlock. */
-  setMood(m: Mood, fadeSeconds?: number): void {
+  setMood(m: Mood, fadeSeconds?: number, subject?: Subject): void {
     if (!MOODS[m] && m !== 'silence') return;
+    const changed = subject?.archetype !== this.subject?.archetype || subject?.seed !== this.subject?.seed;
+    if (changed) this.subject = subject && { archetype: subject.archetype, seed: subject.seed };
     if (!this.graph || !this.ctx) {
       this.wanted = m;
       return;
     }
-    if (m === this.wanted && m === this.playing) return;
+    if (!changed && m === this.wanted && m === this.playing) return;
     this.wanted = m;
     this.playing = m;
     this.guard(() => {
@@ -472,7 +493,7 @@ export class AudioEngine {
       this.dying.push(...this.layers.map((layer) => ({ layer, at: now + fade * 1.5 + 0.3 })));
       this.layers = [];
       if (m !== 'silence') {
-        const layer = new MoodLayer(this, m, now, fade);
+        const layer = new MoodLayer(this, m, now, fade, this.subject);
         this.layers.push(layer);
         layer.pump(now + LOOKAHEAD);
       }
@@ -646,7 +667,9 @@ export class AudioEngine {
         oscA.connect(engFilter);
         oscB.connect(engFilter);
         engFilter.connect(engGain);
-        engGain.connect(out);
+        const drivePan = track(ctx.createStereoPanner());
+        engGain.connect(drivePan);
+        drivePan.connect(out);
 
         // Filtered pink-noise atmospheric slipstream wind.
         const windSrc = track(ctx.createBufferSource());
@@ -660,7 +683,20 @@ export class AudioEngine {
         windGain.gain.value = 0;
         windSrc.connect(windFilter);
         windFilter.connect(windGain);
-        windGain.connect(out);
+        const wakePan = track(ctx.createStereoPanner());
+        windGain.connect(wakePan);
+        wakePan.connect(out);
+
+        // Feed a second band from the same loop. Coastline and hull passes
+        // can be arbitrarily short, so never allocate a new voice at a crossing.
+        const surfaceFilter = track(ctx.createBiquadFilter());
+        surfaceFilter.type = 'bandpass';
+        surfaceFilter.frequency.value = 740;
+        const surfaceGain = track(ctx.createGain());
+        surfaceGain.gain.value = 0;
+        windSrc.connect(surfaceFilter);
+        surfaceFilter.connect(surfaceGain);
+        surfaceGain.connect(wakePan);
 
         oscA.start(now);
         oscB.start(now);
@@ -676,6 +712,10 @@ export class AudioEngine {
           engGain,
           windFilter,
           windGain,
+          wakePan,
+          drivePan,
+          surfaceFilter,
+          surfaceGain,
           out,
           lastUpdate: -1,
           disposeAt: 0,
@@ -691,6 +731,7 @@ export class AudioEngine {
       const bst = clamp(finite(state.boost, 0), 0, 1);
       const alt = clamp(finite(state.altitude, 0.5), 0, 1);
       const atm = clamp(finite(state.atmospheric, 0.1), 0, 1);
+      const bank = clamp(finite(state.bank ?? 0, 0), -1, 1);
 
       // Pull the engine back during slow observation. A denser
       // atmosphere leaves a lower, softer slipstream at the same speed.
@@ -702,6 +743,17 @@ export class AudioEngine {
       rig.engFilter.frequency.setTargetAtTime(180 + spd * 250 + bst * 440, now, tau);
       rig.engGain.gain.setTargetAtTime(0.015 - idle * 0.009 + spd * 0.017 + bst * 0.022, now, tau);
 
+      // Lean into the strong side of the airflow with the drive slightly behind.
+      rig.wakePan.pan.setTargetAtTime(bank * .53, now, .13);
+      rig.drivePan.pan.setTargetAtTime(-bank * .17, now, .16);
+      const pass = state.surface === 'water' ? PASS.water : state.surface === 'lava' ? PASS.lava
+        : state.surface === 'hull' ? PASS.hull : state.surface === 'cloud' ? PASS.cloud : null;
+      if (pass) {
+        rig.surfaceFilter.frequency.setTargetAtTime(pass.hz * (1 + spd * .64 + bst * .34), now, .22);
+        rig.surfaceFilter.Q.setTargetAtTime(pass.q, now, .18);
+      }
+      const near = Math.max(0, 1 - 1.6 * alt) ** 2;
+      rig.surfaceGain.gain.setTargetAtTime((pass?.gain ?? 0) * near * (.1 + spd + bst * .27), now, .15);
       const airDensity = atm * (1 - alt * 0.52);
       rig.windFilter.frequency.setTargetAtTime(280 - atm * 90 + spd * 580 + bst * 520, now, tau);
       rig.windGain.gain.setTargetAtTime(0.048 * airDensity * (0.28 + spd * 0.72 + bst * 0.42), now, tau);
@@ -852,18 +904,20 @@ export class AudioEngine {
       w = 0;
       for (let i = 0; i < this.groups.length; i++) {
         const g = this.groups[i];
-        if (g.voices.every((v) => v.disposed) && g !== this.cur) continue;
+        if (g.voices.every((v) => v.disposed)) {
+          if (g === this.cur) this.cur = { id: 0, kind: 'none', owner: null, voices: [] };
+          continue;
+        }
         this.groups[w++] = g;
       }
       this.groups.length = w;
       w = 0;
       for (let i = 0; i < this.dying.length; i++) {
         const d = this.dying[i];
+        // A throttled tab can skip the entire 400 ms disconnect window.
+        if (now >= d.at) this.killOwned(d.layer, now, 0.06);
         if (now >= d.at + 0.4) d.layer.dispose();
-        else {
-          if (now >= d.at) this.killOwned(d.layer, now, 0.06);
-          this.dying[w++] = d;
-        }
+        else this.dying[w++] = d;
       }
       this.dying.length = w;
       w = 0;

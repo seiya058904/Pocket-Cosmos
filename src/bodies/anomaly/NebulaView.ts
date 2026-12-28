@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import type { QualityLevel } from '../../render/quality';
 import type { AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../BodyView';
 import { COMMON_GLSL } from './glsl';
-import { acquireNoise3D, releaseNoise3D } from './noise3d';
+import { acquireNoise3D, releaseNoise3D } from '../../render/noise3d';
 import type { NebulaParams } from './params';
+import { nursery, type StarClusters } from './StarClusters';
 
 const MORPHOLOGY = { bubble: 1, pillars: 2, filaments: 3, bipolar: 4, arcs: 5 } as const;
 import { band, ease, smooth } from './reveal';
@@ -166,7 +167,7 @@ vec4 field(vec3 p, vec3 Ls) {
   rim = rim * cav + shell * 0.42;
 #if PILLARS
   // Dense sculpted dust pillars with glowing photo-evaporating tips pointing toward the star.
-  if (ds < uCavity + 1.0) {
+  if (ds < uCavity + 1.08) {
     vec3 dir = v / max(ds, 1e-4);
     float side = dot(dir, uPillarAxis);
     if (side > 0.22) {
@@ -181,7 +182,8 @@ vec4 field(vec3 p, vec3 Ls) {
       // Bright photo-ionization crests along the star-facing pillar tips and flanks.
       float cap = 1.0 - smoothstep(0.0, 0.19, abs(ds - uCavity * 1.12));
       float flank = finger * (1.0 - smoothstep(0.59 + 0.1 * up, 0.68 + 0.1 * up, pn));
-      rim = max(rim, (finger * (1.0 - up * 0.45) * cap * 1.55 + flank * 0.85) * edge);
+      rim = max(rim, (finger * (1.0 - up * 0.45) * cap * 1.55 + flank * 0.85) * edge
+        * smoothstep(0.22, 0.52, side) * (1.0 - smoothstep(root, root + .34, ds)));
     }
   }
 #endif
@@ -203,7 +205,11 @@ vec4 field(vec3 p, vec3 Ls) {
   gas *= (0.11 + 2.55 * lit * lit) * (0.22 + 1.6 * grit.r);
   dust *= 0.08 + 3.25 * knot;
   gas *= 1.18 - 0.75 * knot;
-  rim = rim * (0.03 + 1.3 * seam) + seam * gas * 0.72;
+  // Cold outer knots carve scalloped cavities. A narrow warm transition
+  // follows only the illuminated side, broken up by advected fine grains.
+  float ridgeLit = smoothstep(.47, .74, grit.b + .4 * (lace.r - .5));
+  dust *= .7 + .58 * ridgeLit;
+  rim = rim * (.11 + 2.3 * seam) + seam * gas * (.36 + 1.62 * ridgeLit);
   float g = smoothstep(0.0, 0.45, uGather);
   return vec4(vec3(gas, dust, rim) * g, shade);
 }
@@ -218,7 +224,8 @@ void main() {
   // chord in equal fractions compresses the noise against the silhouette.
   float dt = (2.0 * uR) / float(STEPS);
   float t0 = max(-dot(ro, rd) - uR, 0.0);
-  float t = t0 + dt * 0.5;
+  // Skip empty slices in front of the sphere without moving the sample grid.
+  float t = t0 + dt * (0.5 + max(0., floor((h.x - t0) / dt + 0.5)));
   vec3 col = vec3(0.0);
   float T = 1.0;
   float ts[NSTARS];
@@ -235,17 +242,16 @@ void main() {
     float gas = f.x;
     float dust = f.y;
     float shade = f.w;
-    // Ionising light of the stars.
-    float F = 0.0;
-    for (int j = 0; j < NSTARS; j++) {
-      vec3 d = uStars[j].xyz - p;
-      F += uStars[j].w / (0.028 + dot(d, d) * 7.2);
-    }
     vec3 em = vec3(0.0);
     if (gas + dust > 0.002) {
+      float F = 0.0;
+      for (int j = 0; j < NSTARS; j++) {
+        vec3 d = uStars[j].xyz - p;
+        F += uStars[j].w / (0.028 + dot(d, d) * 7.2);
+      }
       // H-alpha in the cool outskirts, vivid OIII close to hot stars, sculpted by directional self-shadow.
-      vec3 ion = mix(uA, uB, smoothstep(0.5, 2.25, F * (0.6 + shade)));
-      em = ion * gas * (0.25 * uGlowUp + F * 0.56) * (0.34 + 0.86 * shade);
+      vec3 ion = mix(uA, uB, smoothstep(0.44, 2.68, F * (0.49 + shade)));
+      em = ion * gas * (0.46 * uGlowUp + F * 0.54) * (0.26 + 0.98 * shade);
       // Before the stars ignite, the gathering gas glows faintly cold.
       em += vec3(0.3, 0.42, 0.62) * (gas + dust * 0.4) * uWisp;
       em += uC * dust * min(F, 4.0) * uRefl * 0.055 * (0.3 + 0.7 * shade);
@@ -254,14 +260,17 @@ void main() {
       em += uDustC * (dust / (1.0 + dust * 1.4)) * (0.012 * uGlowUp + 0.04 * min(F, 3.0)) * shade;
 #endif
       // Incandescent photo-evaporation rims along star-facing dust & pillar ridges.
-      em += mix(uRimC, ion, 0.44) * f.z * min(F, 3.6) * 2.45;
+      em += mix(uRimC, ion, 0.14) * f.z * (0.24 * uGlowUp + min(F, 3.4)) * 2.12;
     }
     em *= uBright;
     float sig = (dust * 13.8 + gas * 0.95) * uDensity;
     float a = exp(-sig * dt);
     // Exact emission over the step for constant extinction.
     col += T * em * (sig > 1e-4 ? (1.0 - a) / sig : dt);
-    for (int j = 0; j < NSTARS; j++) if (Ts[j] < 0.0 && ts[j] < t + dt * 0.5) Ts[j] = T;
+    for (int j = 0; j < NSTARS; j++) {
+      if (Ts[j] < 0.0 && ts[j] < t + dt * 0.5)
+        Ts[j] = T * mix(1., a, clamp(0.5 + (ts[j] - t) / dt, 0., 1.));
+    }
     T *= a;
     t += dt;
     if (T < 0.012) break;
@@ -305,7 +314,8 @@ void main() {
     float bow = (length(kd) - 0.025) / 0.007;
     float knot = exp(-dot(kd, kd) / 0.00035) + 0.24 * exp(-bow * bow) * smoothstep(-0.01, 0.02, dot(kd, uJet.xyz) * sign(tc));
     float trj = Ts[JET_STAR] < 0.0 ? T : Ts[JET_STAR];
-    col += uJetC * (body * 22.0 + knot * 2.2) * uJetOn * uBright * mix(trj, 1.0, 0.3);
+    float pulse = 0.84 + 0.29 * sin(aa * 82. - uTime * 2.4);
+    col += uJetC * (body * pulse * 28.0 + knot * 2.4) * smoothstep(0., .04, sc) * uJetOn * uBright * mix(trj, 1.0, 0.3);
   }
 #endif
   float alpha = 1.0 - T;
@@ -332,6 +342,7 @@ export class NebulaView implements BodyView {
   readonly ready: Promise<void> = Promise.resolve();
   readonly extent: number;
   private readonly body = new THREE.Group();
+  private readonly cluster: StarClusters;
   private readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
   private readonly u: Record<string, THREE.IUniform>;
@@ -415,7 +426,9 @@ export class NebulaView implements BodyView {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), R_NEB * 1.1);
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.onBeforeRender = (renderer, _scene, camera) => this.beforeRender(renderer, camera);
-    this.body.add(this.mesh);
+    this.cluster = nursery(p, this.museum);
+    this.cluster.setQuality(opts.quality);
+    this.body.add(this.mesh, this.cluster.points);
     this.buildAnchors();
     this.setReveal(1);
   }
@@ -475,6 +488,7 @@ export class NebulaView implements BodyView {
       stars[i].w = this.starLum[i].w * (on + flash);
     }
     u.uJetOn.value = this.p.jets ? smooth(band(t, 0.86, 0.98)) : 0;
+    this.cluster.reveal(smooth(band(t, 0.43, 0.94)));
     this.mesh.visible = t > 0.001;
   }
 
@@ -487,6 +501,7 @@ export class NebulaView implements BodyView {
   }
 
   setQuality(level: QualityLevel): void {
+    this.cluster.setQuality(level);
     const next = this.defines(level);
     const cur = this.material.defines;
     if (Object.entries(next).every(([k, v]) => cur[k] === v)) return;
@@ -498,7 +513,10 @@ export class NebulaView implements BodyView {
     const next = this.defines(level);
     const cur = this.material.defines;
     if (Object.entries(next).every(([k, v]) => cur[k] === v)) return null;
-    const mat = this.material.clone();
+    const mat = new THREE.ShaderMaterial({
+      name: this.material.name, vertexShader: VERT, fragmentShader: this.material.fragmentShader,
+      uniforms: this.u, side: THREE.BackSide, transparent: true,
+    });
     mat.defines = next;
     mat.needsUpdate = true;
     return {
@@ -560,6 +578,7 @@ export class NebulaView implements BodyView {
   dispose(): void {
     this.root.removeFromParent();
     this.mesh.geometry.dispose();
+    this.cluster.dispose();
     this.material.dispose();
     releaseNoise3D();
   }

@@ -1,7 +1,8 @@
 /* Adapted for Pocket Cosmos: scale-aware (planet-unit lighting), formation and new surface features. See NOTICE.md. */
 import * as THREE from 'three';
+import { RING_OPTICS_GLSL } from '../shaders/ringOptics';
 import { COMMON_GLSL } from '../shaders/common';
-import { NOISE_GLSL } from '../shaders/noise';
+import { VOLUME_NOISE_GLSL } from '../shaders/noise';
 import type { QualityDefines } from '../quality';
 
 const VERT = /* glsl */ `
@@ -9,8 +10,8 @@ uniform float uRingInner;
 uniform float uRingOuter;
 attribute float aT;
 attribute float aAngle;
-varying vec3 vWorldPos;
-varying vec2 vLocal;
+centroid varying vec3 vWorldPos;
+centroid varying vec2 vLocal;
 
 void main() {
   float r = mix(uRingInner - 0.02, uRingOuter + 0.02, aT);
@@ -23,15 +24,16 @@ void main() {
 `;
 
 const FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 ${COMMON_GLSL}
+${RING_OPTICS_GLSL}
 
 uniform float uFrontPass;
 // Formation: 0 = a thin dust band at mid radius … 1 = the full ring system.
 uniform float uRingSpread;
 
-varying vec3 vWorldPos;
-varying vec2 vLocal;
+centroid varying vec3 vWorldPos;
+centroid varying vec2 vLocal;
 
 void main() {
   float r = length(vLocal);
@@ -53,41 +55,30 @@ void main() {
     float sparkle = snoise(vec3(vLocal * 90.0, uTime * 0.6));
     density *= mix(1.0, 0.55 + 0.9 * max(sparkle, 0.0), 1.0 - uRingSpread);
   }
-  // Azimuthal dust spokes, spiral resonance wave, and micro-clumps (faded cleanly before aliasing).
-  float px = length(fwidth(vLocal));
-  float azFade = 1.0 - smoothstep(0.015, 0.075, px);
-  if (azFade > 0.01) {
-    vec2 rdir = vLocal / max(r, 1e-4);
-    float phi = atan(rdir.y, abs(rdir.x) + abs(rdir.y) > 1e-6 ? rdir.x : 1.0);
-    float spoke = smoothstep(0.22, 0.78, snoise(vec3(rdir * 7.5, uSeedOffset.x * 0.1 + uTime * 0.035)));
-    float midBand = smoothstep(0.18, 0.42, u) * (1.0 - smoothstep(0.74, 0.96, u));
-    float wave = sin(2.0 * phi + 34.0 * u - uTime * 0.12 + uSeedOffset.y);
-    float clump = smoothstep(-0.2, 0.72, snoise(vec3(rdir * 13.0, u * 11.0 + uSeedOffset.z * 0.1)));
-    density *= 1.0 + azFade * uRingSpread * (midBand * 0.42 * spoke + 0.13 * wave + 0.22 * clump - 0.18);
-  }
   if (density < 0.003) discard;
 
-  vec3 L = uSunDir;
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 P = toPlanetUnits(vWorldPos);
   float shadow = sphereShadow(P, uPlanetCenter, uPlanetRadius, 0.012) * moonShadow(P);
   vec3 sunLight = uSunColor * sunTransmittance(P) * shadow;
 
-  float nl = dot(uRingNormal, L);
-  float nv = dot(uRingNormal, V);
-  float litSide = step(0.0, nl * nv);
-  float incidence = 0.28 + 0.72 * sqrt(abs(nl));
-  // Seen from the unlit side, light diffuses through thin parts of the rings.
-  float through = mix(0.35 * (1.0 - density) + 0.1, 1.0, litSide);
-  float forward = pow(max(dot(-V, L), 0.0), 7.0) * 2.1 * (1.0 - density * 0.75);
-  vec3 col = tex.rgb * (sunLight * (incidence * through + forward) + uAmbient * 0.35);
-  float grain = 0.92 + 0.08 * snoise(vec3(vLocal * 60.0, 1.0)) * clamp(1.0 - px * 85.0, 0.0, 1.0);
-
-  gl_FragColor = vec4(col * grain, clamp(density, 0.0, 1.0));
+  vec3 fill = uAmbient * 0.43 + vec3(0.029,0.043,0.068) / (r*r);
+  gl_FragColor = scatterRing(vLocal, r, u, uSeedOffset.x, uRingSpread, 0.8,
+                             uRingNormal, V, sunLight, fill, tex.rgb, density);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
+
+// The opaque HDR buffer starts with alpha = 1. A foreground ring leaves
+// its transmittance in that channel so the atmosphere pass does not haze
+// the entire ring at the silhouette. Back ring arcs keep standard blending.
+export const RING_BLEND = {
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  forceSinglePass: true,
+} as const;
 
 export function createRingMaterial(
   shared: Record<string, THREE.IUniform>,
@@ -95,6 +86,7 @@ export function createRingMaterial(
   frontPass: boolean,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    ...(frontPass ? RING_BLEND : {}),
     name: frontPass ? 'RingFrontMaterial' : 'RingBackMaterial',
     uniforms: { ...shared, uFrontPass: { value: frontPass ? 1 : 0 }, uRingSpread: { value: 1 } },
     defines: { ...quality },

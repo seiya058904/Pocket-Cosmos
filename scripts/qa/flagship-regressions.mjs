@@ -114,7 +114,20 @@ const scenarios = {
       const gl = stage.renderer.getContext();
       const loss = gl.getExtension('WEBGL_lose_context');
       if (!loss) throw new Error('WEBGL_lose_context is required for this scenario');
-      window.__qaContext = { loss, environment: stage.scene.environment, elapsed: null };
+      // Duplicate settings notifications (e.g. moving a volume slider while
+      // compiling) must not restart the same switch. Lose the context before
+      // the final target can settle, and check it survives restoration.
+      const prepare = stage.post.preparePasses;
+      const test = window.__qaContext = { loss, environment: stage.scene.environment, elapsed: null, preparations: 0 };
+      stage.post.preparePasses = function(...args) {
+        test.preparations++;
+        return prepare.apply(this, args);
+      };
+      stage.setQuality('medium');
+      stage.setQuality('medium');
+      stage.setQuality('low');
+      stage.setQuality('medium');
+      stage.post.preparePasses = prepare;
       stage.renderer.domElement.addEventListener('webglcontextlost', () => {
         window.__qaContext.elapsed = stage.elapsed;
       }, { once: true });
@@ -137,6 +150,10 @@ const scenarios = {
     assert.equal(frozen.afterAnimation, frozen.before, 'Visibility cannot resume the clock while context is lost');
     assert.equal(frozen.afterManual, frozen.before, 'Manual drawing cannot step the clock while context is lost');
     assert.equal(result.environmentRebuilt, true, 'Reflection lighting is baked again after restore');
+    result.preparations = await page.evaluate(() => window.__qaContext.preparations);
+    assert.equal(result.preparations, 2, 'Only distinct new quality levels need compilation');
+    await page.waitForFunction(() => window.__pc.stage.quality.level === 'medium', null, { timeout: 10_000 });
+    result.qualityRestored = true;
     // Reallocate the depth, multisample and bloom targets. Stale listeners only fire on resize.
     await page.evaluate(() => window.__pc.stage.setQuality('high'));
     await page.waitForFunction(() => window.__pc.stage.quality.level === 'high');

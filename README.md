@@ -5,7 +5,7 @@
 <!-- project:start -->
 <div align="center">
 
-# ✦ Pocket Cosmos
+# ✦ Pocket Cosmos · V5
 <sub>口袋宇宙 · A little universe to call your own</sub>
 
 **Discover worlds. Fly their skies. Keep them in glass.**
@@ -19,7 +19,7 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 <!-- project:end -->
 
 <p align="center">
-  <img src="https://img.shields.io/badge/28-celestial%20archetypes-D7B878?style=flat-square&labelColor=161B2A" alt="28 celestial archetypes" />
+  <img src="https://img.shields.io/badge/34-celestial%20archetypes-D7B878?style=flat-square&labelColor=161B2A" alt="34 celestial archetypes" />
   <img src="https://img.shields.io/badge/5-celestial%20families-8AAFE0?style=flat-square&labelColor=161B2A" alt="Five celestial families" />
   <img src="https://img.shields.io/badge/4-exploration%20tiers-B4A4DA?style=flat-square&labelColor=161B2A" alt="Four exploration tiers" />
   <img src="https://img.shields.io/badge/saves-local%20%2B%20exportable-97BDAA?style=flat-square&labelColor=161B2A" alt="Local and exportable saves" />
@@ -38,11 +38,21 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 
 <p align="center"><sub>PROCEDURAL WORLDS &nbsp;·&nbsp; CINEMATIC REVEALS &nbsp;·&nbsp; SURFACE &amp; ORBITAL FLIGHT &nbsp;·&nbsp; GLASS-ORB MUSEUM &nbsp;·&nbsp; WEBGL 2</sub></p>
 
-<p align="center">
-  <a href="https://seiya058904.github.io/Pocket-Cosmos/">
-    <img src="docs/media/cover.webp" width="100%" alt="Pocket Cosmos — real-time WebGL 2 black hole with golden accretion disc, Einstein ring, and violet polar jets." />
-  </a>
-</p>
+## Six new discoveries
+
+| Sky Islands · 浮岛世界 | Tempest Giant · 雷暴巨星 | Magnetar · 磁星 |
+| :---: | :---: | :---: |
+| ![Floating gardens above cloud seas](docs/media/v5-skyisles.webp) | ![Turquoise eye framed by rising clouds](docs/media/v5-tempest.webp) | ![Charged filaments above a magnetic star](docs/media/v5-magnetar.webp) |
+| **Orbital Habitat · 星海方舟** | **Active Comet · 彗星** | **Galaxy · 星系** |
+| ![Paired rotating habitats](docs/media/v5-cylinder.webp) | ![An irregular icy nucleus with two tails](docs/media/v5-comet.webp) | ![Dust lanes and young blue clusters along spiral arms](docs/media/v5-galaxy.webp) |
+
+All six images come from the WebGL renderer. Press **C** during appraisal for a 26-second camera tour. Drag or zoom to take over. In reduced motion, the same control steps through still compositions.
+
+| Fly to a landmark with **G** | Search your museum with **/** |
+| :---: | :---: |
+| ![Chase camera above a sky island](docs/media/v5-flight.webp) | ![Museum index sorted by appraisal](docs/media/v5-catalogue.webp) |
+
+[See the V5 field notes, measurements and verification steps](docs/V5.md).
 
 ---
 
@@ -51,6 +61,9 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 ## ✨ The experience
 
 **From the first spark to the glass orb.** Every expedition generates a unique celestial specimen with its own seeded geometry, shader materials, grade, and measurable traits. Inspect its story, fly across it, and decide whether it earns a brass stand in your museum — or dissolves back into stardust for your next voyage.
+
+<details>
+<summary>Earlier gameplay and interface · V4</summary>
 
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
@@ -81,10 +94,11 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
     <td width="50%" valign="top">
       <img src="docs/media/codex.webp" width="100%" alt="V4 Codex modal tracking discovered celestial archetypes and rare traits across five families." /><br />
       <strong>04 · Chart the atlas</strong><br />
-      <sub>Track all 28 archetypes and 63 rare traits in the <strong>图鉴</strong> codex as your reach expands.</sub>
+      <sub>Track discovered archetypes and traits in the <strong>图鉴</strong> codex as your reach expands.</sub>
     </td>
   </tr>
 </table>
+</details>
 
 ---
 
@@ -92,7 +106,7 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 
 ## 🌌 Celestial collection
 
-**28 archetypes. Five families. Countless variations.** Each family has its own material language — handcrafted diorama relief for terrestrial worlds, fluid marbling for gas giants, turbulent plasma for stars, horological metalwork for megastructures, and relativistic optics for anomalies.
+**34 archetypes · Five families · 88 distinct traits** Each family has its own material language — handcrafted diorama relief for terrestrial worlds, fluid marbling for gas giants, turbulent plasma for stars, horological metalwork for megastructures, and relativistic optics for anomalies.
 
 <table>
   <tr>
@@ -133,11 +147,11 @@ A real-time WebGL 2 cosmic collecting &amp; flight experience — playable strai
 
 | Family | Archetypes | Signature discoveries |
 | :--- | :---: | :--- |
-| 🪐 **Terrestrial worlds** | 10 | Verdant biospheres, oceans, glaciers, volcanic worlds, crystal spires, ecumenopolises, and tidally locked eyeball worlds. |
-| ☁️ **Gas giants** | 5 | Banded Jovians, polar vortices, grand ring systems, ice giants, and starless rogue giants split by thermal rifts. |
-| ☀️ **Stars** | 6 | Red/yellow dwarfs, sapphire blue giants, white dwarfs, magnetic pulsars, and interacting binary pairs with Roche plasma streams. |
-| ◈ **Megastructures** | 3 | Gilded hexagonal Dyson spheres, habitable ringworlds, and concentric Alderson discs around bobbing central stars. |
-| ✧ **Anomalies** | 4 | Relativistic black holes, stellar nurseries, shattered molten worlds, and flared protoplanetary discs. |
+| 🪐 **Terrestrial worlds** | 11 | Sky islands, verdant biospheres, oceans, glaciers, volcanic worlds, crystal spires, ecumenopolises, and tidally locked eyeball worlds. |
+| ☁️ **Gas giants** | 6 | Tempest giants, banded Jovians, polar vortices, grand ring systems, ice giants, and starless rogue giants split by thermal rifts. |
+| ☀️ **Stars** | 7 | Magnetars, red/yellow dwarfs, sapphire blue giants, white dwarfs, magnetic pulsars, and interacting binary pairs with Roche plasma streams. |
+| ◈ **Megastructures** | 4 | Counter-rotating habitats, gilded hexagonal Dyson spheres, habitable ringworlds, and concentric Alderson discs around bobbing central stars. |
+| ✧ **Anomalies** | 6 | Galaxies, active comets, relativistic black holes, stellar nurseries, shattered molten worlds, and flared protoplanetary discs. |
 
 Every discovery receives a procedurally composed Chinese name, catalogue serial, and grade seal — **凡品 → 良品 → 珍品 → 绝品 → 孤品**. Keep a humble world you fell in love with, or trade a prized find for stardust to fund deeper expeditions.
 
@@ -147,7 +161,7 @@ Every discovery receives a procedurally composed Chinese name, catalogue serial,
 
 ## 🧭 Fly your discoveries
 
-**Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or any glass orb in your museum — skimming low over coastal villages, forests, ridges, and sunlit cloud decks on terrestrial worlds, or banking across planetary rings, Dyson shells, and relativistic event horizons across all 28 archetypes.
+**Every specimen is a place you can fly.** Launch your scout skiff directly from an appraisal or any glass orb in your museum — skimming low over coastal villages, forests, ridges, and sunlit cloud decks on terrestrial worlds, or banking across planetary rings, Dyson shells, and relativistic event horizons across all 34 archetypes.
 
 <p align="center">
   <a href="https://seiya058904.github.io/Pocket-Cosmos/">
@@ -196,7 +210,7 @@ Progress from nearby space toward rare cosmic wonders. Your **discovery count** 
 | Pod | Unlock at | Cost | Beyond the horizon |
 | :--- | ---: | ---: | :--- |
 | **近域 · Near Field** | Start | ✦ 120 | Terrestrial planets and gas giants |
-| **深空 · Deep Space** | 6 discoveries | ✦ 450 | More giants and the first shattered worlds |
+| **深空 · Deep Space** | 6 discoveries | ✦ 450 | More giants, active comets and shattered worlds |
 | **星海 · Stellar Sea** | 18 discoveries | ✦ 1,500 | Stars, binaries, and rarer celestial families |
 | **奇点 · Singularity** | 40 discoveries | ✦ 5,000 | Highest odds for megastructures and anomalies |
 
@@ -210,6 +224,7 @@ Progress from nearby space toward rare cosmic wonders. Your **discovery count** 
 
 Your kept discoveries live inside a circular observatory of glass orbs and brass stands. Glide through the ring, filter by family, lift any specimen out to rotate and inspect up close, or launch straight into **surface flight** and **orbital recon**.
 
+- **Find an exhibit** with `/` or **查找**. Combine names, catalogue numbers, resources or traits. Sort by date, grade or value. Press Enter to visit a match.
 - **Automatic local saves** preserve your museum, codex progress, and stardust in your browser. If a write fails, export a backup or retry from the warning.
 - **Portable backups** via **设置 → 存档** let you compare progress and export your current save before confirming a replacement.
 - **Pod inventory** shows free pods, including gifts received before a tier unlocks. Switching tiers never spends stardust.
@@ -237,6 +252,9 @@ The interface is in **Simplified Chinese** and adapts smoothly across desktop, l
 | Shorten a reveal | Click, `Space`, or `Enter` | Tap |
 | Browse the museum | Drag, scroll, click a neighbour orb, or `←` / `→` | Swipe or tap a neighbour orb |
 | Fly a specimen | **地表巡航** / **近轨巡航** (`WASD`/Arrows steer &amp; climb, `Shift` boost, `Space` hover-brake, `V` chase/cockpit, `L` lighting) | Floating left thumbstick + **缓行** / **加速** |
+| Camera tour | `C` to start or stop, drag to take over | Tap the camera tour icon |
+| Landmark guidance | `G` on supported surface flights, steer to take over | Tap **地标导览** |
+| Find an exhibit | `/` to search, arrows to select, Enter to visit | Tap **查找** |
 | Pure viewing &amp; photo | `H` toggle HUD · `P` save PNG snapshot | Tap eye / camera icons |
 | Leave flight / put back | `Esc` or **放回** / **观星台** | Tap **返回** / **放回** / **观星台** |
 
@@ -260,8 +278,8 @@ Pocket Cosmos is a single continuous Three.js scene — not a stack of disconnec
 | :--- | :--- |
 | **Procedural celestial bodies** | Seeded terrain, custom GLSL shaders, materials, traits, and deterministic measurements |
 | **Discovery &amp; economy** | Weighted rolls, five grades, appraisals, stardust economy, and luck protection |
-| **Cinematic stage &amp; flight** | Camera timelines, particle reveals, glass-orb museum, and 28-archetype flight envelopes |
-| **Collection &amp; persistence** | Museum ring, 28-archetype / 63-trait codex, local saves, and portable JSON backups |
+| **Cinematic stage &amp; flight** | Camera timelines, particle reveals, glass-orb museum, and 34-archetype flight envelopes |
+| **Collection &amp; persistence** | Museum ring, 34-archetype / 88-trait codex, local saves, and portable JSON backups |
 | **Procedural audio** | Real-time Web Audio ambient music and interaction foley synthesized in-browser |
 
 Built with **TypeScript · Three.js · Vite · WebGL 2 · Web Audio**.
@@ -274,7 +292,7 @@ Deep-dive docs: [Architecture](docs/ARCHITECTURE.md) · [Visual Design](docs/DES
 
 ## ⚙️ Development
 
-Requires **Node.js 22.12+** and a WebGL 2-capable browser.
+Use **Node.js 24** (as in CI) and a WebGL 2-capable browser.
 
 ```bash
 git clone https://github.com/seiya058904/Pocket-Cosmos.git
@@ -287,6 +305,7 @@ Open the local address printed by Vite (the dev server also exposes `/lab.html` 
 
 ```bash
 npm run typecheck
+npx --no-install tsc --project tests/tsconfig.json --noEmit
 node --import ./scripts/register-ts.mjs --test "tests/*.test.ts"
 npm run build
 npm run preview

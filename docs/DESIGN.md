@@ -1,5 +1,7 @@
 # Pocket Cosmos — Design
 
+For the current catalogue, flight modes and art direction see [V5](V5.md). The brief below records the original design targets. The [game systems](GAME-SYSTEMS.md) document contains the measured economy.
+
 > 口袋宇宙 · a cabinet of tiny worlds. Open exploration pods, watch a world condense out of
 > stardust, appraise it, then seal it in a glass orb for your private museum or let it dissolve
 > back into stardust.

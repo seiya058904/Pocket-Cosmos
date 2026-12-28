@@ -13,7 +13,7 @@ import { StarView, blackbody } from '../star/StarView';
 import type { V3 } from './geodesic';
 import { BEAM_FRAG, BEAM_VERT, DRONE_LINE_VERT, DRONE_SPRITE_VERT, KIT_FRAG, KIT_VERT, LINE_FRAG, LINE_VERT, SPRITE_FRAG, SPRITE_VERT } from './glsl';
 import type { StructurePalette, StructureRender, TraitBeam, TraitEngine } from './params';
-import { KIT, emitterGeometry, nozzleGeometry, shipGeometry, stationGeometry } from './parts';
+import { KIT, emitterGeometry, nozzleGeometry, shipGeometry, stationGeometry, pylonGeometry } from './parts';
 
 export const DEG = Math.PI / 180;
 export const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -28,6 +28,7 @@ export const easeOutBack = (t: number) => {
 
 export interface SharedUniforms {
   uTime: { value: number };
+  uDetail: { value: number };
   uReveal: { value: number };
   uSunDir: { value: THREE.Vector3 };
   uSunColor: { value: THREE.Color };
@@ -67,6 +68,30 @@ const MATERIALS: Record<string, { f: [number, number, number, number]; g: [numbe
   // Circular-brushed platinum around a sunburst sapphire dial.
   'platinum-sapphire': { f: [1, 0.3, 1, 0], g: [0, 3, 0, 0] },
 };
+export function studioUniforms(opts: ViewOptions, palette: StructurePalette, starRGB: THREE.Color): SharedUniforms {
+  const c = (hex: string) => new THREE.Color(hex);
+  const material = Object.hasOwn(MATERIALS, palette.name) ? MATERIALS[palette.name] : DEFAULT_MATERIAL;
+  return {
+    uTime: { value: 0 },
+    uDetail: { value: opts.role === 'hero' && opts.quality !== 'low' ? 1 : 0 },
+    uReveal: { value: 1 },
+    uSunDir: { value: new THREE.Vector3(0.6, 0.3, 0.7).normalize() },
+    uSunColor: { value: new THREE.Color(1.0, 0.96, 0.9).multiplyScalar(2.0) },
+    uStarPos: { value: new THREE.Vector3() },
+    uStarColor: { value: starRGB.clone().lerp(new THREE.Color(1, 0.9, 0.75), 0.35) },
+    uStarPower: { value: 1 },
+    uScale: { value: 1 },
+    uPxH: { value: 1080 },
+    uFrame: { value: c(palette.frame).multiplyScalar(0.8) },
+    uPanel: { value: c(palette.panel) },
+    uSheen: { value: c(palette.sheen) },
+    uInner: { value: c(palette.inner) },
+    uGlow: { value: c(palette.glow) },
+    uMatF: { value: new THREE.Vector4(...material.f) },
+    uMatG: { value: new THREE.Vector4(...material.g) },
+  };
+}
+
 const DEFAULT_MATERIAL = { f: [1, 0.3, 0, 0] as [number, number, number, number], g: [0, 0, 0, 0] as [number, number, number, number] };
 
 /** Thin segment set: positions in the parent's frame, per segment (birth, duration, width mul, random). */
@@ -137,7 +162,7 @@ export abstract class StructureBase implements BodyView {
   private quadLine: THREE.BufferGeometry | null = null;
   private quadSprite: THREE.BufferGeometry | null = null;
 
-  constructor(render: StructureRender, opts: ViewOptions, palette: StructurePalette) {
+  constructor(render: Exclude<StructureRender, { kind: 'cylinder' }>, opts: ViewOptions, palette: StructurePalette) {
     this.hero = opts.role === 'hero';
     this.starScale = render.starScale;
     this.root.name = `Structure:${render.kind}`;
@@ -149,26 +174,7 @@ export abstract class StructureBase implements BodyView {
     this.star.setScale(render.starScale);
     this.frame.add(this.star.root);
     blackbody(starSpec.tempK, this.starRGB);
-    const c = (hex: string) => new THREE.Color(hex);
-    const material = Object.hasOwn(MATERIALS, palette.name) ? MATERIALS[palette.name] : DEFAULT_MATERIAL;
-    this.u = {
-      uTime: { value: 0 },
-      uReveal: { value: 1 },
-      uSunDir: { value: new THREE.Vector3(0.6, 0.3, 0.7).normalize() },
-      uSunColor: { value: new THREE.Color(1.0, 0.96, 0.9).multiplyScalar(2.0) },
-      uStarPos: { value: new THREE.Vector3() },
-      uStarColor: { value: this.starRGB.clone().lerp(new THREE.Color(1, 0.9, 0.75), 0.35) },
-      uStarPower: { value: 1 },
-      uScale: { value: 1 },
-      uPxH: { value: 1080 },
-      uFrame: { value: c(palette.frame).multiplyScalar(0.8) },
-      uPanel: { value: c(palette.panel) },
-      uSheen: { value: c(palette.sheen) },
-      uInner: { value: c(palette.inner) },
-      uGlow: { value: c(palette.glow) },
-      uMatF: { value: new THREE.Vector4(...material.f) },
-      uMatG: { value: new THREE.Vector4(...material.g) },
-    };
+    this.u = studioUniforms(opts,palette,this.starRGB);
     // Viewport height for screen-size-aware materials, read while the scene renders.
     this.pxProbe = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
     this.pxProbe.frustumCulled = false;
@@ -287,6 +293,57 @@ export abstract class StructureBase implements BodyView {
     });
     this.own(m);
     return m;
+  }
+
+  /** One draw for both retaining walls. Pylons extend after the deck has locked. */
+  protected pylons(r: Extract<StructureRender, { kind: 'ringworld' | 'alderson' }>, built?: Set<number>): void {
+    if (!this.hero) return;
+    const ring = r.kind === 'ringworld';
+    const segments = ring ? r.segments : r.ribs;
+    const per = ring ? 3 : Math.round(116 / segments);
+    const count = 2 * (built?.size ?? segments) * per;
+    const mat = this.kitMaterial({ uBuild: { value: 1 } });
+    mat.defines = { PYLON: 1 };
+    const g = this.keep(pylonGeometry());
+    const mesh = this.keep(new THREE.InstancedMesh(g, mat, count));
+    mesh.name = 'PressureWall';
+    mesh.frustumCulled = false;
+    this.spin.add(mesh);
+    const m = new THREE.Matrix4();
+    const rng = new RngClass(mixSeed(r.seed, 0x48a1));
+    const radial = new THREE.Vector3();
+    const tangent = new THREE.Vector3();
+    const axial = new THREE.Vector3();
+    let i = 0;
+    for (let k = 0; k < segments; k++) {
+      if (built && !built.has(k)) continue;
+      for (let j = 0; j < per; j++) {
+        const a = (k + (j + .5) / per) * Math.PI * 2 / segments;
+        const cs = Math.cos(a);
+        const sn = Math.sin(a);
+        const high = j === 0 || rng.chance(.16);
+        for (const side of [-1, 1]) {
+          tangent.set(-sn, 0, cs).multiplyScalar(high ? .042 : .023);
+          radial.set(cs, 0, sn);
+          const height = r.wallH * rng.range(.91,1.08) * (high ? 1.28 : .81);
+          if (ring) {
+            m.makeBasis(tangent, radial.multiplyScalar(-height), axial.set(0,-.036,0));
+            m.setPosition(r.radius * cs, side * (.5 * r.width - .008), r.radius * sn);
+          } else {
+            m.makeBasis(tangent, axial.set(0,side * height,0), radial.multiplyScalar(-side * .043));
+            const radius = r.radius - .041;
+            const floor = .5 * r.thickness + (r.tiers - 1) * .022;
+            m.setPosition(radius * cs, side * floor, radius * sn);
+          }
+          mesh.setMatrixAt(i++, m);
+        }
+      }
+    }
+    this.revealHooks.push(t => {
+      mesh.visible = t > .71;
+      mat.uniforms.uBuild.value = smooth(.71, .86, t);
+      mat.uniforms.uGlowAmt.value = smooth(.79, .93, t);
+    });
   }
 
   /** A camera-facing additive beam along +Y of `parent`'s frame. */
@@ -606,8 +663,9 @@ export abstract class StructureBase implements BodyView {
     this.u.uSunDir.value.copy(dir).normalize();
   }
 
-  setQuality(_level: QualityLevel): void {
-    // Detail is chosen per role at creation.
+  setQuality(level: QualityLevel): void {
+    this.u.uDetail.value = this.hero && level !== 'low' ? 1 : 0;
+    this.star.setQuality(level);
   }
 
   update(time: number, dt: number, camera: THREE.PerspectiveCamera): void {

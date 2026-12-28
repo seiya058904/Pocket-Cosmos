@@ -1,6 +1,6 @@
 import { emptyFeatures, type BodyFeatures } from '../../cosmos/features';
 import type { BodySpec } from '../../cosmos/spec';
-import type { BlackHoleParams, NebulaParams, ProtoDiscParams, ShatteredParams } from './params';
+import type { BlackHoleParams, CometParams, GalaxyParams, NebulaParams, ProtoDiscParams, ShatteredParams } from './params';
 
 /*
  * Appraisal features of anomalies, derived deterministically from the render parameters only
@@ -20,7 +20,34 @@ export function measureAnomaly(spec: BodySpec): BodyFeatures {
   else if (r.kind === 'shattered') measureShattered(r as ShatteredParams, spec.traits, f);
   else if (r.kind === 'nebula') measureNebula(r as NebulaParams, spec.traits, f);
   else if (r.kind === 'protodisc') measureProtoDisc(r as ProtoDiscParams, spec.traits, f);
+  else if (r.kind === 'galaxy') measureGalaxy(r as GalaxyParams, f);
+  else if (r.kind === 'comet') measureComet(r as CometParams, f);
   return f;
+}
+
+function measureGalaxy(p: GalaxyParams, f: BodyFeatures): void {
+  f.radiusKm = p.radiusLy * LY_KM;
+  // Stellar component only. A population dominated by low-mass stars.
+  f.massEarths = p.stars * .46 * SUN_EARTHS;
+  f.luminosity = p.stars * (.21 + .34 * p.activity);
+  f.gasReserve = clamp01(.37 * p.dust + .33 * p.activity);
+  f.exotic = clamp01(.63 + .16 * p.activity + (p.variant === 'tidal' ? .14 : 0));
+  f.extra = { stars: p.stars, radiusLy: p.radiusLy, arms: p.variant === 'cartwheel' ? 0 : p.arms };
+}
+
+function measureComet(p: CometParams, f: BodyFeatures): void {
+  f.radiusKm = p.radiusKm;
+  const kg = (4 * Math.PI / 3) * (1000 * p.radiusKm) ** 3 * p.density;
+  f.massEarths = kg / 5.9722e24;
+  f.temperatureK = p.tempK;
+  f.iceFraction = p.ice;
+  f.landFraction = 1 - p.ice;
+  f.relief = clamp01(.51 + p.waist * .66);
+  f.craters = clamp01(p.pits.length / 32);
+  const jets = p.pits.filter(pit => pit.jet > 0).length;
+  f.gasReserve = clamp01(.15 + p.ice * .8 + jets * .029);
+  f.exotic = clamp01(.32 + p.waist * .44 + .06 * p.fragments.length + .022 * jets);
+  f.extra = { fragments: p.fragments.length, pits: p.pits.length, jets, massKg: Math.round(kg) };
 }
 
 function measureBlackHole(p: BlackHoleParams, traits: readonly string[], f: BodyFeatures): void {

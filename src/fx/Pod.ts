@@ -2,10 +2,11 @@
  * The exploration pod (探索舱): a lotus-bud capsule of hinged shell petals around a luminous core,
  * with a cap, a calyx foot and a halo. Four tiers differ in silhouette, materials and inlay.
  *
- * Everything you see is a pure function of (tier, time, charge, open, depart, grade hint), so a
+ * Everything you see is a pure function of (tier, time, turn, charge, open, depart, grade hint), so a
  * sequence can scrub any of them forwards or backwards. All geometry is procedural.
  */
 import * as THREE from 'three';
+import { Astrolabe } from './Astrolabe';
 import { easeInCubic, easeInOutSine, easeOutBack, easeOutCubic, gradeAccent, saturate, smoothstep } from './palette';
 
 export type PodTier = 0 | 1 | 2 | 3;
@@ -58,22 +59,22 @@ interface TierStyle {
 }
 
 const TIERS: readonly TierStyle[] = [
-  // 0 近域 — pearl-white ceramic, soft blue seams, a single silver ring.
+  // 0 近域 — pearl, blue cloisonné, a single gilt ring.
   {
     shell: { count: 6, y0: -0.44, y1: 0.6, radius: 0.35, base: 0.11, belly: 0.84, fullness: 0.95, lobe: 0.08, thickness: 0.03, gap: 0.0042, segU: 16, segV: 44, edgeSeg: 6 },
     faceted: false,
     openAngle: 1.32,
     innerOpen: 0.62,
     shellMat: {
-      color: '#dcd5c8', roughness: 0.38, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06,
+      color: '#ccd4e2', roughness: 0.32, metalness: 0.17, clearcoat: 0.86, clearcoatRoughness: 0.12,
       sheen: 0.55, sheenColor: '#9fb8f0', sheenRoughness: 0.35,
       iridescence: 0.35, iridescenceIOR: 1.32, iridescenceThicknessRange: [180, 420], specularIntensity: 0.75,
     },
     corollaMat: { color: '#eef3ff', roughness: 0.55, metalness: 0, sheen: 0.5, sheenColor: '#c4d6ff' },
-    trimMat: { color: '#e4e7ee', roughness: 0.2, metalness: 1, clearcoat: 0.4, clearcoatRoughness: 0.1 },
-    seam: '#8fbfff',
+    trimMat: { color: '#efbc6c', roughness: 0.29, metalness: 0.91, clearcoat: 0.4, clearcoatRoughness: 0.1 },
+    seam: '#5fcfff',
     core: '#cfe2ff',
-    inlay: '#bcc6d4',
+    inlay: '#db9d53',
     inlayMetal: 0.7,
     inlayRough: 0.28,
     seamGlow: 2.2,
@@ -90,14 +91,14 @@ const TIERS: readonly TierStyle[] = [
     openAngle: 1.28,
     innerOpen: 0.6,
     shellMat: {
-      color: '#6a717c', roughness: 0.3, metalness: 1, clearcoat: 0.6, clearcoatRoughness: 0.14,
+      color: '#425c6d', roughness: 0.38, metalness: 0.87, clearcoat: 0.6, clearcoatRoughness: 0.14,
       iridescence: 0.4, iridescenceIOR: 1.7, iridescenceThicknessRange: [320, 520],
     },
     corollaMat: { color: '#d8fff8', roughness: 0.5, metalness: 0, sheen: 0.4, sheenColor: '#8ff8ea' },
     trimMat: { color: '#454b55', roughness: 0.24, metalness: 1, clearcoat: 0.5, clearcoatRoughness: 0.12 },
     seam: '#3cefd9',
     core: '#a8fff2',
-    inlay: '#23282f',
+    inlay: '#79acb6',
     inlayMetal: 0.4,
     inlayRough: 0.5,
     seamGlow: 1.7,
@@ -135,15 +136,15 @@ const TIERS: readonly TierStyle[] = [
     openAngle: 1.3,
     innerOpen: 0.6,
     shellMat: {
-      color: '#7c8499', roughness: 0.08, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.02,
-      iridescence: 1, iridescenceIOR: 2.1, iridescenceThicknessRange: [300, 1100], specularIntensity: 1,
+      color: '#444173', roughness: 0.25, metalness: 0.34, clearcoat: 0.66, clearcoatRoughness: 0.13,
+      iridescence: 0.85, iridescenceIOR: 2.1, iridescenceThicknessRange: [300, 1100], specularIntensity: 0.68,
     },
     corollaMat: { color: '#f4f0ff', roughness: 0.3, metalness: 0, iridescence: 0.8, iridescenceIOR: 1.8 },
     trimMat: { color: '#1b1c24', roughness: 0.14, metalness: 0.7, clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0.6, iridescenceIOR: 1.8 },
     seam: '#e6dcff',
     core: '#c8b2ff',
-    inlay: '#ffffff',
-    inlayMetal: 0,
+    inlay: '#ada6ff',
+    inlayMetal: 0.62,
     inlayRough: 0.1,
     seamGlow: 2.2,
     corollaGlow: 0.7,
@@ -250,17 +251,36 @@ vec3 fxGlowColor = uSeamColor;
   float fxDMid = (fxU - 0.5) * vFxWidth;
   float fxAlong = smoothstep(0.03, 0.09, fxV) * (1.0 - smoothstep(0.83, 0.92, fxV));
   float fxL = fxV * 1.1;
+  vec2 fxP = vec2(fxDMid, fxL - 0.435);
+  vec2 fxA = abs(fxP);
+  // Curved bezels around a deep enamel pool. Each tier has its own cut.
+  float fxRound = length(fxP);
+  float fxBezel;
   #if FX_TIER == 0
-    float fxBorder = fxLine(fxDEdge - 0.026, 0.0021) * fxOuter * fxAlong;
-    fxInlay = fxBorder;
-    fxGlow = fxBorder * 0.45 + fxEdge;
+    fxBezel = length(fxP * vec2(1., 0.72)) + 0.28 * fxA.x - 0.082;
+    float fxBorder = fxLine(fxDEdge - 0.02, 0.0058) * fxAlong;
+    float fxFlute = fxLine(fxDEdge - 0.037, 0.0018) * fxAlong;
+    float fxStem = fxLine(fxDMid, 0.003) * fxAlong;
+    float fxCrown = fxLine(fxA.x + fxA.y * 0.425 - 0.084, 0.003);
+    float fxThroat = fxLine(fxA.x + abs(fxA.y - 0.232) * 0.51, 0.014);
+    float fxFlank = 1. - smoothstep(0.005, 0.019, fxDEdge);
+    float fxFoot = 1. - smoothstep(0., 0.012, fxV + fxA.x * 0.62 - 0.116);
+    float fxTop = smoothstep(0.743, 0.757, fxV - fxA.x);
+    vec3 fxInk = vec3(0.009, 0.046, 0.111);
+    float fxFade = 0.35 + 0.65 * smoothstep(0.02, 0.53, fxV);
+    diffuseColor.rgb = mix(diffuseColor.rgb * fxFade, fxInk,
+        fxOuter * max(max(fxFoot, fxTop), fxFlank * 0.91));
+    fxInlay = max(max(fxBorder, fxFlute), max(fxStem, max(fxCrown, fxThroat))) * fxOuter;
+    fxGlow = fxEdge * 0.92 + fxOuter * (fxThroat * 0.48 + fxFlank * 0.08);
   #elif FX_TIER == 1
+    fxBezel = max(fxA.x, dot(fxA, vec2(0.5, 0.53))) - 0.064;
     float fxBorder = fxLine(fxDEdge - 0.021, 0.0017) * fxOuter * fxAlong;
     float fxSpine = fxLine(fxDMid, 0.0015) * fxOuter * smoothstep(0.12, 0.22, fxV) * (1.0 - smoothstep(0.66, 0.8, fxV));
     float fxTick = fxLineAA((fract(fxL / 0.042) - 0.5) * 0.042, 0.0011, fwidth(fxL)) * step(0.006, fxDEdge) * step(fxDEdge, 0.016) * fxOuter * fxAlong;
     fxInlay = max(fxBorder, max(fxSpine, fxTick));
     fxGlow = fxBorder * 0.35 + fxSpine * 0.5 + fxTick * 0.22 + fxEdge * 0.8;
   #elif FX_TIER == 2
+    fxBezel = fxA.x + fxA.y * 0.43 - 0.066;
     float fxBorder = fxLine(fxDEdge - 0.027, 0.0036) * fxOuter * fxAlong;
     float fxInner = fxLine(fxDEdge - 0.039, 0.0013) * fxOuter * fxAlong;
     float fxVineMask = smoothstep(0.14, 0.24, fxV) * (1.0 - smoothstep(0.7, 0.82, fxV));
@@ -272,12 +292,30 @@ vec3 fxGlowColor = uSeamColor;
     fxInlay = max(fxBorder, max(fxVine, fxFleck * 0.85));
     fxGlow = fxInner * 1.2 + fxEdge;
   #else
+    fxBezel = max(fxA.x * 0.85 + fxA.y * 0.28, fxA.y * 0.51) - 0.061;
     float fxBorder = fxLine(fxDEdge - 0.022, 0.0015) * fxOuter * fxAlong;
     float fxSpine = fxLine(fxDMid, 0.0013) * fxOuter * fxAlong;
     fxGlow = (fxBorder + fxSpine) * 0.8 + fxEdge;
     fxGlowColor = uSeamColor * (0.45 + 0.75 * fxHue(fxV * 0.9 + fxU * 0.35 + uTime * 0.04));
   #endif
+  float fxCut = (1. - smoothstep(-0.005, 0.001, fxBezel)) * fxOuter;
+  float fxBraid = max(fxLine(fxBezel, 0.0052), fxLine(fxBezel - 0.012, 0.0015));
+  float fxPulse = 0.5 + 0.5 * sin(1.75 * uTime - fxL * 13.);
+  float fxPhase = uTime * 0.44;
+  vec2 fxOrbit = mat2(cos(fxPhase), sin(fxPhase), -sin(fxPhase), cos(fxPhase)) * fxP;
+  float fxOrbitD = length(fxOrbit * vec2(1.,2.4));
+  float fxMoon = length(fxOrbit - vec2(0.045,0.));
+  float fxStarD = sqrt(fxA.x) + sqrt(fxA.y * 0.54);
+  float fxStar = 1. - smoothstep(0.16, 0.207, fxStarD);
+  float fxGem = exp(-60. * fxRound);
+  float fxWire = fxLine(fxOrbitD - 0.045, 0.0026) * 0.65 + fxLine(fxMoon, 0.0064);
+  vec3 fxGlass = vec3(0.004, 0.012, 0.04) + uSeamColor * (0.013 + 0.25 * fxGem);
+  diffuseColor.rgb = mix(diffuseColor.rgb, fxGlass, fxCut);
+  fxInlay = clamp(max(fxInlay * (1. - fxCut), fxOuter * fxBraid), 0., 1.);
   diffuseColor.rgb = mix(diffuseColor.rgb, uInlayColor, fxInlay);
+  fxGlow = mix(fxGlow * (0.86 + 0.26 * fxPulse),
+     0.72 * fxWire + fxStar * (1.5 + fxPulse) + 0.38 * fxGem, fxCut);
+  fxGlow += fxLine(fxBezel + 0.010, 0.0017) * fxOuter * 0.24;
 #elif FX_PATTERN == 2
   float fxEdgeC = 1.0 - smoothstep(0.0, 0.8, abs(vFxFace));
   fxGlow = (0.3 + 0.7 * (1.0 - smoothstep(0.0, 0.9, vFxUv.y))) * (0.55 + 0.45 * fxEdgeC);
@@ -288,8 +326,8 @@ vec3 fxGlowColor = uSeamColor;
 
 const POD_FRAG_PBR = /* glsl */ `
 #if FX_PATTERN == 1
-  metalnessFactor = mix(metalnessFactor, uInlayMetal, fxInlay);
-  roughnessFactor = mix(roughnessFactor, uInlayRough, fxInlay);
+  metalnessFactor = mix(mix(metalnessFactor, 0.40, fxCut), uInlayMetal, fxInlay);
+  roughnessFactor = mix(mix(roughnessFactor, 0.21, fxCut), uInlayRough, fxInlay);
 #endif
 `;
 
@@ -300,6 +338,10 @@ const POD_FRAG_EMISSIVE = /* glsl */ `
   totalEmissiveRadiance += uSeamColor * uSeamGlow * 1.5;
 #else
   totalEmissiveRadiance += fxGlowColor * uSeamGlow * fxGlow;
+  #if FX_PATTERN == 1
+    // Catch the bevel where the key light misses the recessed metal.
+    totalEmissiveRadiance += uInlayColor * fxInlay * (0.10 + 0.19 * fxPulse);
+  #endif
 #endif
 {
   // Light from the core on surfaces that face it (the inside of the petals once they open).
@@ -360,7 +402,8 @@ void main() {
   float d = length(vUv);
   if (d >= 1.0) discard;
   float g = exp(-d * d * 14.0) * 0.8 + exp(-d * 5.0) * 0.22;
-  float ring = exp(-pow((d - 0.2) / 0.05, 2.0)) * 0.7 + exp(-d * 4.0) * 0.12;
+  float ringD = (d - 0.2) / 0.05;
+  float ring = exp(-ringD * ringD) * 0.7 + exp(-d * 4.0) * 0.12;
   g = mix(g, ring, uDark);
   gl_FragColor = vec4(uColor * g * uIntensity * (1.0 - d * d), 1.0);
 }
@@ -528,7 +571,6 @@ interface Hinged {
   index: number;
 }
 
-const _m4 = new THREE.Matrix4();
 const _c1 = new THREE.Color();
 const _c2 = new THREE.Color();
 
@@ -546,6 +588,8 @@ class PodVisual {
   tier: PodTier;
   private readonly float = new THREE.Group();
   private readonly spin = new THREE.Group();
+  private readonly astrolabe: Astrolabe;
+  private matrixFrame = -1;
   private readonly quality: 'low' | 'medium' | 'high';
   private style!: TierStyle;
   private outer: Hinged[] = [];
@@ -591,13 +635,14 @@ class PodVisual {
     this.group.name = 'Pod';
     this.group.add(this.float);
     this.float.add(this.spin);
+    this.astrolabe = new Astrolabe(this.float, this.uniforms.uSeamColor.value, this.quality === 'low' ? 92 : 236);
     this.build();
     this.apply();
   }
 
   /** Approximate radius of the closed pod incl. halo, in pod units (for framing). */
   get extent(): number {
-    return 0.75;
+    return 1.04;
   }
 
   /** World position of the core (the stardust origin). */
@@ -607,37 +652,34 @@ class PodVisual {
   }
 
   /** Idle life: float, slow spin, breathing seams. `time` in seconds. */
-  update(time: number, _dt = 0): void {
+  update(time: number, turn = 0): void {
     this.time = time;
-    this.apply();
+    this.apply(turn);
   }
 
   /** 0..1 anticipation: seams brighten, the shell trembles and the petals strain. */
   setCharge(t: number): void {
     this.charge = saturate(t);
-    this.apply();
   }
 
   /** 0..1 the petals unlock and bloom open with a staggered overshoot; the core grows. */
   setOpen(t: number): void {
     this.openT = saturate(t);
-    this.apply();
   }
 
   /** 0..1 after releasing the dust the pod folds, sinks and dissolves into light. */
   setDepart(t: number): void {
     this.departT = saturate(t);
-    this.apply();
   }
 
   /** Tint the core and seam light towards a grade accent (0..4); strength 0..1. */
   setGradeHint(grade: number, strength: number): void {
     this.hintGrade = Math.max(0, Math.min(4, Math.round(grade)));
     this.hintStrength = saturate(strength);
-    this.apply();
   }
 
   dispose(): void {
+    this.astrolabe.dispose();
     this.clear();
     this.group.removeFromParent();
   }
@@ -660,7 +702,7 @@ class PodVisual {
     return g;
   }
 
-  private physical(params: THREE.MeshPhysicalMaterialParameters, pattern: number, key: string): THREE.MeshPhysicalMaterial {
+  private physical(params: THREE.MeshPhysicalMaterialParameters, pattern: number): THREE.MeshPhysicalMaterial {
     const p = { ...params };
     if (this.quality === 'low') {
       delete p.sheen;
@@ -669,7 +711,7 @@ class PodVisual {
     }
     const m = new THREE.MeshPhysicalMaterial(p);
     if (this.style.faceted && pattern === PATTERN.shell) m.flatShading = true;
-    m.defines = { ...(m.defines ?? {}), FX_PATTERN: pattern, FX_TIER: this.tier };
+    m.defines = { ...(m.defines ?? {}), FX_PATTERN: pattern, FX_TIER: pattern === PATTERN.shell ? this.tier : 0 };
     const u = this.uniforms;
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, u);
@@ -683,8 +725,9 @@ class PodVisual {
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${POD_FRAG_PBR}`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${POD_FRAG_EMISSIVE}`);
     };
-    const cacheKey = `pocket-pod-${key}-${this.tier}-${pattern}-${this.quality}`;
-    m.customProgramCacheKey = () => cacheKey;
+    // THREE already includes the tier define and all enabled physical lobes.
+    // Identical jewels and trim on other tiers share the linked program.
+    m.customProgramCacheKey = () => 'pocket-pod';
     this.materials.push(m);
     return m;
   }
@@ -697,7 +740,9 @@ class PodVisual {
     return m;
   }
 
-  private readonly syncPodMatrix = () => {
+  private readonly syncPodMatrix = (renderer: THREE.WebGLRenderer) => {
+    if (this.matrixFrame === renderer.info.render.frame) return;
+    this.matrixFrame = renderer.info.render.frame;
     this.uniforms.uPodInv.value.copy(this.spin.matrixWorld).invert();
   };
 
@@ -713,10 +758,10 @@ class PodVisual {
     u.uInlayRough.value = st.inlayRough;
     u.uDissolveRange.value.set(sh.y0 - 0.22, sh.y1 + 0.2);
 
-    const shellMat = this.physical(st.shellMat, PATTERN.shell, 'shell');
-    const corollaMat = this.physical(st.corollaMat, PATTERN.corolla, 'corolla');
-    const trimMat = this.physical(st.trimMat, PATTERN.trim, 'trim');
-    const jewelMat = this.physical({ color: '#ffffff', roughness: 0.2, metalness: 0, clearcoat: 1 }, PATTERN.jewel, 'jewel');
+    const shellMat = this.physical(st.shellMat, PATTERN.shell);
+    const corollaMat = this.physical(st.corollaMat, PATTERN.corolla);
+    const trimMat = this.physical(st.trimMat, PATTERN.trim);
+    const jewelMat = this.physical({ color: '#ffffff', roughness: 0.2, metalness: 0, clearcoat: 1 }, PATTERN.jewel);
 
     // --- outer shell petals
     const shellGeo = this.track(
@@ -840,12 +885,22 @@ class PodVisual {
     // --- halo
     this.halo = new THREE.Group();
     this.spin.add(this.halo);
-    const hr = 0.56;
+    const hr = 0.584;
     switch (st.halo) {
       case 'ring': {
-        const ring = this.mesh(new THREE.TorusGeometry(hr, 0.0032, 6, 180), trimMat, this.halo);
-        ring.rotation.x = Math.PI / 2 + 0.32;
-        this.haloParts.push(ring);
+        // Spin the stones in the ring's plane. Tilting the torus itself around
+        // its local Y axis would flip it through the capsule every half-turn.
+        const orbit = new THREE.Group();
+        orbit.rotation.x = 0.40;
+        this.halo.add(orbit);
+        const ring = this.mesh(new THREE.TorusGeometry(hr, 0.0045, 8, 180), trimMat, orbit);
+        ring.rotation.x = Math.PI / 2;
+        for (const sign of [-1, 1]) {
+          const bead = this.mesh(new THREE.OctahedronGeometry(0.017), jewelMat, orbit);
+          bead.scale.set(1.15, 1.75, 1.15);
+          bead.position.x = sign * hr;
+        }
+        this.haloParts.push(orbit);
         break;
       }
       case 'beads': {
@@ -918,7 +973,7 @@ class PodVisual {
   }
 
   /** Every visible property from the current parameters (pure). */
-  private apply(): void {
+  private apply(turn = 0): void {
     const st = this.style;
     const t = this.time;
     const charge = this.charge;
@@ -942,7 +997,7 @@ class PodVisual {
     );
     this.float.rotation.set(0.035 * Math.sin(t * 0.6), 0, 0.028 * Math.sin(t * 0.7 + 1.0));
     this.float.scale.setScalar(1 - 0.32 * smoothstep(0.2, 1, depart));
-    this.spin.rotation.y = t * 0.12;
+    this.spin.rotation.y = turn + t * 0.112 + (this.tier === 0 ? 0.30 : 0.0);
 
     // Petals: a staggered wave around the bud with a small overshoot; they fold again on depart.
     const n = st.shell.count;
@@ -970,11 +1025,12 @@ class PodVisual {
     this.cap.visible = capS > 0.002;
 
     // Halo widens as the bloom opens, folds away on depart.
-    this.halo.rotation.y = t * 0.22;
+    this.halo.rotation.y = t * 0.14 + 0.66 - turn * 0.78;
+    this.halo.rotation.z = 0.12 * Math.sin(t * 0.43);
     const haloS = (1 + 0.28 * openedCore) * (1 - 0.45 * fold);
     this.halo.scale.setScalar(haloS);
     this.haloParts.forEach((h, i) => {
-      h.rotation.y = (i % 2 === 0 ? 1 : -1) * t * 0.15;
+      h.rotation.y = (i % 2 === 0 ? 1 : -1) * (t * 0.42 + charge * 1.84);
     });
 
     // Colours: tier light pulled towards the grade accent (孤品 shimmers through the spectrum).
@@ -1008,8 +1064,7 @@ class PodVisual {
     gu.uSize.value = 0.5 + 0.15 * charged + 0.45 * openedCore;
 
     this.group.visible = depart < 0.999;
-    this.spin.updateWorldMatrix(true, false);
-    u.uPodInv.value.copy(_m4.copy(this.spin.matrixWorld).invert());
+    this.astrolabe.update(t, charged, open, depart);
   }
 }
 
@@ -1028,6 +1083,7 @@ export class Pod {
   private swap = 1;
   private swapDir = 1;
   private entryScale = 1;
+  private turn = 0;
 
   constructor(tier: PodTier = 0, opts: PodOptions = {}) {
     this.tiers = ([0, 1, 2, 3] as const).map((value) => new PodVisual(value, opts));
@@ -1058,11 +1114,12 @@ export class Pod {
     this.active.setOpen(this.open);
     this.active.setDepart(this.depart);
     this.active.setGradeHint(this.grade, this.strength);
-    this.active.update(this.time);
+    this.active.update(this.time, this.turn);
   }
 
-  update(time: number, dt = 0): void {
+  update(time: number, dt = 0, turn = 0): void {
     this.time = time;
+    this.turn = turn;
     if (this.swap < 1) {
       this.swap = Math.min(1, this.swap + dt / 0.26);
       const k = easeOutCubic(this.swap);
@@ -1070,7 +1127,7 @@ export class Pod {
       this.active.group.position.x = this.swapDir * 0.28 * (1 - k);
       this.active.group.rotation.y = this.swapDir * 0.34 * (1 - k);
     }
-    this.active.update(time, dt);
+    this.active.update(time, turn);
   }
 
   setCharge(t: number): void { this.charge = t; this.active.setCharge(t); }

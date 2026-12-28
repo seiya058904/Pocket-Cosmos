@@ -3,10 +3,13 @@
  * polar aurora, the escaping-atmosphere tail of hot Jupiters and a soft birth glow.
  * Everything is written in object space so bodies render correctly at any scale and position.
  */
-import { NOISE_GLSL } from '../../render/shaders/noise';
+import { RING_OPTICS_GLSL } from '../../render/shaders/ringOptics';
+import { CONDENSATE_GLSL } from './condensate';
+import { NOISE_GLSL, VOLUME_NOISE_GLSL } from '../../render/shaders/noise';
 
 export const MAX_STORMS = 8;
-export const MAX_MOONS = 4;
+// moonCount generates up to five distinct orbits.
+export const MAX_MOONS = 5;
 
 export const PLANET_VERT = /* glsl */ `
 uniform float uRadius;
@@ -23,7 +26,7 @@ void main() {
 `;
 
 export const PLANET_FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 #define PI 3.14159265359
 uniform float uTime;
 uniform vec3 uSunDir;
@@ -31,6 +34,7 @@ uniform vec3 uSunColor;
 uniform vec3 uCenter;
 uniform float uScale;
 uniform sampler2D uBandTex;
+uniform mat3 uToLocal;
 uniform sampler2D uWindTex;
 uniform float uWind;
 uniform float uPeriod;
@@ -51,6 +55,10 @@ uniform vec4 uStorms[${MAX_STORMS}];
 uniform vec4 uStormB[${MAX_STORMS}];
 uniform vec3 uStormCol[${MAX_STORMS}];
 uniform int uStormCount;
+#ifdef TEMPEST
+uniform int uOrganised;
+uniform vec4 uBursts[8];
+#endif
 uniform float uFestoon;
 uniform float uFestoonLat;
 uniform float uFestoonShift;
@@ -61,6 +69,8 @@ uniform float uHex;
 uniform float uHexRot;
 uniform vec3 uHexCol;
 uniform float uLightning;
+uniform float uOvals;
+uniform vec3 uAuroraTint;
 uniform vec3 uLightningCol;
 uniform float uThermal;
 uniform vec3 uNightGlow;
@@ -107,6 +117,7 @@ float lonOf(vec3 p) {
   return atan(p.z, abs(p.x) + abs(p.z) > 1e-7 ? p.x : 1.0);
 }
 
+${CONDENSATE_GLSL}
 vec3 hash31(float n) {
   return fract(sin(vec3(n, n + 1.7, n + 3.1)) * vec3(43758.5453, 22578.1459, 19642.349));
 }
@@ -139,15 +150,16 @@ vec3 swirl(vec3 p, vec4 st, vec4 sb, float spin) {
 // lo: the two coarsest octaves alone (a smooth cloud-height field for the relief).
 float flowNoise(vec3 q, vec3 off, float fp, out float lo) {
   vec3 s = q * vec3(1.0, uStretch, 1.0) * uNoiseScale + off;
-  vec3 w = vec3(snoise(s * 0.5), snoise(s * 0.5 + vec3(17.1, 3.3, -9.2)), snoise(s * 0.5 + vec3(-5.4, 11.8, 2.1)));
+  vec3 w = (textureLod(uWeatherNoise, s * 0.096, 0.).rgb - 0.5) * 2.16;
+  w += (textureLod(uWeatherNoise, s.zxy * 0.137, 0.).gbr - 0.5) * 1.21;
   s += w * uWarp;
   float sum = 0.0;
   lo = 0.0;
   float amp = 0.5;
   float freq = uNoiseScale * sqrt(uStretch) * fp;
-  // The compressed ice bands need the true footprint after latitude stretch and wind warping.
-  // The isotropic estimate misses the high frequencies at an oblique limb.
-  if (uPolarCap > 0.0) freq = max(freq, length(fwidth(s)));
+  // Bound the actual sampling footprint, including differential advection.
+  // A continuously shrinking detail weight avoids a hard LOD ring.
+  freq = max(freq, length(fwidth(s)) * mix(0.58, 1., min(1., uPolarCap)));
   for (int i = 0; i < OCTAVES; i++) {
     // Higher octaves have exactly zero weight beyond the cutoff.
     if (freq >= 0.6) {
@@ -203,9 +215,18 @@ float lightning(vec3 p) {
   vec2 d = (f - c) * vec2(1.0, 0.9);
   float period = 1.4 + 4.0 * hash12(cell + 1.3);
   float age = mod(uTime + h * 97.0, period);
-  float flash = exp(-age * 7.0) * (0.55 + 0.45 * step(0.5, fract(age * 17.0))) + 0.7 * exp(-abs(age - 0.24) * 22.0);
+  if (age > 0.76) return 0.;
+  float flash = smoothstep(0.,0.039,age) * exp(-age * 6.) +
+    0.62 * exp(-abs(age - 0.235) * 21.);
   float r2 = dot(d, d);
-  return flash * (exp(-r2 * 40.0) * 0.9 + exp(-r2 * 500.0) * 2.5);
+  if (r2 > 0.17) return 0.;
+  // Diffuse charge illuminates clouds around a short branching leader.
+  vec3 arcs = textureLod(uWeatherNoise, vec3(d * 1.49, h * 6.5), 0.).rgb - 0.5;
+  float bolt = abs(d.y - d.x * (h * 3.7 - 0.55) + arcs.g * 0.28 + arcs.r * 0.097);
+  float fork = abs(d.y + d.x * 0.75 - arcs.b * 0.28);
+  float line = 1. - smoothstep(0., 0.013, min(bolt, fork + max(0., -d.x)));
+  float cloud = max(0., 0.74 + arcs.r + arcs.b);
+  return flash * (exp(-r2 * 39.) * cloud + exp(-r2 * 197.) * 1.3 + line * exp(-r2 * 88.) * 2.);
 }
 
 void main() {
@@ -216,7 +237,8 @@ void main() {
   float mu = clamp(dot(N, V), 0.0, 1.0);
 
   // Vortices wind the bands around them (they spin up during the birth).
-  vec3 pt = p;
+  float satellites;
+  vec3 pt = polarRolls(p, satellites);
   for (int i = 0; i < ${MAX_STORMS}; i++) {
     if (i >= uStormCount) break;
     pt = swirl(pt, uStorms[i], uStormB[i], uStormSpin * sign(uStormB[i].y));
@@ -292,7 +314,11 @@ void main() {
     fineWisp = snoise(pt * vec3(11.0, 26.0 * max(1.0, uStretch * 0.45), 11.0) + vec3(n * 2.2, 0.0, uTime * 0.025) + uSeedOff)
       * uDetailBoost * (1.0 - iceLimb) * (1.0 - smoothstep(0.015, 0.055, fp));
   }
-  vec3 albedo = band.rgb * (1.0 + uDetail * (n * 0.26 + fineWisp * 0.12) * uBandAmt);
+  vec3 fibre = filaments(p, pt, nLo, fp, shear);
+  float silk = 1. - min(1., 0.69 * uPolarCap);
+  float mottle = (n * 0.39 + fineWisp * 0.17) * uBandAmt + 0.64 * satellites;
+  vec3 albedo = band.rgb * (1.0 + uDetail * mottle);
+  albedo = mix(albedo, vec3(0.92,0.72,0.52), max(0., satellites) * 0.22);
 
   // Fold condensate along shear boundaries. Both the curl and its fine striae
   // ride the advected deck, with no longitude seam or independent noise clock.
@@ -343,6 +369,10 @@ void main() {
     hgt += (cap * 0.26 + collar * 0.36) * uPolarCap;
   }
 
+  float eyewall = 0.;
+#ifdef TEMPEST
+  vec3 ion = vec3(0.);
+#endif
   // Storm cores, collars and companion clouds.
   for (int i = 0; i < ${MAX_STORMS}; i++) {
     if (i >= uStormCount) break;
@@ -357,7 +387,7 @@ void main() {
     if (r > 2.2) continue;
     float a = sb.w * uStormAmt;
     vec3 sc = uStormCol[i];
-    float rr = r + n * 0.12;
+    float rr = r + n * 0.089 + fibre.x * 0.026;
     if (sb.z > 1.5) {
       float core = 1.0 - smoothstep(0.45, 1.0, rr);
       albedo = mix(albedo, sc * (0.85 + 0.3 * n), core * a * 0.9);
@@ -389,21 +419,57 @@ void main() {
     if (resolved > 0.0 && r < 1.65 && r > 0.001) {
       float major = step(0.5, sb.z);
       float spin = sign(sb.y);
-      float phase = atan(uv.y, uv.x) * (2.0 + major)
-        + spin * (log(1.0 + r * r * 5.0) * (3.8 + abs(sb.y)) - uTime * 0.65)
-        + n * 1.7;
+      float az = atan(uv.y, uv.x);
+      float phase = az * (2.0 + major)
+        + spin * (log(1.0 + r * r * 5.0) * (4.9 + abs(sb.y)) - uTime * 0.65)
+        + n * 1.8 + fibre.x * 0.94;
       float envelope = a * resolved * (1.0 - smoothstep(0.8, 1.65, r));
-      float arms = smoothstep(0.12, 0.9, sin(phase) + nLo * 0.45)
+      float arms = smoothstep(-0.08, 0.84, sin(phase) + nLo * 0.55 + 0.65 * fibre.x)
         * smoothstep(0.14, 0.42, r);
-      float eye = 1.0 - smoothstep(0.09, 0.29, rr);
-      float wall = 1.0 - smoothstep(0.015, 0.145, abs(rr - 0.32));
-      float ridge = (arms * 0.65 + wall * 0.7) * envelope;
-      albedo *= 1.0 - envelope * (0.14 + eye * 0.56) * (0.4 + 0.6 * major);
-      albedo = mix(albedo, mix(sc, vec3(1.0, 0.94, 0.83), 0.62), ridge * (0.25 + 0.24 * major));
-      hgt += ridge * 0.68 - eye * envelope * 0.86;
+      float eddies = sin(phase * 2. + sin(az * 5. - spin * uTime * 0.43) + fibre.x * 2.5);
+      float eyeDist = r + (0.049 * n + fibre.x * 0.02) * min(1., r * 4.);
+      float eye = 1.0 - smoothstep(0.105, 0.275, eyeDist);
+      float wall = 1.0 - smoothstep(0.002, 0.15, abs(eyeDist - 0.32));
+      float ridge = (arms * (0.71 + 0.19 * eddies) + wall * (0.62 + 0.24 * eddies)) * envelope;
+      eyewall += (0.81 * ridge + wall * 0.55 - eye * 0.92) * major * envelope;
+      // The eye is a depression, with a sun-facing inner lip.
+      vec3 light = uToLocal * uSunDir;
+      float innerLight = dot(light, -(e * uv.x + nn * uv.y) / r);
+      albedo *= 1.0 - envelope * (0.21 + eye * 0.56 - wall * 0.32 * innerLight) * (0.4 + 0.6 * major);
+      vec3 curl = mix(sc, mix(vec3(1.,0.84,0.62), vec3(0.76,0.92,1.), step(1.5,sb.z)), 0.68);
+      albedo = mix(albedo, curl, ridge * (0.24 + 0.38 * major));
+      hgt += ridge * 0.92 - eye * envelope * 1.15;
+#ifdef TEMPEST
+      if (i < uOrganised) {
+        // A deep, calm eye surrounded by giant overturning cells. Lit
+        // edges follow the same spiral frame as the sheared cloud field.
+        float angle = phase*2. + fibre.y*1.3 + nLo*3.1;
+        float floc = smoothstep(-.32,.63,sin(angle) + .35*eddies);
+        float gap = smoothstep(.068,.16,eyeDist);
+        float tower = smoothstep(.26,.67,ridge+.36*fibre.x);
+        float dust = smoothstep(.26,.59,-n+.3*floc);
+        float plume = (.44*floc+.81*tower+.15*dust)*envelope*gap;
+        vec3 crown = mix(vec3(.008,.008,.026),mix(sc*.31,uHazeCol*.37,.53),min(1.,plume));
+        vec3 nebula = mix(crown,vec3(.55,.624,.84),.29*floc*ridge);
+        albedo = mix(albedo,nebula,clamp((.95-ridge*.07)*envelope,0.,1.));
+        albedo *= 1.-.94*(1.-gap)*envelope;
+        float ring = exp(-52.*abs(eyeDist-.174+.013*eddies));
+        float rain = smoothstep(.01,.39,abs(cos(angle*.5)+.33*nLo));
+        float tendril = (1.-rain)*(.24+.22*floc+.13*fibre.z)*(1.-smoothstep(.00031,.0064,fp));
+        vec3 electric = mix(sc,uLightningCol,.46);
+        ion += electric*envelope*(.12*ridge + .21*plume + .16*wall)*(.08+.55*floc);
+        ion += uLightningCol*envelope*(.74*ring + .83*tendril*gap*ridge + .007*gap);
+        ion *= 1.-.19*eye;
+        eyewall += tower*envelope;
+      }
+#endif
     }
   }
 
+  float lint = (fibre.x * 0.4 + fibre.y * 0.075 + fibre.z * 0.19) * silk;
+  albedo *= max(0.48, 1. + lint);
+  albedo = mix(albedo, mix(vec3(1.), uHazeCol, 0.24), fibre.z * (0.12 + uPolarCap * 0.10) * (1. - 0.87 * uRogue));
+  hgt += fibre.x * silk * 0.31 + 0.35 * fibre.z + 0.36 * satellites;
   // Lighting: soft wrapped terminator, warm twilight band, limb darkening and a thin bright haze.
   vec3 L = uSunDir;
   float ndl = dot(N, L);
@@ -421,8 +487,10 @@ void main() {
     vec3 r2 = cross(N, dpx);
     float det = dot(dpx, r1);
     // Only the smooth large-scale height is differentiated (sharp band edges would alias).
-    vec3 grad = sign(det) * (dFdx(nLo) * r1 + dFdy(nLo) * r2);
-    Nb = normalize(max(abs(det), 1e-8) * N - grad * relief * 0.012 * uScale);
+    float ridge = nLo;
+    vec3 grad = (dFdx(ridge) * r1 + dFdy(ridge) * r2) * sign(det) * (uScale / max(abs(det), 1e-11));
+    grad *= relief * 0.006;
+    Nb = normalize(N - grad * inversesqrt(1. + dot(grad, grad) * 12.86));
   }
   float ndlB = dot(Nb, L);
   float wrap = clamp((ndl + 0.14) / 1.14, 0.0, 1.0);
@@ -430,6 +498,10 @@ void main() {
   float limb = mix(1.0, 0.3 + 0.7 * pow(mu, 0.6), uLimbDark);
   vec3 tint = mix(uTermCol, vec3(1.0), smoothstep(-0.05, 0.42, ndl));
   float shadow = ringShadow(vWorldPos) * moonShadow(vWorldPos);
+  if (uSheen > 0.0) {
+    float luminance = dot(albedo, vec3(.213, .715, .072));
+    albedo = max(vec3(0.006), mix(vec3(luminance), albedo, 1.34)) * mix(0.84, 0.62, luminance);
+  }
   vec3 sun = uSunColor * shadow;
   // Relief: crests catch the light and troughs fall into shade, strongest towards the terminator.
   diffuse *= clamp(1.0 + (ndlB - ndl) * 1.85, 0.66, 1.34);
@@ -443,7 +515,7 @@ void main() {
   float top = smoothstep(-0.18, 0.62, hgt);
   float spec = pow(max(dot(Nb, H), 0.0), 20.0) * smoothstep(0.0, 0.25, ndl);
   vec3 pearl = mix(vec3(1.0), uSheenCol, smoothstep(0.25, 0.92, 1.0 - mu));
-  col += sun * pearl * spec * top * (uRelief * 0.08 + uSheen * 0.9) * (0.4 + 0.6 * top);
+  col += sun * pearl * spec * top * (uRelief * 0.062 + uSheen * 0.44) * (0.4 + 0.6 * top);
   col += uSheenCol * sun * uSheen * 0.18 * pow(1.0 - mu, 2.4) * top * smoothstep(-0.1, 0.4, ndl);
   // A thin bright haze right at the limb (a crisp edge, not a blur).
   float hz = pow(1.0 - mu, 5.0) * smoothstep(-0.25, 0.4, ndl);
@@ -476,14 +548,40 @@ void main() {
       glow += mix(uNightGlow, vec3(1.0, 0.86, 0.62), 0.55) * hs * 0.95 * (0.76 + 0.24 * n);
       float furnace = pow(hd, 5.5) * (0.22 + 0.78 * smoothstep(-0.28, 0.45, -hgt)) * (0.65 + 0.35 * n + 0.28 * crack);
       glow += uSilicate * (vec3(1.0, 0.40, 0.10) * furnace * 2.9 + vec3(1.0, 0.82, 0.56) * pow(hd, 22.0) * 3.1);
-      col += glow * uThermal * (0.55 + 0.45 * mu);
+      float breaks = clamp(0.84 + fibre.x * 0.52 + n * 0.47 - eyewall * 0.38 - fibre.z * 0.32, 0.1, 1.51);
+      col += glow * uThermal * (0.48 + 0.42 * mu) * breaks / (1. + 0.35 * max(0., glow.g));
     }
   }
+#ifdef TEMPEST
+  // Leaders and cloud illumination move together in the rotating frame.
+  // Analytic angular falloff keeps the light local even at deck height.
+  float sheet = 0.;
+  for (int i = 0; i < 8; i++) {
+    vec4 burst = uBursts[i];
+    float d = max(0.,1.-dot(p,burst.xyz));
+    float inv = 1./(1.+d*284.);
+    sheet += burst.w*inv*inv;
+  }
+  float cap = clamp(.53+fibre.x*.75+n*.89+.26*fibre.z,.07,1.38);
+  col *= .34;
+  col += ion * (.39+.61*mu) * (.55+.57*cap);
+  col += albedo*.048 + uHazeCol*(.014+.38*pow(1.-mu,3.1))*(.22+.78*uBandAmt);
+  col += uLightningCol * sheet * (.19+.97*cap) * (.32+.61*mu);
+#endif
   if (uLightning > 0.0) {
     float night = max(1.0 - smoothstep(-0.25, 0.02, ndl), uRogue * 0.85);
     if (night > 0.0) col += uLightningCol * lightning(p) * night * uLightning;
   }
 
+#if OCTAVES >= 4
+  col = convectiveClouds(col, albedo, p, V, mu, ndl, eyewall, shadow, fp);
+#endif
+  if (uOvals > 0. && abs(p.y) > 0.77) {
+    // Very soft light reflected from the auroral oval onto the polar hood.
+    float polarDist = (length(p.xz) - 0.32) * 8.2;
+    float bounce = exp(-polarDist * polarDist) * (1. - smoothstep(-0.54,0.1,ndl));
+    col += uAuroraTint * bounce * uOvals * (0.038 + 0.025 * n + albedo * 0.13);
+  }
   col = mix(col, uGlowColor * (0.7 + 0.8 * sqrt(mu)), uGlow);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -509,7 +607,7 @@ void main() {
 `;
 
 export const RING_FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -524,6 +622,7 @@ uniform float uTexSize;
 uniform float uAzimuthDetail;
 uniform float uRingSeed;
 uniform sampler2D uTex;
+${RING_OPTICS_GLSL}
 centroid varying vec3 vWorldPos;
 centroid varying vec2 vLocal;
 void main() {
@@ -535,24 +634,13 @@ void main() {
   // Birth: a diffuse dust disc spreads from the middle and settles into sharp ringlets.
   float spread = mix(0.06, 0.8, rv);
   float mask = 1.0 - smoothstep(spread * 0.55, spread, abs(u - 0.55));
-  float lodAuto = log2(max(length(fwidth(vLocal)) / (uOuter - uInner) * uTexSize, 1.0));
+  float lodAuto = log2(max(length(vec2(dFdx(u), dFdy(u))) * uTexSize, 1.0));
   float lod = max(lodAuto, (1.0 - smoothstep(0.35, 1.0, rv)) * 6.0);
   vec4 tex = textureLod(uTex, vec2(clamp(u, 0.0, 1.0), 0.5), lod);
   float px = length(fwidth(vLocal));
   float dustAA = clamp(1.0 - px * 30.0, 0.0, 1.0);
   float dust = (1.0 - rv) * (0.5 + 0.5 * snoise(vec3(vLocal * 14.0, uTime * 0.25))) * dustAA;
   float density = (tex.a + dust * 0.35) * mask * uOpacity * smoothstep(0.0, 0.3, rv);
-  if (uAzimuthDetail > 0.0) {
-    // Wide, independently drifting spokes and a spiral density wave. Fade each before it aliases.
-    vec2 dir = vLocal / max(r, 1e-4);
-    float phi = atan(dir.y, abs(dir.x) + abs(dir.y) > 1e-6 ? dir.x : 1.0);
-    float fade = 1.0 - smoothstep(0.016, 0.075, px);
-    float spoke = smoothstep(0.25, 0.75, snoise(vec3(dir * 8.0, uRingSeed + uTime * 0.045)));
-    float radial = smoothstep(0.2, 0.45, u) * (1.0 - smoothstep(0.72, 0.97, u));
-    float wave = sin(2.0 * phi + 38.0 * u - uTime * 0.15 + uRingSeed);
-    float clumps = smoothstep(-0.25, 0.7, snoise(vec3(dir * 14.0, u * 13.0 + uRingSeed)));
-    density *= 1.0 + fade * rv * uAzimuthDetail * (radial * 0.52 * spoke + 0.16 * wave + 0.25 * clumps - 0.24);
-  }
   if (density < 0.002) discard;
 
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -564,16 +652,9 @@ void main() {
     float d = sqrt(max(dot(oc, oc) - tca * tca, 0.0)) / uScale;
     lit = smoothstep(0.975, 1.025, d);
   }
-  float nl = dot(uNormal, L);
-  float nv = dot(uNormal, V);
-  float sameSide = step(0.0, nl * nv);
-  float incidence = 0.3 + 0.7 * sqrt(abs(nl));
-  float through = mix(0.1 + 0.6 * (1.0 - min(tex.a * 1.3, 1.0)), 1.0, sameSide);
-  float fwd = pow(max(dot(-V, L), 0.0), 5.0) * 1.6 * (1.0 - tex.a * 0.7);
-  vec3 col = tex.rgb * uSunColor * lit * (incidence * through + fwd) * 0.85;
-  col += tex.rgb * 0.008;
-  float grain = 1.0 + 0.07 * snoise(vec3(vLocal * 60.0, 2.0)) * clamp(1.0 - px * 90.0, 0.0, 1.0);
-  gl_FragColor = vec4(col * grain, clamp(density, 0.0, 1.0));
+  vec3 fill = vec3(0.012, 0.017, 0.029) + vec3(0.11,0.084,0.058) * lit / (r * r);
+  gl_FragColor = scatterRing(vLocal, r, u, uRingSeed, rv, uAzimuthDetail,
+                             uNormal, V, uSunColor * lit, fill, tex.rgb, density);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -659,51 +740,6 @@ void main() {
 }
 `;
 
-export const AURORA_VERT = /* glsl */ `
-attribute vec2 aUV;
-centroid varying vec2 vUV;
-centroid varying vec3 vWorldPos;
-void main() {
-  vUV = aUV;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-export const AURORA_FRAG = /* glsl */ `
-${NOISE_GLSL}
-uniform float uTime;
-uniform vec3 uSunDir;
-uniform vec3 uCenter;
-uniform float uAmt;
-uniform vec3 uColA;
-uniform vec3 uColB;
-centroid varying vec2 vUV;
-centroid varying vec3 vWorldPos;
-void main() {
-  // Seamless periodic polar coordinates + gossamer vertical magnetic rays (no chunky eyebrows).
-  float phi = vUV.x * 6.283185307;
-  vec2 ring = vec2(cos(phi), sin(phi));
-  float t = uTime;
-  float aa = clamp(1.5 - fwidth(vUV.x) * 140.0, 0.0, 1.0);
-  float r1 = 0.5 + 0.5 * snoise(vec3(ring * 6.0, t * 0.26));
-  float r2 = 0.5 + 0.5 * snoise(vec3(ring * 18.0 + 4.0, t * 0.62));
-  float rays = pow(0.30 + 0.70 * r1 * mix(0.85, 0.42 + 0.58 * r2, aa), 1.85);
-  float curtain = smoothstep(-0.28, 0.64, snoise(vec3(ring * 2.2 + 9.0, t * 0.09)));
-  // MSAA can extrapolate varyings past the triangle: keep pow() bases non-negative.
-  float v = clamp(vUV.y, 0.0, 1.0);
-  float fall = pow(1.0 - v, 2.35) * smoothstep(0.0, 0.20, v);
-  vec3 up = normalize(vWorldPos - uCenter);
-  float night = 1.0 - smoothstep(-0.35, 0.1, dot(up, uSunDir));
-  vec3 col = mix(uColA, uColB, smoothstep(0.22, 0.86, v));
-  float a = rays * curtain * fall * mix(0.36, 1.05, night) * uAmt * 1.22;
-  gl_FragColor = vec4(col * a, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}
-`;
-
 export const TAIL_VERT = /* glsl */ `
 varying vec3 vLocal;
 varying vec3 vCamLocal;
@@ -715,7 +751,7 @@ void main() {
 `;
 
 export const TAIL_FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 uniform float uTime;
 uniform float uLen;
 uniform float uWidth;
@@ -737,17 +773,21 @@ float tailDensity(vec3 q) {
   float rho = length(xz) / w;
   float core = exp(-rho * rho * 3.4);
   // Swept limb-sheared bow sheath gives the escaping atmosphere crisp hydrodynamic structure.
-  float sheath = exp(-pow((rho - 0.62) / 0.24, 2.0)) * 0.55;
+  float falloff = (rho - 0.62) / 0.24;
+  float sheath = exp(-falloff * falloff) * 0.55;
   float env = core + sheath;
   float along = smoothstep(0.72, 1.16, y) * (1.0 - smoothstep(0.20, 1.0, s));
   // Most samples miss the plume: skip the noise there.
   if (env * along < 0.003) return 0.0;
+  vec3 curl = textureLod(uWeatherNoise, vec3(xz / w * 0.23, y * 0.172 - uTime * 0.039), 0.).rgb - 0.5;
+  xz += curl.xy * w * (0.25 + 0.56 * s);
   float n = snoise(vec3(xz / w * 1.35, y * 0.85 - uTime * 0.34));
   float n2 = snoise(vec3(xz / w * 2.8 + 5.0, y * 2.1 - uTime * 0.58));
   float fil = pow(max(1.0 - abs(n + 0.35 * n2), 0.0), 2.8);
   float cont = 1.0 - smoothstep(uMaxR * 0.8, uMaxR, length(q));
   float streaks = smoothstep(0.10, 0.88, (n * 0.5 + 0.5) * 0.55 + fil * 0.72);
-  return env * (0.14 + 1.18 * streaks) * along * cont;
+  float stream = pow(1. - abs(snoise(vec3(xz / w * 6.0 + n * 0.95, y * 1.6 - uTime * 0.49))), 4.5);
+  return env * (0.021 + streaks * (0.37 + 1.78 * stream)) * along * cont;
 }
 
 void main() {
@@ -773,12 +813,13 @@ void main() {
   float dt = (tExit - tEnter) / float(STEPS);
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 sum = vec3(0.0);
-  vec3 ionTail = mix(uColB, vec3(0.56, 0.78, 1.0), 0.42);
+  vec3 ionTail = mix(uColB, vec3(0.13, 0.41, 1.0), 0.54);
   for (int i = 0; i < STEPS; i++) {
     vec3 q = ro + rd * (tEnter + dt * (float(i) + jitter));
     float d = tailDensity(q);
     float s = clamp((q.y - 1.0) / (uLen - 1.0), 0.0, 1.0);
-    sum += mix(uColA, ionTail, smoothstep(0.04, 0.68, s)) * d;
+    float edge = smoothstep(0.06, 0.8, length(q.xz) / (0.58 + s * uWidth));
+    sum += mix(uColA * vec3(1.,0.61,0.36), ionTail, clamp(s * 1.8 + edge * 0.6, 0., 1.)) * d;
   }
   gl_FragColor = vec4(sum * dt * uAmt * 1.12, 1.0);
   #include <tonemapping_fragment>

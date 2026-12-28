@@ -35,12 +35,18 @@ export const PART = {
   crystal: 9,
   /** glacier ice: per-instance colour, bright translucent rims */
   ice: 10,
-  /** ash and smoke plumes */
-  smoke: 11,
   /** light metal: rockets, antennas, tanks, dome ribs */
   metal: 12,
+  /** Glazed floors, divided into rooms in the material. */
+  facade: 13,
   /** pale organic colour: alien stalks and spots */
   bone: 14,
+  beacon: 15,
+  basalt: 16,
+  magma: 17,
+  hedge: 18,
+  sandstone: 19,
+  inlay: 20,
 } as const;
 
 /** Fixed colours of the untinted parts (sRGB hex). */
@@ -51,7 +57,6 @@ export const PROP_COLORS = {
   windowGlow: '#ffb85c',
   stone: '#8f8a82',
   accent: '#ff9db8',
-  smoke: '#9a928a',
   metal: '#d9dde2',
   bone: '#eadfcb',
 } as const;
@@ -698,20 +703,6 @@ function shard(b: Builder, base: V3, dir: V3, len: number, r: number, part: numb
   b.frustum(mid, tip, r, 0, sides, part, phase, false);
 }
 
-/** Billowing plume: blobs rising and drifting downwind, growing and thinning. */
-function plume(b: Builder, base: V3, height: number, r0: number, puffs: number, seed: number, part: number): void {
-  const rnd = rand(seed);
-  for (let k = 0; k < puffs; k++) {
-    const t = k / Math.max(1, puffs - 1);
-    const c: V3 = [base[0] + t * t * height * 0.45 + (rnd() - 0.5) * r0 * 0.6, base[1] + t * height, base[2] + (rnd() - 0.5) * r0 * 0.8];
-    const r = r0 * (0.75 + 1.1 * t) * (0.85 + rnd() * 0.3);
-    b.sway = () => 0.4 + 2.2 * t;
-    b.ao = (p) => 0.55 + 0.45 * smooth(c[1] - r, c[1] + r * 0.6, p[1]);
-    b.blob(c, r, [1, 0.78, 1], 0.18, seed * 7 + k, part, 0);
-  }
-  b.sway = () => 0;
-}
-
 function hut(): THREE.BufferGeometry {
   const b = new Builder(813);
   const rnd = rand(813);
@@ -733,65 +724,48 @@ function hut(): THREE.BufferGeometry {
 function volcano(variant: number): THREE.BufferGeometry {
   const b = new Builder(1101 + variant);
   const rnd = rand(1101 + variant * 17);
-  b.facet = 0.09;
-  if (variant === 0) {
-    // Stratovolcano: steep ragged cone, a glowing crater, lava runs and an ash plume.
-    b.ao = (p) => 0.55 + 0.45 * smooth(-0.05, 0.6, p[1]);
-    lathe(b, [[1.0, -0.06], [0.82, 0.12], [0.58, 0.34], [0.38, 0.56], [0.25, 0.7]], 12, PART.tint, rnd, 0.1);
-    // Crater walls (dark, then hot) and the lava pool.
-    b.ao = () => 0.55;
-    lathe(b, [[0.25, 0.7], [0.19, 0.66]], 12, PART.tint, rnd, 0.02, true);
-    b.ao = () => 1;
-    lathe(b, [[0.19, 0.66], [0.13, 0.6]], 12, PART.glow, rnd, 0.02, true);
-    b.frustum([0, 0.58, 0], [0, 0.605, 0], 0.13, 0.13, 10, PART.glow);
-    // Lava runs down the flank.
-    for (let k = 0; k < 3; k++) {
-      const a = 0.6 + k * 2.1 + rnd() * 0.5;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const w = 0.035 + rnd() * 0.02;
-      const pts: V3[] = [];
-      const steps = 4;
-      for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
-        const r = 0.24 + t * (0.55 + rnd() * 0.2);
-        const y = 0.705 - t * (0.5 + rnd() * 0.08) + 0.02;
-        const wob = Math.sin(t * 5 + k) * 0.05;
-        pts.push([ca * r - sa * wob, y, sa * r + ca * wob]);
-      }
-      for (let s = 0; s < steps; s++) {
-        const p0 = pts[s];
-        const p1 = pts[s + 1];
-        const sideX = -sa * w * (1 - s / steps * 0.5);
-        const sideZ = ca * w * (1 - s / steps * 0.5);
-        b.quad([p0[0] - sideX, p0[1], p0[2] - sideZ], [p0[0] + sideX, p0[1], p0[2] + sideZ], [p1[0] + sideX, p1[1], p1[2] + sideZ], [p1[0] - sideX, p1[1], p1[2] - sideZ], PART.glow, true);
+  const shield = variant === 1;
+  b.facet = 0.056;
+  b.ao = (p) => 0.53 + 0.47 * smooth(-0.05, shield ? 0.33 : 0.64, p[1]);
+  // Each course shares a ring with the next, including the lip of the
+  // crater. This avoids holes between independently jittered frustums.
+  const profile = shield
+    ? [[0.63, -0.77], [1.035, -0.41], [1.13, -0.113], [1.04, 0.045], [0.84, 0.143], [0.75, 0.204], [0.60, 0.25],
+      [0.48, 0.301], [0.32, 0.343], [0.24, 0.382], [0.166, 0.356], [0.141, 0.323]]
+    : [[0.58, -0.80], [0.94, -0.421], [1.05, -0.142], [0.96, 0.04], [0.78, 0.146], [0.67, 0.227], [0.55, 0.35],
+      [0.48, 0.392], [0.393, 0.516], [0.33, 0.578], [0.268, 0.672], [0.227, 0.724],
+      [0.186, 0.688], [0.138, 0.599]];
+  const n = 36;
+  const ridges = Array.from({ length: n }, () => rnd() - 0.5);
+  let prev: V3[] = [];
+  for (let k = 0; k < profile.length; k++) {
+    const [r, y] = profile[k];
+    const inner = k >= profile.length - 2;
+    const ring = ridges.map((j, i): V3 => {
+      const a = (i / n) * 2 * Math.PI + Math.sin(k * 0.58) * 0.062;
+      const groove = j * (inner ? 0.08 : 0.18) + Math.cos(a * 5. + y * 3.) * 0.053;
+      const radius = r * (1 + groove + (rnd() - 0.5) * 0.058);
+      const h = y + (k === profile.length - 1 ? 0 : ((rnd() - 0.5) * 0.046 + j * 0.039) * (shield ? 0.42 : 1));
+      return [Math.cos(a) * radius, h, Math.sin(a) * radius * (shield ? 0.83 : 1)];
+    });
+    if (prev.length) {
+      const part = k === profile.length - 1 ? PART.magma : PART.basalt;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        b.quad(prev[j], prev[i], ring[i], ring[j], part);
       }
     }
-    plume(b, [0, 0.82, 0], 1.0, 0.16, 6, 1150, PART.smoke);
-  } else {
-    // Shield volcano: a broad lumpy dome split by a glowing fissure, with a low vent plume.
-    b.ao = (p) => 0.6 + 0.4 * smooth(-0.05, 0.35, p[1]);
-    lathe(b, [[1.1, -0.06], [0.95, 0.1], [0.68, 0.24], [0.36, 0.33], [0.0, 0.37]], 13, PART.tint, rnd, 0.08);
-    b.ao = () => 1;
-    for (let k = -3; k <= 3; k++) {
-      const x0 = k * 0.11;
-      const x1 = x0 + 0.11;
-      const y0 = 0.37 - Math.abs(x0) * 0.42 + 0.012;
-      const y1 = 0.37 - Math.abs(x1) * 0.42 + 0.012;
-      const w0 = 0.03 + rnd() * 0.02;
-      b.quad([x0, y0, -w0], [x0, y0, w0], [x1, y1, w0], [x1, y1, -w0], PART.glow, true);
-    }
-    for (let k = 0; k < 2; k++) {
-      const a = 1.2 + k * 3.0;
-      const pts: V3[] = [0, 0.33, 0.66, 1].map((t) => [Math.cos(a) * (0.2 + t * 0.75), 0.36 - t * 0.33 + 0.015, Math.sin(a) * (0.2 + t * 0.75) + Math.sin(t * 4) * 0.06]);
-      for (let s = 0; s < 3; s++) {
-        const w = 0.045 * (1 - s * 0.25);
-        const p0 = pts[s];
-        const p1 = pts[s + 1];
-        b.quad([p0[0], p0[1], p0[2] - w], [p0[0], p0[1], p0[2] + w], [p1[0], p1[1], p1[2] + w], [p1[0], p1[1], p1[2] - w], PART.glow, true);
-      }
-    }
-    plume(b, [0.05, 0.42, 0], 0.55, 0.12, 4, 1160, PART.smoke);
+    prev = ring;
+  }
+  const pool: V3 = [0, profile[profile.length - 1][1], 0];
+  for (let i = 0; i < n; i++) b.tri(prev[(i + 1) % n], prev[i], pool, PART.magma);
+  // Loose basalt on the lower apron and a few broken spines above it.
+  for (let i = 0; i < 27; i++) {
+    const k = 3 + Math.floor(rnd() * (profile.length - 7));
+    const [r, y] = profile[k];
+    const a = rnd() * Math.PI * 2;
+    const p: V3 = [r * Math.cos(a), y - 0.026, r * Math.sin(a) * (shield ? 0.83 : 1)];
+    b.blob(p, 0.038 + rnd() * 0.058, [1, 0.76 + rnd(), 0.91], 0.29, 298 + i, PART.basalt);
   }
   return b.build();
 }
@@ -932,25 +906,52 @@ function ruin(variant: number): THREE.BufferGeometry {
   const rnd = rand(1501 + variant * 11);
   b.facet = 0.07;
   if (variant === 0) {
-    // Stepped pyramid with a stair and a shrine on top.
+    // A sun court with processional stairways on each side. Seats, stairs,
+    // carved courses and the upper arcade share the same platform pitch.
     const steps = 5;
+    const pitch = 0.132;
     for (let k = 0; k < steps; k++) {
-      const w = 0.62 - k * 0.11;
-      const y0 = k * 0.13;
-      b.ao = (p) => 0.62 + 0.38 * smooth(y0, y0 + 0.13, p[1]);
-      b.box(-w, w, y0 - (k === 0 ? 0.05 : 0), y0 + 0.13, -w, w, PART.wall);
+      const w = 0.605 - k * 0.097;
+      const y = k * pitch;
+      b.ao = p => 0.45 + 0.51 * smooth(y, y + pitch, p[1]);
+      b.box(-w, w, y - (k === 0 ? 0.25 : 0), y + 0.11, -w, w, PART.sandstone);
+      const lip = w + 0.016;
+      b.ao = () => 0.92;
+      b.box(-lip, lip, y + 0.11, y + pitch, -lip, lip, PART.tint);
+      for (const x of [-1, 1]) for (const z of [-1, 1]) {
+        const cx = x * (w - 0.02), cz = z * (w - 0.02);
+        b.box(cx - 0.036, cx + 0.036, y, y + pitch + 0.014, cz - 0.036, cz + 0.036, PART.sandstone);
+      }
     }
-    b.ao = () => 0.85;
-    for (let k = 0; k < steps; k++) {
-      const z = 0.62 - k * 0.11;
-      b.box(-0.09, 0.09, k * 0.13, k * 0.13 + 0.15, z - 0.02, z + 0.07, PART.stone);
+    const top = steps * pitch;
+    b.box(-0.15, 0.15, top, top + 0.03, -0.15, 0.15, PART.sandstone);
+    for (let side = 0; side < 4; side++) {
+      const a = side * Math.PI * 0.5;
+      const c = Math.cos(a), s = Math.sin(a);
+      b.xf = ([x, y, z]) => [x * c + z * s, y, z * c - x * s];
+      for (let k = 0; k < steps * 3; k++) {
+        const z = 0.743 - k * 0.036, y = k * (pitch / 3);
+        b.ao = p => 0.58 + 0.37 * smooth(y, y + 0.036, p[1]);
+        b.box(-0.084, 0.084, y - 0.12, y + 0.044, z - 0.036, z + 0.001, PART.sandstone);
+      }
+      for (const x of [-0.097, 0.097]) {
+        b.ao = () => 0.78;
+        b.frustum([x, 0.011, 0.768], [x, top + 0.01, 0.211], 0.029, 0.023, 4, PART.tint, Math.PI * 0.25);
+        b.box(x - 0.031, x + 0.031, -0.081, 0.104, 0.72, 0.806, PART.sandstone);
+      }
+      for (let k = 0; k < 2; k++) {
+        const x = k ? 0.058 : 0.134;
+        b.frustum([x, top + 0.029, 0.134], [x, top + 0.189, 0.134], 0.024, 0.021, 6, PART.sandstone);
+      }
+      b.panel('+z', 0.075, 0, 0.046, top + 0.05, top + 0.146, PART.inlay, 0.001);
+      b.xf = p => p;
     }
-    const top = steps * 0.13;
-    b.ao = (p) => 0.7 + 0.3 * smooth(top, top + 0.15, p[1]);
-    b.box(-0.12, 0.12, top, top + 0.15, -0.1, 0.1, PART.wall);
-    b.box(-0.15, 0.15, top + 0.15, top + 0.19, -0.13, 0.13, PART.tint);
-    b.ao = () => 0.6;
-    b.panel('+z', 0.1, 0, 0.04, top, top + 0.1, PART.wood, 0.004);
+    b.ao = () => 0.61;
+    b.box(-0.075, 0.075, top + 0.03, top + 0.186, -0.075, 0.075, PART.stone);
+    b.ao = () => 0.91;
+    b.box(-0.182, 0.182, top + 0.18, top + 0.213, -0.182, 0.182, PART.sandstone);
+    b.box(-0.131, 0.131, top + 0.213, top + 0.241, -0.131, 0.131, PART.tint);
+    shard(b, [0, top + 0.239, 0], [0, 1, 0], 0.126, 0.046, PART.inlay, 4);
     // A few fallen blocks.
     for (let k = 0; k < 4; k++) {
       const a = rnd() * 6.28;
@@ -968,9 +969,12 @@ function ruin(variant: number): THREE.BufferGeometry {
     heights.forEach((h, k) => {
       const x = -0.45 + (k % 3) * 0.45;
       const z = k < 3 ? -0.18 : 0.18;
-      const hh = h * (0.95 + rnd() * 0.1);
+      const hh = k <= 1 ? 0.82 : h * (0.95 + rnd() * 0.1);
       b.ao = (p) => 0.65 + 0.35 * smooth(0.1, 0.6, p[1]);
-      b.frustum([x, 0.1, z], [x, 0.1 + hh, z], 0.06, 0.052, 8, PART.wall);
+      b.frustum([x, 0.1, z], [x, 0.1 + hh, z], 0.06, 0.052, 12, PART.sandstone);
+      b.frustum([x, 0.102, z], [x, 0.17, z], 0.083, 0.069, 8, PART.tint);
+      for (let y = 0.251; y < hh + 0.08; y += 0.186)
+        b.frustum([x, y, z], [x, y + 0.012, z], 0.062, 0.062, 10, PART.tint);
       b.ao = () => 0.95;
       if (h > 0.8) b.box(x - 0.075, x + 0.075, 0.1 + hh, 0.1 + hh + 0.04, z - 0.075, z + 0.075, PART.wall);
       else b.blob([x, 0.1 + hh, z], 0.06, [1, 0.6, 1], 0.25, 1510 + k, PART.tint);
@@ -1000,7 +1004,11 @@ function ruin(variant: number): THREE.BufferGeometry {
         const x = p[0] + tilt * p[1];
         return [cx + x * ca - p[2] * sa, p[1], cz + x * sa + p[2] * ca];
       };
-      b.box(-0.04, 0.04, -0.05, h, -w, w, PART.wall);
+      b.box(-0.04, 0.04, -0.104, h, -w, w, PART.sandstone);
+      for (let j = 0; j < 3; j++) {
+        const y = 0.18 + 0.105 * j;
+        b.panel('+x', 0.04, 0, 0.018 + 0.011 * j, y, y + 0.027, PART.inlay, 0.003);
+      }
       if (k % 4 === 0) {
         b.box(-0.05, 0.05, h, h + 0.08, -w * 2.6, w * 0.4, PART.wall);
       }
@@ -1017,16 +1025,24 @@ function ruin(variant: number): THREE.BufferGeometry {
 function floorBands(b: Builder, w: number, d: number, y0: number, y1: number, floorH: number, inset: number): void {
   b.ao = () => 0.95;
   for (let y = y0; y + floorH * 0.55 < y1; y += floorH) {
-    b.panel('+z', d, 0, w - inset, y + floorH * 0.25, y + floorH * 0.7, PART.window, 0.004);
-    b.panel('-z', d, 0, w - inset, y + floorH * 0.25, y + floorH * 0.7, PART.window, 0.004);
-    b.panel('+x', w, 0, d - inset, y + floorH * 0.25, y + floorH * 0.7, PART.window, 0.004);
-    b.panel('-x', w, 0, d - inset, y + floorH * 0.25, y + floorH * 0.7, PART.window, 0.004);
+    for (const face of ['+z', '-z', '+x', '-x'] as const) {
+      const z = face[1] === 'z';
+      b.panel(face, z ? d : w, 0, (z ? w : d) - inset, y + floorH * 0.17, y + floorH * 0.79, PART.facade, 0.005);
+    }
+  }
+}
+
+function piers(b: Builder, w: number, d: number, y0: number, y1: number): void {
+  const r = 0.011;
+  for (const x of [w - 0.014, -w + 0.014]) {
+    for (const z of [d - 0.014, -d + 0.014]) {
+      b.box(x - r * 2, x + r * 2, y0, y1, z - r * 2, z + r * 2, PART.metal);
+    }
   }
 }
 
 function building(variant: number): THREE.BufferGeometry {
   const b = new Builder(1601 + variant);
-  const rnd = rand(1601 + variant * 5);
   b.facet = 0.025;
   switch (variant) {
     case 0: {
@@ -1038,10 +1054,22 @@ function building(variant: number): THREE.BufferGeometry {
       b.box(-w - 0.015, w + 0.015, -0.03, 0.08, -d - 0.015, d + 0.015, PART.stone);
       b.box(-w, w, 0.08, h, -d, d, PART.wall);
       floorBands(b, w, d, 0.1, h, 0.19, 0.04);
+      piers(b, w, d, 0.075, h);
+      // A recessed entrance and projecting sunshades.
+      b.panel('+z', d, 0., 0.061, 0.025, 0.26, PART.window, 0.009);
+      b.box(-0.116, 0.116, 0.263, 0.28, d, d + 0.091, PART.tint);
+      for (let i = 1; i < 4; i++) {
+        const y = 0.105 + i * 0.19;
+        const x = i % 2 ? -0.134 : 0.134;
+        b.box(x - 0.113, x + 0.113, y, y + 0.016, d, d + 0.068, PART.metal);
+        b.box(x - 0.112, x + 0.112, y + 0.016, y + 0.044, d + 0.055, d + 0.07, PART.tint);
+      }
       b.ao = () => 0.9;
       b.box(-w - 0.01, w + 0.01, h, h + 0.035, -d - 0.01, d + 0.01, PART.stone);
       b.box(-0.12, 0.08, h + 0.035, h + 0.13, -0.1, 0.06, PART.tint);
       b.frustum([0.17, h + 0.035, 0.1], [0.17, h + 0.14, 0.1], 0.05, 0.05, 7, PART.metal);
+      b.box(-0.255, -0.17, h + 0.034, h + 0.065, -0.162, 0.154, PART.wall);
+      for (let k = 0; k < 4; k++) b.blob([-0.21, h + 0.069, -0.12 + 0.08 * k], 0.038, [1, 1.12, 1], 0.06, 98 + k, PART.hedge);
       break;
     }
     case 1: {
@@ -1053,9 +1081,18 @@ function building(variant: number): THREE.BufferGeometry {
       b.box(-0.3, 0.3, -0.03, 0.14, -0.26, 0.26, PART.stone);
       b.box(-w, w, 0.14, h1, -w, w, PART.wall);
       floorBands(b, w, w, 0.18, h1, 0.11, 0.025);
+      piers(b, w, w, 0.14, h1);
+      for (const y of [0.164, 0.705, 1.252, h1]) {
+        b.box(-w - 0.021, w + 0.021, y - 0.016, y + 0.006, -w - 0.021, w + 0.021, PART.tint);
+      }
+      b.box(-0.065, 0.065, 0.12, 0.472, w + 0.01, w + 0.046, PART.window);
+      b.box(-0.12, 0.12, 0.48, 0.5, w, w + 0.098, PART.metal);
       b.ao = () => 0.95;
       b.box(-w * 0.74, w * 0.74, h1, h2, -w * 0.74, w * 0.74, PART.wall);
       floorBands(b, w * 0.74, w * 0.74, h1 + 0.03, h2, 0.11, 0.02);
+      piers(b, w * 0.74, w * 0.74, h1, h2);
+      b.frustum([0, h2 + 0.05, 0], [0, h2 + 0.16, 0], 0.107, 0.048, 8, PART.metal);
+      b.blob([0, h2 + 0.314, 0], 0.019, [1, 1.28, 1], 0, 117, PART.beacon);
       b.box(-w * 0.8, w * 0.8, h2, h2 + 0.05, -w * 0.8, w * 0.8, PART.tint);
       b.frustum([0, h2 + 0.05, 0], [0, h2 + 0.32, 0], 0.025, 0.006, 4, PART.metal);
       break;
@@ -1104,10 +1141,76 @@ function building(variant: number): THREE.BufferGeometry {
       }
       // Gantry.
       b.ao = heightAO(0, 0.3, 0.6);
-      b.box(0.22, 0.32, 0.05, 1.15, -0.05, 0.05, PART.metal);
+      for (const x of [0.22, 0.32]) {
+        for (const z of [-0.053, 0.053]) b.box(x - 0.011, x + 0.011, 0.05, 1.15, z - 0.011, z + 0.011, PART.metal);
+      }
+      for (let k = 0; k < 6; k++) {
+        const y = 0.06 + k * 0.18;
+        b.box(0.2, 0.34, y, y + 0.014, -0.072, 0.072, PART.tint);
+        for (const z of [-0.053, 0.053]) {
+          const x = k % 2 ? 0.22 : 0.32;
+          b.frustum([x, y, z], [0.54 - x, y + 0.18, z], 0.008, 0.008, 3, PART.metal, 0, false);
+        }
+      }
+      b.blob([0.27, 1.17, 0], 0.03, [1, 1, 1], 0, 166, PART.beacon);
       for (let y = 0.25; y < 1.1; y += 0.22) b.box(0.08, 0.22, y, y + 0.03, -0.02, 0.02, PART.metal);
       b.box(-0.6, -0.34, 0.05, 0.24, -0.5, -0.26, PART.wall);
       b.box(-0.62, -0.32, 0.24, 0.27, -0.52, -0.24, PART.tint);
+      break;
+    }
+    case 5: {
+      // Courtyard apartment with three stepped terraces, a lift and a pergola.
+      b.ao = heightAO(0, 0.4, 0.5);
+      b.box(-0.32, 0.32, -0.03, 0.086, -0.23, 0.23, PART.stone);
+      for (let k = 0; k < 3; k++) {
+        const y = 0.086 + k * 0.21;
+        const w = 0.31 - 0.05 * k, d = 0.23 - 0.025 * k;
+        b.box(-w, w, y, y + 0.19, -d, d, PART.wall);
+        floorBands(b, w, d, y, y + 0.19, 0.19, 0.022);
+        b.box(-w - 0.024, w + 0.024, y + 0.19, y + 0.21, -d - 0.024, d + 0.024, PART.metal);
+        b.box(-w, -w + 0.089, y + 0.21, y + 0.247, d - 0.028, d + 0.015, PART.hedge);
+      }
+      b.box(-0.301, -0.211, 0.08, 0.82, -0.122, 0.067, PART.tint);
+      for (let x = -0.15; x < 0.18; x += 0.061)
+        b.box(x, x + 0.022, 0.787, 0.803, -0.152, 0.125, PART.wood);
+      for (const x of [-0.139, 0.165]) {
+        for (const z of [-0.124, 0.107]) b.box(x - 0.008, x + 0.008, 0.71, 0.79, z - 0.008, z + 0.008, PART.wood);
+      }
+      break;
+    }
+    case 6: {
+      // Observatory. A glass rotunda with wider viewing galleries.
+      b.ao = heightAO(0, 0.43, 0.6);
+      b.frustum([0, -0.043, 0], [0, 0.155, 0], 0.313, 0.23, 10, PART.stone);
+      for (let i = 0; i < 11; i++) {
+        const y = 0.155 + i * 0.116;
+        const r = i > 7 ? 0.223 : 0.169;
+        b.frustum([0, y, 0], [0, y + 0.029, 0], r + 0.014, r + 0.024, 10, PART.metal, 0, i === 8);
+        b.frustum([0, y + 0.029, 0], [0, y + 0.116, 0], r, r, 10, PART.facade, 0, false);
+      }
+      b.frustum([0, 1.431, 0], [0, 1.497, 0], 0.253, 0.211, 10, PART.tint);
+      b.frustum([0, 1.497, 0], [0, 1.584, 0], 0.111, 0.074, 10, PART.window);
+      b.frustum([0, 1.58, 0], [0, 1.705, 0], 0.011, 0.009, 4, PART.metal);
+      b.blob([0, 1.708, 0], 0.018, [1, 1, 1], 0, 35, PART.beacon);
+      break;
+    }
+    case 7: {
+      // Offset twin towers connected by a planted skybridge.
+      b.ao = heightAO(0, 0.42, 0.58);
+      b.box(-0.239, 0.239, -0.06, 0.154, -0.202, 0.202, PART.stone);
+      for (const k of [-1, 1]) {
+        const h = k > 0 ? 1.93 : 1.36;
+        b.xf = ([x, y, z]) => [x + k * 0.119, y, z + k * 0.034];
+        b.box(-0.085, 0.085, 0.154, h, -0.133, 0.133, PART.wall);
+        floorBands(b, 0.085, 0.133, 0.177, h, 0.11, 0.013);
+        b.box(-0.092, 0.092, h, h + 0.038, -0.14, 0.14, PART.tint);
+        b.box(-0.074, 0.074, h + 0.036, h + 0.068, -0.11, 0.11, PART.hedge);
+        b.box(-0.009, 0.009, 0.15, h + 0.038, 0.129, 0.149, PART.metal);
+      }
+      b.xf = p => p;
+      b.box(-0.174, 0.173, 0.875, 0.967, -0.141, 0.14, PART.window);
+      b.box(-0.184, 0.182, 0.965, 1.011, -0.149, 0.148, PART.metal);
+      b.box(-0.149, 0.149, 1.012, 1.043, 0.117, 0.144, PART.hedge);
       break;
     }
     default: {
@@ -1126,12 +1229,9 @@ function building(variant: number): THREE.BufferGeometry {
         b.frustum([x, 0, -0.34], [x, 1.05, -0.34], 0.06, 0.045, 8, PART.tint);
         b.frustum([x, 0.95, -0.34], [x, 1.0, -0.34], 0.05, 0.05, 8, PART.stone, 0, false);
       }
-      plume(b, [-0.3, 1.12, -0.34], 0.5, 0.07, 4, 1650, PART.smoke);
-      plume(b, [-0.12, 1.12, -0.34], 0.42, 0.06, 3, 1660, PART.smoke);
       b.ao = heightAO(0, 0.3, 0.65);
       b.frustum([0.32, -0.02, -0.38], [0.32, 0.36, -0.38], 0.13, 0.13, 10, PART.metal);
       b.frustum([0.32, 0.36, -0.38], [0.32, 0.42, -0.38], 0.13, 0.0, 10, PART.metal);
-      void rnd;
     }
   }
   return b.build();
@@ -1197,8 +1297,22 @@ export function cloudPuffGeometry(): THREE.BufferGeometry {
   return b.build();
 }
 
+/** Cosmetic subtypes only. Never change variant selection in saved layouts,
+ * measurement, collision or the independent worker generator. */
+export function modelCount(kind: PropKind): number {
+  return kind === 'building' ? 8 : PROP_VARIANTS[kind];
+}
+
+export function modelIndex(set: PropSet, index: number): number {
+  const variant = Math.min(PROP_VARIANTS[set.kind] - 1, set.variants[index]);
+  if (set.kind !== 'building' || variant > 1) return variant;
+  const hash = Math.abs(Math.imul(Math.round(set.positions[3 * index] * 8192), 0x45d9f3b));
+  if (!variant) return hash % 5 < 2 ? 5 : 0;
+  return [1, 6, 7, 1, 6, 7, 1][hash % 7];
+}
+
 export function propGeometry(kind: PropKind, variant: number): THREE.BufferGeometry {
-  const v = Math.max(0, Math.min(PROP_VARIANTS[kind] - 1, variant));
+  const v = Math.max(0, Math.min(modelCount(kind) - 1, variant));
   switch (kind) {
     case 'conifer':
       return conifer(v);
@@ -1302,6 +1416,9 @@ const SHADOW_SHAPE: Record<PropKind, ReadonlyArray<readonly [number, number, num
     [0.66, 0.66, 0, 0.04],
     [0.78, 0.78, 0, 0.04],
     [0.55, 0.42, -0.06, 0.03],
+    [0.42, 0.36, 0, 0.04],
+    [0.35, 0.35, 0, 0.04],
+    [0.34, 0.32, 0, 0.04],
   ],
 };
 

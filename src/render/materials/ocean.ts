@@ -1,9 +1,10 @@
 /* Adapted for Pocket Cosmos: scale-aware (planet-unit lighting), formation and new surface features. See NOTICE.md. */
 import * as THREE from 'three';
 import { COMMON_GLSL } from '../shaders/common';
-import { NOISE_GLSL } from '../shaders/noise';
+import { VOLUME_NOISE_GLSL } from '../shaders/noise';
 import { HEIGHT_FIELD_GLSL } from '../shaders/heightField';
 import type { QualityDefines } from '../quality';
+import { SWELL_GLSL, WATER_GLSL } from '../shaders/water';
 
 const VERT = /* glsl */ `
 #ifndef OCEAN_SPHERE
@@ -11,12 +12,29 @@ attribute vec4 aData;
 varying vec4 vData;
 #endif
 uniform float uOceanRadius;
+#ifdef OCEAN_SPHERE
+${SWELL_GLSL}
+uniform float uDetailBoost;
+uniform float uWaves;
+uniform float uLava;
+uniform float uTime;
+uniform float uSeaIceBias;
+uniform vec3 uSeedOffset;
+#endif
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
 
 void main() {
   vec3 dir = normalize(position);
-  vec4 wp = modelMatrix * vec4(dir * uOceanRadius, 1.0);
+  float radius = uOceanRadius;
+#ifdef OCEAN_SPHERE
+  if (uDetailBoost > 0.42 && uWaves > 0.0 && uLava < 0.5 && uSeaIceBias >= 0.0) {
+    vec4 phase = swellPhase(dir + uSeedOffset * 0.13, uTime);
+    float h = dot(sin(phase), vec4(0.0010, 0.00062, 0.00046, 0.00037));
+    radius += smoothstep(0.42, 1.0, uDetailBoost) * h * uWaves;
+  }
+#endif
+  vec4 wp = modelMatrix * vec4(dir * radius, 1.0);
   vWorldPos = wp.xyz;
   vLocalDir = dir;
 #ifndef OCEAN_SPHERE
@@ -27,7 +45,7 @@ void main() {
 `;
 
 const FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 ${COMMON_GLSL}
 ${HEIGHT_FIELD_GLSL}
 
@@ -44,6 +62,8 @@ uniform float uShoreGlow;
 uniform float uOpenOceanFlow;
 uniform float uSeaIceBias;
 uniform vec3 uGlowColor;
+${SWELL_GLSL}
+${WATER_GLSL}
 
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
@@ -90,23 +110,7 @@ void main() {
   float NdotL = max(sunDot, 0.0);
 
   if (uLava > 0.5) {
-    float t = uTime * 0.02;
-    // Coherent dark obsidian plates separated by crisp incandescent magma channels.
-    vec3 q = dir * 3.8 + vec3(t, -t * 0.6, t * 0.3) + uSeedOffset * 0.21;
-    float plates = fbm(q, 4);
-    float n2 = snoise(dir * 22.0 - vec3(0.0, t * 2.5, 0.0) + uSeedOffset * 0.53);
-    float cracks = pow(1.0 - abs(snoise(dir * 11.5 + vec3(0.0, t * 1.6, 0.0) - uSeedOffset * 0.41)), 10.0);
-    float shore = 1.0 - smoothstep(0.0, 0.055, dz);
-    float f = plates + n2 * 0.032 - shore * 0.32;
-    float crust = smoothstep(-0.12, -0.02, f);
-    float core = 1.0 - smoothstep(-0.36, -0.04, f);
-    float heat = clamp((1.0 - crust) * (0.48 + 0.52 * core) + cracks * crust * 0.72, 0.0, 1.0);
-    vec3 molten = mix(uDeep * 0.65, uDeep, smoothstep(0.0, 0.42, heat));
-    molten = mix(molten, uShallow, smoothstep(0.52, 0.98, heat + n2 * 0.06));
-    vec3 crustCol = vec3(0.028, 0.022, 0.022) * (sunLight * NdotL + ambient);
-    vec3 H = normalize(L + V);
-    crustCol += sunLight * pow(max(dot(up, H), 0.0), 72.0) * 0.08;
-    vec3 col = mix(crustCol, molten * (0.55 + 1.45 * heat), max(heat, 1.0 - crust));
+    vec3 col = caldera(dir, up, P, V, dz, footprint, sunLight, ambient);
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -135,35 +139,15 @@ void main() {
   float alpha = 1.0;
   float deepT = 1.0;
 
+  float crest = 0.0;
+  float resolvedSlope = 0.0;
+  float filament = 0.0;
   if (ice < 0.999) {
 #ifdef FLAT_SHADED
     N = faceNormal(vWorldPos, up);
 #else
-    if (uWaves > 0.001 && dayMask > 0.001) {
-      float waveFade = smoothstep(0.001, 0.05, dayMask);
-      float t = uTime * 0.5;
-      // Perturb N in a 2D tangent frame (2 snoise calls per octave instead of 3, identical isotropic sparkle).
-      vec3 T = normalize(cross(abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), up));
-      vec3 B = cross(up, T);
-      vec3 wp = dir * 64.0;
-      vec2 g = vec2(snoise(wp + vec3(t, 0.0, 0.0)), snoise(wp + vec3(0.0, t, 31.0)));
-#if CLOUD_OCTAVES > 4
-      // Fade unresolved ripples into the wider lobe instead of letting
-      // subpixel glints crawl across the limb when the planet turns.
-      float ripple = 1.0 - smoothstep(0.36, 1.1, footprint * 150.0);
-      if (ripple > 0.0) {
-        vec3 wp2 = dir * 150.0;
-        g += 0.5 * ripple * vec2(snoise(wp2 - vec3(t, 0.0, 9.0)), snoise(wp2 + vec3(4.0, -t, 0.0)));
-      }
-#endif
-      // Fine ripples when zoomed in.
-      float fine = min(uDetailBoost, 1.0) * (1.0 - smoothstep(0.4, 1.1, footprint * 420.0));
-      if (fine > 0.0) {
-        vec3 wp3 = dir * 420.0;
-        float t3 = t * 1.6;
-        g += 0.3 * fine * vec2(snoise(wp3 + vec3(t3, 3.0, 0.0)), snoise(wp3 + vec3(0.0, t3, -5.0)));
-      }
-      N = normalize(up + (T * g.x + B * g.y) * 0.03 * uWaves * waveFade);
+    if (uWaves > 0.001 && (dayMask > 0.001 || uGlow + uShoreGlow > 0.001)) {
+      N = seaNormal(dir, footprint, uWaves, crest, resolvedSlope);
     }
 #endif
 
@@ -181,13 +165,6 @@ void main() {
       float satW = max(water.r, max(water.g, water.b)) - min(water.r, min(water.g, water.b));
       water = mix(water, mix(vec3(lumW * 0.86), water * 0.76, 0.72), smoothstep(0.22, 0.62, satW) * clamp(uGlow * 2.4, 0.0, 0.65));
     }
-    if (uOpenOceanFlow > 0.0) {
-      // Pelagic currents carry narrow blue-green plankton blooms into the deep.
-      float phase = dir.y * 13.0 + snoise(dir * 2.3 + uSeedOffset * 0.07) * 3.7;
-      float flow = snoise(dir * 4.6 + vec3(phase * 0.25, phase, uTime * 0.002));
-      float bands = smoothstep(0.05, 0.43, flow) * smoothstep(0.12, 0.48, dz);
-      water = mix(water, mix(uDeep, uShallow, 0.63), bands * uOpenOceanFlow * 0.78);
-    }
 #ifndef FLAT_SHADED
     // Sand banks follow submerged contours of this mesh. Let individual
     // ridges merge into a turquoise shelf when they fall below a pixel.
@@ -195,8 +172,10 @@ void main() {
     float bank = sin(dz * 114.0 + 1.2 * sin(dot(dir, vec3(21.0, -9.0, 13.0)) + uSeedOffset.x));
     float shoal = shelf * (0.30 + 0.16 * bank * (1.0 - smoothstep(0.009, 0.038, depthSpan)));
     water = mix(water, uShallow * vec3(0.74, 1.26, 1.15), shoal);
+    water = seaTint(dir, dz, water, shelf, uOpenOceanFlow, filament);
 #endif
-    col = water * (sunLight * (0.3 + 0.7 * NdotL) + ambient + skyLight(up, up, sunDot) * 0.5);
+    float waveLight = clamp(0.72 * NdotL + 0.28 * dot(N, L), 0., 1.);
+    col = water * (sunLight * (0.25 + 0.75 * waveLight) + ambient + skyLight(up, up, sunDot) * 0.5);
 
     // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; warm twilight near terminator.
     float twilight = smoothstep(-0.08, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
@@ -204,14 +183,31 @@ void main() {
     vec3 R = reflect(-V, N);
     float elevR = dot(R, up);
     vec3 skyCol = mix(uSkyTint, vec3(1.0, 0.72, 0.46), twilight * 0.42);
-    vec3 skyRefl = skyCol * mix(1.18, 0.52, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.64 + 0.02);
-    col = mix(col, skyRefl, fres * 0.58);
+    vec3 skyRefl = skyCol * mix(1.62, 0.42, smoothstep(-0.05, 0.45, elevR)) * (dayMask * 0.69 + 0.015);
+    // A broader strip of warm sky follows the sun down to the sea.
+    float glancing = pow(max(0., dot(R, L)), 8.);
+    skyRefl += uSunColor * mix(vec3(0.42, 0.46, 0.55), vec3(1.1, 0.43, 0.18), twilight)
+               * (0.21 + twilight * 0.4) * glancing * smoothstep(-0.14, 0.08, sunDot);
+#if CLOUD_OCTAVES >= 4
+    // A reflected ray can sample the same weather as the sky and its shadow.
+    // Suppress negative slopes on a rough sea before intersecting the shell.
+    if (uWeatherMapped && uDetailBoost > 0.01 && elevR > 0.0) {
+      vec3 refRay = normalize(mix(reflect(-V, up), R, 0.57));
+      vec2 cloudDist = raySphere(P, refRay, uPlanetCenter, uCloudRadius);
+      vec3 local = mat3(uCloudInvMatrix) * (P - uPlanetCenter + max(0., cloudDist.y) * refRay);
+      float reflected = weatherSample(local).r * uCloudOpacity * min(1., uDetailBoost);
+      skyRefl += sunLight * (0.42 + glancing * 0.88) * reflected * smoothstep(0., 0.18, elevR);
+    }
+#endif
+    col = mix(col, skyRefl, fres * 0.79);
+    float facet = dot(N - up, normalize(L + up + 0.4 * V));
+    col += water * ambient * resolvedSlope * (1.46 * max(-0.3, facet) + 0.54 * crest);
+    col += (sunLight + skyLight(up, up, sunDot)) * (0.024 * resolvedSlope * max(0., 2.61 * facet + 0.53 * crest));
 
-    // The sun glint keeps a broad, bounded peak so the water remains readable around it.
     if (dayMask > 0.001) {
-      float rough = mix(0.13, 0.25, uWaves);
-      vec3 glintTint = mix(vec3(1.0), vec3(1.15, 0.85, 0.62), twilight * 0.55);
-      col += sunLight * glintTint * boundedSunSpecular(N, V, L, rough, 0.022) * 1.85;
+      vec3 glintTint = mix(vec3(1.0), vec3(1.35, 0.76, 0.49), twilight * 0.72);
+      float shine = sunGlitter(N, V, L, uWaves, resolvedSlope);
+      col += sunLight * glintTint * shine;
     }
 
     // Shoreline foam.
@@ -222,6 +218,17 @@ void main() {
     alpha = max(alpha, fres * 0.9);
 #endif
     if (uFoam > 0.001) {
+#ifndef FLAT_SHADED
+      // Wind tears bright flecks off the steeper crests. Resolve them only
+      // at a distance where they remain stable under the moving camera.
+      float spray = uFoam * uWaves * smoothstep(0.52, 0.96, crest) * resolvedSlope * resolvedSlope;
+      if (spray > 0.001) {
+        float lace = textureLod(uWeatherNoise, dir * 34. - vec3(uTime * 0.061, 0., 0.), 0.).g;
+        spray *= smoothstep(0.2, 0.78, lace);
+        col += vec3(0.67, 0.89, 0.94) * (sunLight + ambient) * spray * 0.31;
+        alpha = max(alpha, 0.52 * spray);
+      }
+#endif
       float zone = 1.0 - smoothstep(0.0, 0.02, dz);
       if (zone > 0.0) {
         float resolved = 1.0 - smoothstep(0.003, 0.013, footprint);
@@ -243,16 +250,7 @@ void main() {
   }
 
   if (ice > 0.0) {
-    float cracks = smoothstep(0.90, 1.0, 1.0 - abs(snoise(dir * 45.0)));
-    vec3 iceAlb = mix(uIceColor * 0.90, uIceColor * vec3(0.46, 0.74, 0.95), cracks * 0.68);
-    if (uSeaIceBias < 0.0) {
-      // Continental ice reads as a solid plate. Turquoise shear seams separate the rafts without blowing out white.
-      float shear = abs(snoise(dir * vec3(13.0, 42.0, 22.0) + uSeedOffset));
-      float seams = 1.0 - smoothstep(0.016, 0.085, shear);
-      iceAlb = mix(iceAlb, iceAlb * vec3(0.24, 0.62, 0.92), seams * 0.92);
-    }
-    vec3 iceCol = iceAlb * (sunLight * (0.24 + 0.76 * max(dot(up, L), 0.0)) + ambient);
-    if (dayMask > 0.001) iceCol += sunLight * boundedSunSpecular(N, V, L, 0.25, 0.045) * 0.62;
+    vec3 iceCol = packIce(dir, up, P, V, footprint, sunLight, ambient);
     col = mix(col, iceCol, ice);
     alpha = mix(alpha, 1.0, ice);
   }
@@ -261,7 +259,8 @@ void main() {
   if (uGlow > 0.001) {
     float night = 1.0 - smoothstep(-0.2, 0.1, sunDot);
     float pulse = 0.75 + 0.25 * sin(uTime * 0.8 + snoise(dir * 9.0) * 4.0);
-    col += uShallow * uGlow * (0.15 + night * 0.85) * (1.2 - deepT) * pulse * 1.2;
+    float plankton = filament * 0.58 + smoothstep(0.29, 0.87, crest) * resolvedSlope;
+    col += uShallow * uGlow * (0.11 + night * 0.89) * (1.2 - deepT + plankton) * pulse * 1.6;
   }
   if (uShoreGlow > 0.001) {
     // Bioluminescent surf: glowing wave bands along every shore, strongest at night.

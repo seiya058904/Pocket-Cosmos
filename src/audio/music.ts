@@ -6,7 +6,8 @@
  * engine's sound effects read the same harmony (`chordAt`) so nothing struck ever clashes.
  */
 import type { AudioEngine, Mood } from './AudioEngine';
-import { asr, bell, CELESTA, clamp, curve, glass, noiseLayer, pad, type Dest, type Voice } from './synth';
+import { compose, type Instrument, type Motif, type Subject } from './motif';
+import { asr, bell, BOWL, CELESTA, clamp, curve, glass, GLASS_BELL, noiseLayer, pad, type Dest, type PartialDef, type Voice } from './synth';
 import { chordPcs, CHORDS, mtof, nextChord, tonesIn, voiceChord, type ChordName } from './tuning';
 
 /** A track schedules one event at `t` and returns the seconds until its next event. */
@@ -53,6 +54,8 @@ export class MoodLayer {
   readonly amb: Dest;
   readonly born: number;
   resolved = false;
+  readonly motif?: Motif;
+  phrase = 0;
   private readonly def: MoodDef;
   private readonly faders: GainNode[];
   private readonly next: number[];
@@ -69,8 +72,10 @@ export class MoodLayer {
     readonly mood: Mood,
     now: number,
     fade: number,
+    subject?: Subject,
   ) {
     this.def = MOODS[mood]!;
+    if (subject) this.motif = compose(subject);
     const ctx = e.context;
     const fader = (to: AudioNode): GainNode => {
       const g = ctx.createGain();
@@ -121,6 +126,10 @@ export class MoodLayer {
     this.chord(now, 'I', len, RES_PAD, 'chord', 0.35);
     const i = this.def.tracks.findIndex(([n]) => n === 'chords');
     if (i >= 0) this.next[i] = now + len;
+    if (this.motif) {
+      const bells = this.def.tracks.findIndex(([n]) => n === 'bells');
+      if (bells >= 0) this.next[bells] = now + 1.74;
+    }
   }
 
   retire(now: number, fade: number): void {
@@ -274,9 +283,59 @@ interface FragmentStyle {
   gap: readonly [number, number];
 }
 
+const mallets: Record<Exclude<Instrument, 'bow' | 'reed'>, {
+  partials: readonly PartialDef[]; tau: number; attack: number; gain: number;
+}> = {
+  tide: { partials: [[1, 1, 1, .42], [2.01, .24, .36], [3.99, .08, .24]], tau: 1.26, attack: .048, gain: 1.18 },
+  frost: { partials: GLASS_BELL, tau: 1.5, attack: .011, gain: .87 },
+  ember: { partials: BOWL, tau: 1.05, attack: .026, gain: 1.26 },
+  solar: { partials: [[1, 1, 1], [2, .35, .85, .51], [3, .14, .52], [4.01, .07, .41]], tau: 1.4, attack: .19, gain: 1.06 },
+  pulse: { partials: [[1, 1, 1], [1.997, .37, .51], [4, .07, .26]], tau: .29, attack: .016, gain: 1.15 },
+  clock: { partials: [[1, 1, 1], [2.76, .2, .52], [5.4, .11, .27], [8.9, .03, .13]], tau: .58, attack: .005, gain: 1.06 },
+};
+
+/** Re-state the identifying phrase over the live chord walk. Alternate calls and replies. */
+function playMotif(L: MoodLayer, t: number, motif: Motif, o: FragmentStyle): number {
+  const { voice, lo, notes } = motif;
+  const answer = L.phrase++ % 2 !== 0;
+  const e = L.e;
+  const pool = L.tonesAt(t, lo, lo + 24);
+  e.begin(`${L.mood}.motif`, 3, L);
+  for (const [i, note] of notes.entries()) {
+    if ((answer && i === 0) || !pool.length) continue;
+    const at = t + note.time * (answer ? 1.12 : 1);
+    const position = answer ? 5 - note.degree : note.degree;
+    const hz = mtof(pool[clamp(position, 0, pool.length - 1)]);
+    const tail = i === notes.length - 1;
+    const common = {
+      level: o.level * note.accent * (answer ? .8 : 1),
+      pan: answer ? -note.pan : note.pan, send: o.send, dest: L.music,
+    };
+    if (voice === 'bow' || voice === 'reed') {
+      const bowed = voice === 'bow';
+      const bend = (answer ? -1 : 1) * (bowed ? .18 : .08);
+      L.keep('motif', glass(e, at, hz * 2 ** (-bend / 12), {
+        ...common, attack: bowed ? .62 : .13, hold: bowed ? .49 : .18, release: tail ? 3.7 : bowed ? 2.2 : 1.08,
+        beat: bowed ? .45 : .22, harm: bowed ? .17 : .26, bow: bowed ? .08 : .032,
+        glide: bend, glideTime: bowed ? 1 : .22,
+      }));
+    } else {
+      const a = mallets[voice];
+      L.keep('motif', bell(e, at, hz, {
+        ...common, level: common.level * a.gain, partials: a.partials, attack: a.attack, tau: a.tau * (tail ? 1.46 : 1),
+      }));
+    }
+  }
+  return o.every[0] + e.rng() * (o.every[1] - o.every[0]);
+}
+
 /** Sparse celesta fragments: 2–5 chord tones, rubato, mostly stepwise. */
 function fragments(o: FragmentStyle): Track {
   return (L, t) => {
+    if (L.motif) {
+      if (L.mood === 'appraisal' && !L.resolved) return 1;
+      return playMotif(L, t, L.motif, o);
+    }
     const e = L.e;
     const r = e.rng;
     const pool = L.tonesAt(t, o.lo, o.hi);

@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
+export const EXPECTED_ARCHETYPES = 34;
 
 export function options(argv = process.argv.slice(2)) {
   const result = { positional: [] };
-  const flags = new Set(['software', 'smoke', 'quick', 'allow-no-gpu', 'stress', 'session', 'reduced', 'blind', 'fault', 'catalogue', 'pods']);
+  const flags = new Set(['software', 'smoke', 'quick', 'allow-no-gpu', 'stress', 'session', 'reduced', 'blind', 'fault', 'catalogue', 'pods', 'guide']);
   while (argv.length) {
     const arg = argv.shift();
     if (!arg.startsWith('--')) {
@@ -42,10 +43,10 @@ export function baseUrl(opts) {
   return url;
 }
 
-export function chromiumRuntime() {
+function browserRuntime() {
   const module = process.env.PLAYWRIGHT_CORE;
   try {
-    return require(module && isAbsolute(module) ? resolve(module) : (module ?? 'playwright-core')).chromium;
+    return require(module && isAbsolute(module) ? resolve(module) : (module ?? 'playwright-core'));
   } catch (cause) {
     throw new Error('Set PLAYWRIGHT_CORE to the installed playwright-core directory or use a local installation.', { cause });
   }
@@ -62,12 +63,16 @@ export function chromiumExecutable() {
 }
 
 export async function launch(mode = 'hardware') {
+  if (process.env.FIREFOX_EXECUTABLE) {
+    if (mode === 'software') throw new Error('The SwiftShader preset requires Chromium.');
+    return browserRuntime().firefox.launch({ headless: true, executablePath: process.env.FIREFOX_EXECUTABLE });
+  }
   const args = mode === 'software'
     ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     : mode === 'hardware'
       ? [...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), '--enable-gpu', '--ignore-gpu-blocklist']
       : ['--disable-gpu'];
-  return chromiumRuntime().launch({ headless: true, executablePath: chromiumExecutable(), args });
+  return browserRuntime().chromium.launch({ headless: true, executablePath: chromiumExecutable(), args });
 }
 
 function isDefaultFavicon(url) {
@@ -101,7 +106,10 @@ export async function observePage(page, issues, notes) {
     const entry = { kind: `console-${level}`, text, url };
     const performanceNote = text === 'THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported.'
       || /^\[\.WebGL-0x[\da-f]+\]GL Driver Message \(OpenGL, Performance, GL_CLOSE_PATH_NV, High\): GPU stall due to ReadPixels(?: \(this message will no longer repeat\))?$/.test(text);
-    if (level === 'warning' && (knownAngleWarning(text) || performanceNote)) {
+    // Firefox reports implementation-dependent bilinear PCF. The shader
+    // still combines nine weighted taps on devices that round to nearest.
+    const depthFilterNote = /WebGL warning: draw\w+: Depth texture comparison requests .*Filtering, but behavior is implementation-defined/.test(text);
+    if (level === 'warning' && (knownAngleWarning(text) || performanceNote || depthFilterNote)) {
       notes.push(entry);
     } else if (level === 'error' && isDefaultFavicon(url) && /status of 404\b/.test(text)) {
       notes.push(entry);
@@ -136,7 +144,7 @@ export async function identity(page) {
     const stage = (window.__lab ?? window.__pc)?.stage;
     if (!stage) return { dpr: devicePixelRatio };
     const gl = stage.renderer.getContext();
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const ext = /Firefox\//.test(navigator.userAgent) ? null : gl.getExtension('WEBGL_debug_renderer_info');
     const vendor = gl.getParameter(ext?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR);
     const renderer = gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
     return {
@@ -170,6 +178,7 @@ export async function run(name, opts, task) {
   try {
     browser = await launch(opts.browserMode ?? mode);
     report.browser = browser.version();
+    report.engine = browser.browserType().name();
     if (opts.smoke) {
       const page = await browser.newPage();
       await page.setContent('<main>Pocket Cosmos QA</main>');

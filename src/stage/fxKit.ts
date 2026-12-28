@@ -56,8 +56,8 @@ class OrbVisualImpl implements GlassFx {
 
 class PodAdapter implements PodFx {
   readonly pod: Pod;
-  constructor(tier: PodTier) {
-    this.pod = new Pod(tier);
+  constructor(tier: PodTier, stage: Stage) {
+    this.pod = new Pod(tier, { quality: stage.quality.level });
   }
   get object(): THREE.Object3D {
     return this.pod.group;
@@ -79,8 +79,8 @@ class PodAdapter implements PodFx {
   setGradeHint(grade: number, strength: number): void {
     this.pod.setGradeHint(grade, strength);
   }
-  update(time: number, dt: number): void {
-    this.pod.update(time, dt);
+  update(time: number, dt: number, turn: number): void {
+    this.pod.update(time, dt, turn);
   }
 }
 
@@ -138,7 +138,7 @@ class DustAdapter implements DustFx {
 let orbSeed = 1;
 
 export function createFxKit(stage: Stage): FxKit & { podImpl: Pod; dustImpl: Stardust } {
-  const pod = new PodAdapter(0);
+  const pod = new PodAdapter(0, stage);
   const dust = new DustAdapter(stage);
   return {
     pod,

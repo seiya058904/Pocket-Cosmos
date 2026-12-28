@@ -5,7 +5,7 @@
  *   Copyright (C) 2011 Ashima Arts. Copyright (C) 2011-2022 Stefan Gustavson.
  *   Distributed under the MIT License.
  */
-export const NOISE_GLSL = /* glsl */ `
+const SIMPLEX = /* glsl */ `
 vec3 tp_mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec4 tp_mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec4 tp_permute(vec4 x) { return tp_mod289(((x * 34.0) + 10.0) * x); }
@@ -57,6 +57,23 @@ float snoise(vec3 v) {
   return 105.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
 
+`;
+
+// Two independent channels, in different non-commensurate coordinate frames.
+// Mixing the lattices hides the tile period at grazing angles. Using explicit
+// LOD keeps reads well defined inside non-uniform weather/material branches.
+const VOLUME = /* glsl */ `
+uniform highp sampler3D uWeatherNoise;
+uniform highp sampler3D uCells;
+float snoise(vec3 p) {
+  const mat3 turn = mat3(2., 2., -1., -2., 1., -2., -1., 2., 2.) / 3.;
+  float a = textureLod(uWeatherNoise, turn * p * (1.53 / 8.), 0.).r - 0.5;
+  float b = textureLod(uWeatherNoise, p * (1.86 / 8.), 0.).g - 0.5;
+  return clamp(a * 2.13 + b * 1.44, -1., 1.);
+}
+`;
+
+const FRACTAL = /* glsl */ `
 // Fractal sum with a dynamic octave count (max 8). Output roughly in [-1, 1].
 float fbm(vec3 p, int octaves) {
   float sum = 0.0;
@@ -78,3 +95,6 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 `;
+
+export const NOISE_GLSL = SIMPLEX + FRACTAL;
+export const VOLUME_NOISE_GLSL = VOLUME + FRACTAL;

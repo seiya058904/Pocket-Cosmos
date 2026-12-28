@@ -1,7 +1,8 @@
-import type { BlackHoleParams, NebulaParams, ProtoDiscParams, ShatteredParams } from '../bodies/anomaly/params';
+import type { BlackHoleParams, CometParams, GalaxyParams, NebulaParams, ProtoDiscParams, ShatteredParams } from '../bodies/anomaly/params';
 import type { GiantRender } from '../bodies/giant/params';
 import type { StarRender } from '../bodies/star/params';
-import type { AldersonRender, DysonRender, RingworldRender } from '../bodies/structure/params';
+import type { AldersonRender, CylinderRender, DysonRender, RingworldRender } from '../bodies/structure/params';
+import { buildSkyChart, isSkyChart, SKY_STYLES, type SkyStyle } from '../bodies/terrestrial/skyChart';
 import { DEFAULT_PARAMS } from '../planet/params';
 import type { SaveData } from '../save/schema';
 import type { Catalog } from './catalog';
@@ -29,6 +30,12 @@ const STAR_NUMBERS = Object.keys({
   flares: true, jets: true, magstorm: true, lumSolar: true, radiusKm: true,
   massEarths: true,
 } satisfies RequiredNumbers<StarRender>);
+
+const CYLINDER_NUMBERS = Object.keys({
+  seed: true, radius: true, half: true, offset: true, sectors: true, aperture: true,
+  ribs: true, spin: true, phase: true, roll: true, yaw: true, wing: true, cities: true,
+  life: true, rivers: true, radiusKm: true, massKg: true, surfaceK: true,
+} satisfies RequiredNumbers<CylinderRender>);
 
 const DYSON_NUMBERS = Object.keys({
   seed: true, starScale: true, radius: true, completion: true, freq: true,
@@ -68,6 +75,16 @@ const NEBULA_NUMBERS = Object.keys({
   cavity: true, pillars: true, reflection: true, brightness: true, massSolar: true,
   radiusLy: true,
 } satisfies RequiredNumbers<NebulaParams>);
+
+const GALAXY_NUMBERS = Object.keys({
+  seed: true, arms: true, winding: true, bar: true, phase: true, spin: true, tiltX: true,
+  tiltZ: true, height: true, dust: true, activity: true, radiusLy: true, stars: true,
+} satisfies RequiredNumbers<GalaxyParams>);
+
+const COMET_NUMBERS = Object.keys({
+  seed: true, waist: true, shear: true, ice: true, tilt: true, phase: true, spin: true,
+  tail: true, bend: true, fan: true, radiusKm: true, density: true, tempK: true,
+} satisfies RequiredNumbers<CometParams>);
 
 const PROTODISC_NUMBERS = Object.keys({
   starTemp: true, discIn: true, discOut: true, flare: true, tiltX: true,
@@ -130,6 +147,9 @@ function storm(shape: Shape): boolean {
 function giant(value: Shape): boolean {
   return finite(value, GIANT_NUMBERS) && palette(value.light, 1) && palette(value.dark, 1) && typeof value.polar === 'string'
     && positive(value.radiusKm) && objects(value.storms, storm)
+    && (value.kind !== 'tempest' || (count(value.cells,1,7) && finite(value,['sprites'])
+      && (value.storms as unknown[]).length >= (value.cells as number)
+      && ['maelstrom','couplet','storm_train','sprites'].includes(value.variant as string)))
     && (value.companionClouds == null || objects(value.companionClouds, storm))
     && (value.waveK == null || vector(value.waveK, 2))
     && (value.rogue == null || (typeof value.rogue === 'number' && Number.isFinite(value.rogue)))
@@ -145,6 +165,9 @@ function star(value: unknown): boolean {
     && typeof value.coronaColor === 'string'
     && optional(value.companion, (c) => positive(c.size) && positive(c.orbit) && finite(c, ['tempK', 'speed', 'phase', 'incl']))
     && optional(value.nebula, (n) => positive(n.radius) && finite(n, ['lobes', 'waist', 'axisTilt', 'axisAz']))
+    && (value.kind !== 'magnetar' || record(value.magnetar))
+    && optional(value.magnetar, (m) => count(m.loops, 3, 18) && positive(m.period) && positive(m.height)
+      && typeof m.ice === 'string' && typeof m.fire === 'string' && finite(m, ['twist','phase','obliquity','seismic']))
     && optional(value.pulsar, (p) => positive(p.period) && finite(p, ['magTilt', 'beamLen', 'beamWidth', 'fieldLines', 'torus']))
     && optional(value.binary, (b) =>
       positive(b.sep) && positive(b.r2) && positive(b.temp2) && positive(b.colorTemp2)
@@ -153,6 +176,13 @@ function star(value: unknown): boolean {
 }
 
 function structure(value: Shape): boolean {
+  if (value.kind === 'cylinder') {
+    const p = value.palette;
+    return finite(value,CYLINDER_NUMBERS) && positive(value.radius) && positive(value.half)
+      && count(value.ribs, 2, 16) && count(value.sectors, 2, 8)
+      && positive(value.aperture) && value.aperture < 1 && vector(value.noiseOff)
+      && record(p) && ['name','inner','frame','glow','panel','sheen'].every(k => typeof p[k] === 'string');
+  }
   if (!star(value.star) || (value.displayStar != null && !star(value.displayStar))
     || !record(value.palette) || typeof value.palette.frame !== 'string'
     || !objects(value.docks, (d) => finite(d, ['lon', 'lat', 'size']))
@@ -199,6 +229,20 @@ function anomaly(value: Shape): boolean {
       && objects(stars, (s) => vector(s.p) && vector(s.c) && positive(s.lum))
       && optional(value.jets, (j) => count(j.star, 0, stars.length - 1) && vector(j.dir) && vector(j.color) && positive(j.length));
   }
+  if (value.kind === 'galaxy') {
+    return finite(value, GALAXY_NUMBERS) && count(value.arms, 1, 24) && positive(value.height)
+      && ['offset', 'bulge', 'disc', 'knots'].every(key => vector(value[key]))
+      && ['grand', 'barred', 'cartwheel', 'tidal'].includes(String(value.variant));
+  }
+  if (value.kind === 'comet') {
+    return finite(value, COMET_NUMBERS) && positive(value.tail) && positive(value.fan)
+      && vector(value.axes) && (value.axes as number[]).every(positive)
+      && vector(value.gas) && vector(value.ion) && vector(value.dust)
+      && Array.isArray(value.pits) && count(value.pits.length, 1, 48)
+      && objects(value.pits, p => finite(p, ['u', 'v', 'depth', 'jet']) && positive(p.width))
+      && Array.isArray(value.fragments) && value.fragments.length <= 16
+      && objects(value.fragments, f => vector(f.offset) && finite(f, ['speed']) && positive(f.size));
+  }
   if (value.kind === 'protodisc') {
     return finite(value, PROTODISC_NUMBERS) && orbit({ inner: value.discIn, outer: value.discOut })
       && ['starColor', 'dustA', 'dustB', 'jetColor', 'noise'].every((key) => vector(value[key]))
@@ -208,7 +252,7 @@ function anomaly(value: Shape): boolean {
 }
 
 function hasResolvedRender({ family, archetype, render }: BodySpec): boolean {
-  if (family === 'terrestrial') return planet(render);
+  if (family === 'terrestrial') return planet(render) && (archetype !== 'skyisles' || isSkyChart(render.sky));
   const value = family === 'anomaly' ? render : render[family];
   if (!record(value) || value.kind !== archetype) return false;
   if (family === 'giant') return giant(value);
@@ -225,6 +269,22 @@ export function recoverSavedRenders(catalog: Catalog, data: SaveData, repairs: s
     const archetype = catalog.archetype(spec.archetype);
     if (!archetype || archetype.family !== spec.family) continue;
     const { render } = archetype.build(spec.seed >>> 0, spec.grade);
+    if (spec.archetype === 'skyisles') {
+      // The hanging islands and the surface survive independently.
+      // Preserve a custom layout even if its partner was damaged.
+      const old = spec.render;
+      const validSky = isSkyChart(old.sky) ? old.sky : undefined;
+      const variant = old.variant as SkyStyle;
+      const style = validSky?.style ?? (SKY_STYLES.includes(variant) ? variant : render.variant as SkyStyle);
+      const sky = validSky ?? buildSkyChart(spec.seed,spec.grade,style);
+      if (planet(old)) {
+        spec.render = { ...old, sky, variant: style };
+        repairs.push('islands restored for ' + (spec.code || spec.id));
+        continue;
+      }
+      render.sky = sky;
+      render.variant = style;
+    }
     if (!hasResolvedRender({ ...spec, render })) continue;
     spec.render = render;
     repairs.push('render restored for ' + (spec.code || spec.id));

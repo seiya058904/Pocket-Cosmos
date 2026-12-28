@@ -23,7 +23,7 @@ export class FlightCamera {
   private readonly arc = new Quaternion();
   private readonly lastPosition = new Vector3();
   private readonly lastRotation = new Quaternion();
-  private startDistance = 4;
+  protected startDistance = 4;
   private startFov = 35;
   private roll = 0;
   private returning = false;

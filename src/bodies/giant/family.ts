@@ -23,10 +23,15 @@ const archetypes: ArchetypeDef[] = [
   giantArchetype('icegiant', '冰巨星', 'Ice Giant', '青蓝色的甲烷高空雾霭，深处藏着幽暗的风暴。', [4, 4, 3, 2, 1]),
   giantArchetype('exoticgiant', '瑰丽巨星', 'Exotic Giant', '宝石般的云带，极光与雷暴在夜面闪烁。', [0, 1, 2, 3, 3]),
   giantArchetype('hotjupiter', '热木星', 'Hot Jupiter', '紧贴恒星的灼热巨星，夜面透出熔炉般的红光。', [2, 3, 3, 2, 1]),
+  giantArchetype('tempest', '雷暴巨星', 'Tempest Giant', '带电云海围绕深邃的风眼升腾，枝状闪电穿过云墙。', [0, .62, 1.82, 3.1, 3]),
   giantArchetype('roguegiant', '流浪巨星', 'Rogue Giant', '独行于星际深暗的流浪气态巨行星，靠内部余热与极光点亮自身。', [0, 1, 2, 3, 3]),
 ];
 
 const traits: TraitDef[] = [
+  { id: 'cloud_arc', name: '云间电弧', desc: '分叉的闪电在风眼四周爬过云顶', valueMul: 1.12, topic: 'energy' },
+  { id: 'redsprites', name: '红色精灵', desc: '雷暴上方升起成簇的红色放电细丝', valueMul: 1.23, topic: 'energy' },
+  { id: 'cyclone_pair', name: '双生气旋', desc: '两座反向旋转的云墙隔着赤道相望', valueMul: 1.19, topic: 'trait' },
+  { id: 'storm_train', name: '风暴列岛', desc: '七座巨型气旋在赤道上交错排列', valueMul: 1.16, topic: 'trait' },
   { id: 'rings', name: '星环', desc: '冰尘与碎石组成的环系，有明暗相间的环缝', valueMul: 1.15, topic: 'trait' },
   { id: 'grandrings', name: '巨环', desc: '宽阔明亮的多重环系，远超行星本体', valueMul: 1.3, topic: 'trait' },
   { id: 'greatspot', name: '大红斑', desc: '持续数百年的巨型反气旋风暴', valueMul: 1.18, topic: 'trait' },

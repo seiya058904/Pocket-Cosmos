@@ -18,7 +18,7 @@ export interface Landmark {
   weight: number;
 }
 
-export type LandmarkKind = 'peak' | 'crater' | 'forest' | 'village' | 'lava' | 'volcano' | 'crystal' | 'ruin' | 'ice' | 'flora' | 'city' | 'reef';
+export type LandmarkKind = 'peak' | 'crater' | 'forest' | 'village' | 'lava' | 'volcano' | 'crystal' | 'ruin' | 'ice' | 'flora' | 'city' | 'reef' | 'sky';
 
 export type Landmarks = Partial<Record<LandmarkKind, Landmark>>;
 

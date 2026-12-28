@@ -10,6 +10,7 @@ import type { BuiltBody } from '../../cosmos/archetypes';
 import type { ArchetypeId, Grade } from '../../cosmos/spec';
 import { planetName } from '../../planet/names';
 import { DEFAULT_PARAMS, sanitizeParams, type PlanetParams } from '../../planet/params';
+import { buildSkyChart, type SkyStyle } from './skyChart';
 
 type P = PlanetParams;
 type Weights = Array<[string, number]>;
@@ -1051,6 +1052,45 @@ export function buildEcumenopolis(seed: number, grade: Grade): BuiltBody {
     ['cyclone', 0.3],
   ]);
   return finish(c);
+}
+
+/** A second habitable level above a low, misty archipelago. */
+export function buildSkyIsles(seed: number, grade: Grade): BuiltBody {
+  const c = start('skyisles',seed,grade,0x157e);
+  const { rng,p } = c;
+  const style = c.variant = pickVariant(c,[
+    ['cloud_forest',4], ['blossom_falls',3], ['opal_roots',2.67], ['hanging_gardens',2.2,2],
+  ]) as SkyStyle;
+  const opal = style==='opal_roots';
+  const bloom = style==='blossom_falls';
+  const temple = style==='hanging_gardens';
+  shapeBySize(c,rng.range(.19,.38));
+  const hue = rng.range(177,210);
+  Object.assign(p,{
+    axialTilt:rng.range(8,21), spinSpeed:rng.range(.12,.18),
+    seaLevel:rng.range(.269,.341), temperature:rng.range(.108,.169), humidity:.31,
+    heightScale:.043, mountainHeight:.36, continentScale:1.83, terraces:temple ? .62 : .24,
+    oceanShelves:bloom ? .93 : .64, oceanClarity:.81, shoreGlow:opal ? .68 : .26,
+    trees:.67, rocks:.21, crystals:opal ? .54 : 0, crystalTerrain:opal ? .69 : 0,
+    cJungle:opal ? '#4a75a4' : '#277265', cGrass:bloom ? '#bbd882' : '#7cb877',
+    cForest:bloom ? '#c98ea9' : '#357b6a', cTaiga:'#21534d', cSand:'#f6d6af',
+    cRock:opal ? '#645791' : '#777072', cSnow:'#fff7eb', cDesert:'#d2bd86',
+    cShallow:hsl(hue-9,.74,.53), cDeep:hsl(hue+17,.82,.19), cGlow:opal ? '#f28dff' : '#5bffdb',
+    cSky:opal ? '#9789fa' : '#5a9ee9', cHaze:bloom ? '#ffc8bc' : '#aceafb', cCloud:'#faf6ff',
+    atmoDensity:.77, atmoHeight:.202, haze:.32, cloudOpacity:.74, cloudSpeed:.74,
+    cloudStyle:temple || style==='cloud_forest' ? 'puffs' : 'layer', cloudAltitude:.097,
+    cloudCoverage:bloom ? .336 : .21, cloudScale:2.49, cloudStorms:.42, cirrus:.14,
+  });
+  c.traits.push('skyfalls',({
+    cloud_forest:'cloud_pines', blossom_falls:'blossom_rain', opal_roots:'prism_roots', hanging_gardens:'sky_temples',
+  } as const)[style]);
+  if (temple) applyCiv(c,rng.int(2,3));
+  else applyCiv(c,0);
+  defaultMoons(c,.24);
+  rollTraits(c,[['iris_clouds',2],['aurora',1.8],['twin_moons',1.15],['reefs',.92]]);
+  const body = finish(c);
+  body.render.sky = buildSkyChart(seed,grade,style);
+  return body;
 }
 
 export function buildEyeball(seed: number, grade: Grade): BuiltBody {

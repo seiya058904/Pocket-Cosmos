@@ -1,7 +1,7 @@
 /* Adapted for Pocket Cosmos: scale-aware (planet-unit lighting), formation and new surface features. See NOTICE.md. */
 import * as THREE from 'three';
 import { COMMON_GLSL } from '../shaders/common';
-import { NOISE_GLSL } from '../shaders/noise';
+import { VOLUME_NOISE_GLSL } from '../shaders/noise';
 import { PROP_COLORS } from '../propGeometry';
 import type { QualityDefines } from '../quality';
 
@@ -28,6 +28,12 @@ varying float vHeight;
 varying float vFoliage;
 varying vec3 vTint;
 varying vec3 vTint2;
+#ifndef PUFF
+varying vec3 vModel;
+varying vec3 vModelNormal;
+varying vec3 vLocalView;
+flat varying float vInstance;
+#endif
 
 // Ease-out with a small overshoot: props pop up and settle.
 float growth(float birth) {
@@ -79,13 +85,17 @@ void main() {
   vTint2 = vec3(1.0);
 #else
   vTint2 = aTint2;
+  vInstance = ih;
+  vModel = position;
+  vModelNormal = normal;
+  vLocalView = transpose(mat3(modelMatrix) * mat3(instanceMatrix)) * (cameraPosition - wp.xyz);
 #endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
 const FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 ${COMMON_GLSL}
 
 uniform vec3 uWoodColor;
@@ -94,9 +104,9 @@ uniform vec3 uWindowGlow;
 uniform vec3 uStoneColor;
 uniform vec3 uAccentColor;
 uniform vec3 uPuffColor;
-uniform vec3 uSmokeColor;
 uniform vec3 uMetalColor;
 uniform vec3 uBoneColor;
+uniform vec3 uVolcanoHeat;
 // Puffs closer to the camera than this dissolve (screen-door), so a camera flying among the
 // clouds can see past them. 0 = off.
 uniform float uNearFade;
@@ -109,6 +119,12 @@ varying float vHeight;
 varying float vFoliage;
 varying vec3 vTint;
 varying vec3 vTint2;
+#ifndef PUFF
+varying vec3 vModel;
+varying vec3 vModelNormal;
+varying vec3 vLocalView;
+flat varying float vInstance;
+#endif
 varying float vLight;
 
 void main() {
@@ -120,6 +136,7 @@ void main() {
   vec3 V = normalize(camP - P);
   float sunDot = dot(up, L);
   vec3 ambient = uAmbient * (0.15 + 0.85 * smoothstep(-0.25, 0.5, sunDot));
+  ambient += vec3(0.014, 0.024, 0.055) * (1. - smoothstep(-0.21, 0.04, sunDot)) * uAtmoOn;
   // Sky light: bright from above, dimmer bounce from below.
   vec3 sky = skyLight(N, up, sunDot);
 
@@ -157,16 +174,51 @@ void main() {
   if (part == 0) base = uWoodColor;
   else if (part == 1) base = vTint;
   else if (part == 2 || part == 5) base = vTint2;
-  else if (part == 3) base = uWindowColor;
+  else if (part == 3 || part == 13) base = uWindowColor;
   else if (part == 6) base = uStoneColor;
   else if (part == 8) base = vTint2 * 0.3;
   else if (part == 9 || part == 10) base = vTint;
-  else if (part == 11) base = uSmokeColor;
   else if (part == 12) base = uMetalColor;
   else if (part == 14) base = uBoneColor;
+  else if (part == 16) base = vTint;
+  else if (part == 19) base = vTint2 * vec3(0.95, 0.77, 0.61);
+  else if (part == 18) base = vec3(0.055, 0.218, 0.094);
   else base = uAccentColor;
 
   float ao = vAO * mix(0.62, 1.0, smoothstep(0.0, 0.3, vHeight));
+  float footprint = length(fwidth(vModel));
+  float detail = 1. - smoothstep(0.054, 0.18, footprint);
+  vec3 model = vModel + vInstance * 8.;
+  if (vFoliage > 0.5) {
+    // Coloured clusters within each canopy, darker waxy leaves at its
+    // base, lime or amber edges where the sun can transmit through.
+    vec4 leaves = textureLod(uCells, model * vec3(1.6, 2.8, 1.6), 0.);
+    float grain = smoothstep(0.22, 0.52, leaves.r + 0.19 * leaves.b);
+    float crown = smoothstep(0.21, 1.1, vHeight);
+    base *= mix(vec3(0.52, 0.66, 0.63), vec3(0.97, 0.94, 0.88), crown);
+    base *= 0.89 + (leaves.b * 0.45 - grain * 0.25) * detail;
+    base += vec3(0.074, 0.051, 0.004) * crown * leaves.a * detail;
+  } else if (part == 2) {
+    // Cool enamel and warm masonry in alternate neighbourhoods.
+    base *= mix(vec3(0.77, 0.85, 0.94), vec3(1., 0.89, 0.73), vInstance);
+    float joints = abs(fract(vHeight * 23.) - 0.5);
+    base *= 1. - 0.11 * (1. - smoothstep(0.028, 0.083, joints)) * (1. - smoothstep(0.005, 0.024, footprint));
+  } else if (part == 19) {
+    float axis = abs(vModelNormal.x) > abs(vModelNormal.z) ? vModel.z : vModel.x;
+    vec2 stone = vec2(axis * 7.4, vHeight * 15.1515);
+    stone.x += floor(stone.y) * 0.5;
+    float block = hash12(floor(stone) + vInstance * 42.);
+    vec2 edge = abs(fract(stone) - 0.5);
+    float mortar = smoothstep(0.436, 0.49, max(edge.x, edge.y));
+    float dust = textureLod(uWeatherNoise, model * 5.6, 0.).r;
+    base *= (0.6 + 0.48 * block - 0.32 * mortar * detail + 0.43 * (dust - 0.5));
+  } else if (part == 5 || part == 0) {
+    float bark = textureLod(uWeatherNoise, model * vec3(3.1, 0.36, 3.1), 0.).b;
+    base *= 0.96 + (bark - 0.5) * 1.03 * detail;
+  } else if (part == 6 || part == 1) {
+    vec2 mineral = textureLod(uWeatherNoise, model * vec3(1.4, 2.4, 1.4), 0.).rg - 0.5;
+    base *= 0.91 + detail * (0.31 * mineral.r + 0.39 * mineral.g);
+  }
   float NdotL = dot(N, L);
   float diff = max(NdotL, 0.0);
   // Foliage scatters light around the crown: softer wrap and light shining through the leaves.
@@ -175,35 +227,76 @@ void main() {
   vec3 H = normalize(L + V);
   if (vFoliage > 0.5) {
     float through = pow(max(dot(-V, L), 0.0), 3.0) * 0.5 + 0.1 * smoothstep(-0.2, 0.5, -NdotL);
-    col += base * base * 1.6 * sunLight * through * ao;
+    col += base * base * 1.04 * sunLight * through * ao;
   } else if (part == 1) {
     // A faint sheen on roofs, rocks and cacti.
     col += sunLight * pow(max(dot(N, H), 0.0), 24.0) * 0.05;
   }
   float glowNight = 1.0 - smoothstep(-0.2, 0.1, sunDot);
   if (part == 8) {
-    // Lava, glow bulbs, mushroom gills: emissive, brightest at night, gently pulsing.
-    float pulse = 0.85 + 0.15 * sin(uTime * 1.6 + vHeight * 7.0 + vTint.r * 13.0);
+    // Glow bulbs and mushroom gills. Each colony has a separate pulse.
+    float pulse = 0.77 + 0.23 * sin(uTime * 1.6 + vHeight * 7.0 + vInstance * 13.0);
+    float veins = textureLod(uCells, model * 1.3, 0.).g;
+    pulse *= 0.62 + 0.84 * smoothstep(0.0, 0.26, veins);
     col += vTint2 * (1.2 + 2.0 * glowNight) * pulse;
   } else if (part == 9) {
-    // Crystal: deep faceted gemstone refraction, subtle spectral dispersion and glowing heart.
-    float ndv = max(dot(N, V), 0.0);
-    float fres = pow(1.0 - ndv, 2.6);
-    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + ndv * 1.45 + vHeight * 0.9));
-    vec3 deepCore = base * base * 0.75;
-    col = mix(deepCore * (sunLight * (0.35 + 0.65 * diff) + (sky + ambient) * 0.8), col * mix(vec3(1.0), irid * 1.45, 0.55), 0.42 + 0.58 * fres);
-    col += sunLight * pow(max(dot(N, H), 0.0), 110.0) * 1.45;
-    col += vTint2 * (0.18 + 0.76 * glowNight) * (0.32 + 0.68 * fres) * (0.45 + 0.55 * smoothstep(0.0, 1.15, vHeight));
+    // Trace short refracted chords through a mineral inclusion field in
+    // model space. Inclusions slide behind the cuts as the camera orbits.
+    vec3 internal = refract(-normalize(vLocalView), normalize(vModelNormal), 0.654);
+    float ndv = clamp(dot(N, V), 0., 1.);
+    float fres = pow(1. - ndv, 3.);
+    vec3 ray = model + internal * 0.057;
+    vec3 dye = 0.5 + 0.5 * cos(6.28318 * (vec3(0., 0.33, 0.67) + ndv * 0.84 + ray.y * 0.78 + vInstance));
+    vec3 axis = vec3(ray.x - ray.y * 0.22, ray.y, ray.z + ray.y * 0.17);
+    vec3 prism = textureLod(uCells, axis * vec3(1.42, 0.247, 1.03), 0.).rgb;
+    vec3 seam = textureLod(uCells, (ray + internal * 0.113) * 3.82, 0.).rgb;
+    float inclusion = (1. - smoothstep(0.023, 0.068, seam.g)) * detail;
+    float glow = smoothstep(0.2, 0.64, prism.r) * (0.45 + 0.55 * prism.b);
+    float flash = (1. - smoothstep(0.006, 0.032, abs(prism.g - 0.052))) * prism.b;
+    vec3 tint = mix(base * base * 0.65, base * 0.94 + 0.11 * dye, glow * 0.81 + 0.12);
+    col = tint * (sunLight * (0.18 + diff * 0.39) + (sky + ambient) * ao);
+    vec3 reflected = reflect(-V, N);
+    float band = smoothstep(-0.23, 0.09, dot(reflected, up));
+    vec3 scatter = mix(vTint2, vec3(0.8, 0.97, 1.), 0.148);
+    col += scatter * (0.027 + 0.22 * glow + 0.61 * fres + 0.24 * flash + 0.079 * inclusion)
+         * (0.43 + glowNight * 0.68 + vHeight * 0.39);
+    col += sunLight * (mix(dye, vec3(1.), 0.36) * (0.093 * band + 0.24 * fres)
+         + pow(max(dot(N, H), 0.0), 124.) * 1.63);
   } else if (part == 10) {
-    // Ice: bright rims, light shining through thin edges, a crisp glint.
-    float ndv = max(dot(N, V), 0.0);
+    float ndv = clamp(dot(N, V), 0., 1.);
+    vec3 veil = textureLod(uWeatherNoise, model * vec3(1.12, 2.58, 0.91), 0.).rgb - 0.5;
+    vec3 seams = textureLod(uCells, model * vec3(1.32, 0.66, 1.25) + veil * 0.13, 0.).rgb;
+    float line = abs(sin(vHeight * 17. + 1.7 * veil.y + vModel.x * 3.65));
+    float bands = (1. - smoothstep(0., 0.16, line)) * detail;
+    float fractures = 1. - smoothstep(0.01, 0.084, seams.g);
+    float ice = smoothstep(0.12, 0.85, 1. - vHeight + 0.45 * veil.r - vModelNormal.y * 0.56);
+    col *= mix(vec3(0.98), vec3(0.22, 0.63, 0.88), ice * (0.56 + 0.56 * seams.r));
+    col += vec3(0.046, 0.21, 0.29) * (0.56 * fractures + 0.39 * bands) * (0.37 + dayMask);
     col += sunLight * vec3(0.55, 0.82, 1.0) * pow(max(dot(-V, L), 0.0), 3.0) * 0.45;
     col += sunLight * pow(max(dot(N, H), 0.0), 60.0) * 0.6;
     col += (sky + ambient) * vec3(0.6, 0.85, 1.0) * pow(1.0 - ndv, 3.0) * 0.9;
-  } else if (part == 11) {
-    // Smoke and ash: soft wrapped light, warmed from below by the crater.
-    col = base * (sunLight * (0.3 + 0.7 * smoothstep(-0.4, 0.9, NdotL)) + (sky + ambient) * 1.3) * ao;
-    col += vec3(1.0, 0.36, 0.08) * (1.0 - smoothstep(0.75, 1.15, vHeight)) * 0.25 * (0.4 + glowNight);
+  } else if (part == 16 || part == 17) {
+    vec3 churn = textureLod(uWeatherNoise, model * 0.72, 0.).rgb - 0.5;
+    vec3 q = model + 0.045 * churn;
+    vec4 rock = textureLod(uCells, q * 1.02, 0.);
+    vec3 broken = textureLod(uCells, q * 5.77, 0.).rgb;
+    float a = atan(vModel.z, vModel.x);
+    float radius = length(vModel.xz);
+    float phase = a * 3. + 0.38 * sin(a * 7. + radius * 8.) + 0.97 * churn.r + 0.45 * churn.b;
+    float channels = abs(sin(phase));
+    float crack = 1. - smoothstep(0.01, 0.094, rock.g + 0.04 * churn.b);
+    float lava = 1. - smoothstep(0.024, 0.21, channels * (0.36 + 1.76 * radius));
+    float flow = 0.63 + 0.26 * sin(radius * 22. - uTime * 2.36 + rock.b * 2.) + 0.39 * churn.b;
+    float pressure = 1. - smoothstep(0.26, 1., radius);
+    float heat = (lava * 0.93 + crack * 0.42 + exp(-channels * 6.) * 0.13) * pressure * flow;
+    if (part == 17) {
+      float boiling = textureLod(uWeatherNoise, q * 2.3 - vec3(0., 0.12 * uTime, 0.), 0.).r;
+      heat = 0.21 + boiling * 1.07 + 0.46 * crack;
+    }
+    float grain = 0.68 + 0.44 * rock.b + 0.59 * (broken.r - 0.42) * detail;
+    col *= grain * (1. - 0.39 * crack) * mix(0.33, 0.89, smoothstep(-0.18, 0.53, vHeight));
+    col += uVolcanoHeat * (0.094 * pressure * pressure + 1.73 * heat)
+         + sqrt(uVolcanoHeat) * vec3(1., 1.18, 0.77) * (heat * heat * 1.78);
   } else if (part == 12) {
     // Architectural & orbital steel: darker podium base, cool specular crown.
     col *= mix(0.74, 1.06, smoothstep(0.0, 0.85, vHeight));
@@ -215,13 +308,45 @@ void main() {
     float dusk = 1.0 - smoothstep(-0.18, 0.12, sunDot);
     col += base * vec3(1.0, 0.58, 0.26) * dusk * 0.08 * vLight;
   }
-  if (part == 3) {
+  if (part == 13) {
+    vec3 face = abs(vModelNormal);
+    float axis = face.x > face.z ? vModel.z : vModel.x;
+    float depth = abs(face.x > face.z ? vModel.x : vModel.z);
+    float level = vHeight * (depth < 0.21 ? 9.09091 : 5.26316);
+    float colIndex = axis * (depth < 0.21 ? 16.7 : 12.2) + 0.5;
+    vec2 room = vec2(floor(colIndex), floor(level - 0.33)) + vec2(73., 3.71) * vInstance;
+    float lit = hash12(room);
+    float roomTone = hash12(room.yx + 7.);
+    float reveal = 1. - smoothstep(0.018, 0.076, footprint);
+    float mullion = abs(fract(colIndex) - 0.5);
+    float glass = 1. - smoothstep(0.343, 0.417, mullion);
+    float blind = 1. - smoothstep(0., 0.27, abs(fract(colIndex) - 0.28));
+    vec3 skyPane = mix(vec3(0.18, 0.34, 0.51), vec3(0.075, 0.14, 0.26), vInstance);
+    float skyRef = smoothstep(-0.34, 0.83, dot(reflect(-V, N), up));
+    vec3 window = skyPane * (0.23 + 0.66 * skyRef + 0.32 * roomTone);
+    window *= (sunLight * (0.16 + 0.45 * diff) + sky + 1.3 * ambient);
+    window += sunLight * boundedSunSpecular(N, V, L, 0.32, 0.18);
+    float night = 1. - smoothstep(-0.17, 0.25, sunDot);
+    vec3 warm = mix(vec3(1.12, 0.48, 0.185), vec3(1.15, 0.892, 0.52), roomTone);
+    vec3 bulb = roomTone > 0.81 ? vec3(0.36, 0.78, 1.12) : warm;
+    float signal = smoothstep(0.25, 0.75, lit) * (0.47 + 0.66 * roomTone);
+    float lamp = mix(0.35, signal * (1. - 0.31 * blind), reveal);
+    window += bulb * lamp * night * vLight * 1.28;
+    vec3 post = vTint2 * (sunLight * 0.62 * diff + (sky + ambient) * ao + night * vec3(.052, .023, .015));
+    col = mix(post, window, mix(0.86, glass, reveal));
+  } else if (part == 20) {
+    float pattern = 0.7 + 0.3 * sin(uTime * 1.2 + vHeight * 16.);
+    col = vec3(0.034, 0.53, 0.63) * (sunLight * diff * 0.63 + (0.21 + glowNight * 0.94) * pattern);
+  } else if (part == 15) {
+    float wink = 0.5 + 0.5 * sin(uTime * 3.7 + vInstance * 6.28);
+    col = vec3(1., 0.091, 0.018) * (0.39 + 3.7 * smoothstep(0.72, 0.98, wink));
+  } else if (part == 3) {
     // Glass reflects the sky and catches the sun; lights warm up gracefully at twilight.
     float fres = 0.06 + 0.94 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
     col = mix(col, sky * 1.35 + ambient, fres * 0.82);
     col += sunLight * pow(max(dot(N, H), 0.0), 140.0) * 0.95;
     float night = 1.0 - smoothstep(-0.16, 0.14, sunDot);
-    col = mix(col, uWindowGlow * 2.55, night * vLight);
+    col = mix(col, uWindowGlow * (0.72 + vInstance * 1.29), night * vLight);
   }
 #endif
 
@@ -318,9 +443,9 @@ export function createPropMaterial(
       uPuffColor: { value: new THREE.Color('#ffffff') },
       uNearFade: { value: 0 },
       uGrow: { value: 1 },
-      uSmokeColor: { value: new THREE.Color(PROP_COLORS.smoke) },
       uMetalColor: { value: new THREE.Color(PROP_COLORS.metal) },
       uBoneColor: { value: new THREE.Color(PROP_COLORS.bone) },
+      uVolcanoHeat: { value: new THREE.Color(1., 0.092, 0.018) },
     },
     defines,
     vertexShader: VERT,

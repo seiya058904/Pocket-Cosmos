@@ -5,6 +5,11 @@ import type { TraitDef } from '../../cosmos/archetypes';
  * clearly visible (see worlds.ts → TRAIT_APPLY).
  */
 export const TERRESTRIAL_TRAITS: readonly TraitDef[] = [
+  { id: 'skyfalls', name: '悬天瀑布', desc: '清泉从浮岛边缘跌入云海，在水面溅起薄雾', valueMul: 1.17, topic: 'trait' },
+  { id: 'cloud_pines', name: '凌云松', desc: '高处的松林扎根在狭窄的岩台上', valueMul: 1.08, topic: 'ecology' },
+  { id: 'blossom_rain', name: '花雨', desc: '开花的树冠随风撒落花瓣', valueMul: 1.11, topic: 'ecology' },
+  { id: 'prism_roots', name: '晶根', desc: '发光晶柱从悬崖底部向下生长', valueMul: 1.18, topic: 'minerals' },
+  { id: 'sky_temples', name: '云上楼阁', desc: '层叠的檐角悬在云海上，夜里点起暖灯', valueMul: 1.21, topic: 'civilization' },
   { id: 'rings', name: '星环', desc: '宽阔的星环环绕行星', valueMul: 1.22, topic: 'trait' },
   { id: 'twin_moons', name: '双月', desc: '两颗卫星相伴运行', valueMul: 1.1, topic: 'trait' },
   { id: 'moon_swarm', name: '多卫星', desc: '三四颗卫星环绕', valueMul: 1.18, topic: 'trait' },

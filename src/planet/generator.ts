@@ -279,13 +279,23 @@ function createHeightSampler(s: ShapeParams) {
 
 /** Sample the same analytic relief as the mesh, with coincident samples along every cube edge. */
 export function bakeHeightField(s: ShapeParams, size: HeightFieldSize): HeightField {
+  return { size, faces: sampleFaces(s, size, 0, 6) };
+}
+
+/** Independent worker slice. The full bake reuses scratch arrays across faces. */
+export function bakeHeightFace(s: ShapeParams, size: HeightFieldSize, face: number): Uint16Array {
+  if (!Number.isInteger(face) || face < 0 || face >= 6) throw new RangeError('Invalid cube face');
+  return sampleFaces(s, size, face, face + 1)[0];
+}
+
+function sampleFaces(s: ShapeParams, size: HeightFieldSize, first: number, end: number): Uint16Array[] {
   const { fill } = createHeightSampler(s);
   const count = size * size;
   const dirs = new Float32Array(count * 3);
   const heights = new Float32Array(count);
   const rocks = new Float32Array(count);
   const faces: Uint16Array[] = [];
-  for (let face = 0; face < 6; face++) {
+  for (let face = first; face < end; face++) {
     for (let y = 0; y < size; y++) {
       const t = (2 * y - (size - 1)) / (size - 1);
       for (let x = 0; x < size; x++) {
@@ -312,7 +322,7 @@ export function bakeHeightField(s: ShapeParams, size: HeightFieldSize): HeightFi
     }
     faces.push(values);
   }
-  return { size, faces };
+  return faces;
 }
 
 const floatScratch = new Float32Array(1);

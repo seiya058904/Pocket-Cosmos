@@ -16,7 +16,8 @@ uniform float uTime;
 varying vec2 vUv;
 void main() {
   float v = vUv.y;
-  float core = exp(-pow((v - 0.5) * 18.0, 2.0));
+  float offset = (v - 0.5) * 18.0;
+  float core = exp(-offset * offset);
   float wake = smoothstep(0.0, 0.5, v) * (1.0 - smoothstep(0.5, 0.56, v)) * 0.18;
   float dash = 0.75 + 0.25 * step(0.5, fract(vUv.x * 96.0 - uTime * 0.6));
   vec3 col = uColor * (core * 2.4 * dash + wake);

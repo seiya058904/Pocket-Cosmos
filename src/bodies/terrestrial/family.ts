@@ -1,13 +1,15 @@
+import { acquireCellular } from '../../render/cellular';
 import { acquireTerrainMicroTexture } from '../../render/materials/microTexture';
 import type { ArchetypeDef, FamilyModule } from '../../cosmos/archetypes';
 import type { BodySpec } from '../../cosmos/spec';
 import { measureTerrestrial, planetParamsOf } from './measure';
+import { isSkyChart } from './skyChart';
 import { TerrestrialView } from './TerrestrialView';
 import { TERRESTRIAL_TRAITS } from './traits';
-import { buildBarren, buildCrystal, buildDesert, buildEcumenopolis, buildEyeball, buildGlacier, buildLava, buildOcean, buildVerdant, buildXeno } from './worlds';
+import { buildBarren, buildCrystal, buildDesert, buildEcumenopolis, buildEyeball, buildGlacier, buildLava, buildOcean, buildSkyIsles, buildVerdant, buildXeno } from './worlds';
 
 /*
- * Terrestrial family: nine archetypes with sub-variants (see worlds.ts). `render` is
+ * Terrestrial family: rocky worlds with sub-variants (see worlds.ts). `render` is
  * { planet: PlanetParams (fully resolved), variant: string }.
  */
 
@@ -94,6 +96,15 @@ const archetypes: ArchetypeDef[] = [
     build: buildEcumenopolis,
   },
   {
+    id: 'skyisles',
+    family: 'terrestrial',
+    name: '浮岛世界',
+    nameEn: 'Sky Islands',
+    blurb: '群山悬在云海之巅。穿过浪花和雾气，沿瀑布上溯至空中的森林。',
+    gradeWeights: [0, .93, 1.8, 2.66, 3],
+    build: buildSkyIsles,
+  },
+  {
     id: 'eyeball',
     family: 'terrestrial',
     name: '潮汐锁星',
@@ -120,10 +131,11 @@ const family: FamilyModule = {
       frequency: hero ? undefined : 36,
       maxProps: hero ? undefined : 900,
       traits: spec.traits,
+      sky: spec.archetype==='skyisles' && isSkyChart(spec.render.sky) ? spec.render.sky : undefined,
       heightFieldSize: hero ? (opts.quality === 'low' ? 256 : 512) : 128,
     });
   },
-  prepare() { acquireTerrainMicroTexture(); },
+  prepare() { acquireTerrainMicroTexture(); acquireCellular(); },
   measure: measureTerrestrial,
 };
 

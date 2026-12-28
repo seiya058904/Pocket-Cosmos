@@ -379,6 +379,25 @@ export function cases(): QaCase[] {
   }
   out.push({ name: 'seq.seal', group: 'sequence', seconds: 14, script: sealSequence });
   out.push({ name: 'seq.sell', group: 'sequence', seconds: 12, script: sellSequence });
+  for (const archetype of ['skyisles', 'ocean', 'comet', 'lava', 'binary', 'magnetar', 'cylinder', 'galaxy'] as const) {
+    out.push({ name: `score.${archetype}`, group: 'score', seconds: 21, script: (e, at) => {
+      const subject = { archetype, seed: 73 };
+      at(.1, () => e.setMood('appraisal', 1.5, subject));
+      at(1.2, () => e.resolve());
+      at(8, () => e.setMood('explore', 2.2, subject));
+      at(16, () => e.setMood('silence', 1.25));
+    } });
+  }
+  out.push({ name: 'flight.passes', group: 'flight', seconds: 10, script: (e, at) => {
+    const surfaces = ['water', undefined, 'lava', 'cloud', 'hull'] as const;
+    for (let i = 0; i < 150; i++) {
+      at(.1 + i / 20, () => e.setFlightSound({
+        speed: .79, boost: .52, altitude: .06, bank: Math.sin(i * .17),
+        atmospheric: .78, surface: surfaces[Math.floor(i / 30)],
+      }));
+    }
+    at(7.6, () => e.setFlightSound(null));
+  } });
   return out;
 }
 
@@ -407,12 +426,14 @@ export interface SessionReport {
   endNodes: number;
   endVoices: number;
   endGroups: number;
+  nodesAt72: number;
+  settledAt: number | null;
   /** liveNodes sampled every 5 s. */
   trace: number[];
   metrics: Metrics;
 }
 
-/** 60 s of abuse: 600 coins (40/s and 200/s), mood switching every 4 s, random effects; then 12 s of silence. */
+/** 60 s of abuse: 600 coins (40/s and 200/s), mood switching every 4 s, random effects; then 24 s to include the longest bell tails. */
 export async function longSession(): Promise<SessionReport> {
   let coins = 0, events = 0;
   const moods: Mood[] = ['observatory', 'birth', 'appraisal', 'museum', 'observatory', 'silence'];
@@ -437,11 +458,13 @@ export async function longSession(): Promise<SessionReport> {
     }
     at(60, () => e.setMood('silence', 2));
   };
-  const r = await render(72, script);
+  const r = await render(84, script);
   const s = r.stats;
   const end = s[s.length - 1];
   return {
-    seconds: 72,
+    seconds: 84,
+    nodesAt72: s.find(x => x.t >= 71.89)!.liveNodes,
+    settledAt: s.find(x => x.t >= 60 && !x.liveNodes && !x.groups && !x.voices)?.t ?? null,
     coins,
     events,
     maxNodes: Math.max(...s.map((x) => x.liveNodes)),

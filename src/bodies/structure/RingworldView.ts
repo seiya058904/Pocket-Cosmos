@@ -5,6 +5,7 @@
  * its floor floods and greens.
  */
 import * as THREE from 'three';
+import { acquireNoise3D, releaseNoise3D } from '../../render/noise3d';
 import { Rng, mixSeed } from '../../core/rng';
 import type { ViewOptions } from '../../cosmos/archetypes';
 import { DEG, StructureBase, easeOutBack, newLineSet, pushLine, pushLoop, smooth } from './common';
@@ -71,6 +72,8 @@ export class RingworldView extends StructureBase {
     const span = T_SEG[1] - T_SEG[0] - SEG_DUR;
 
     const surf = { pos: [] as number[], nor: [] as number[], seg: [] as number[], ang: [] as number[] };
+    const indices: number[] = [];
+    const across = this.hero ? 22 : 1;
     const hull = { pos: [] as number[], nor: [] as number[], seg: [] as number[], ang: [] as number[] };
     // Profile edges (radius, y) → (radius, y) with normal kind: 'in' = towards the axis, 'out', '+y', '-y'.
     type N = 'in' | 'out' | '+y' | '-y';
@@ -110,16 +113,30 @@ export class RingworldView extends StructureBase {
         continue;
       }
       const birth = T_SEG[0] + (dist[k] / Math.PI) * span;
+      // Share relief vertices within a section. Assembly hinges keep their
+      // own copies, allowing adjacent sections to rotate independently.
+      const base = surf.ang.length;
+      for (let i = 0; i <= sub; i++) {
+        const a = a0 + (i / sub) * dA;
+        const normal = nrm('in', a);
+        for (let j = 0; j <= across; j++) {
+          const v = 2 * j / across - 1;
+          push(surf, at(R, v * W, a), normal, birth, centre, 0, v, a);
+          if (i < sub && j < across) {
+            const aIndex = base + i * (across + 1) + j;
+            const bIndex = aIndex + across + 1;
+            indices.push(aIndex, bIndex, bIndex + 1, aIndex, bIndex + 1, aIndex + 1);
+          }
+        }
+      }
       for (let i = 0; i < sub; i++) {
         const a = a0 + (i / sub) * dA;
         const b = a0 + ((i + 1) / sub) * dA;
-        // Living floor: one strip across the width; the shader paints it.
-        quad(surf, [at(R, -W, a), at(R, -W, b), at(R, W, b), at(R, W, a)], [nrm('in', a), nrm('in', b), nrm('in', b), nrm('in', a)], [birth, centre, 0], [-1, -1, 1, 1], [a, b, b, a]);
         // The profile walks clockwise. Reverse its faces so the visible
         // surface uses the outward normal and the hull material.
         for (const [r0, y0, r1, y1, kind, part] of profile) {
-          const v0 = part === 3 ? 0 : y0 / W;
-          const v1 = part === 3 ? 1 : y1 / W;
+          const v0 = part === 3 ? 0 : part === 1 ? (R - r0) / H : y0 / W;
+          const v1 = part === 3 ? 1 : part === 1 ? (R - r1) / H : y1 / W;
           quad(hull, [at(r0, y0, a), at(r1, y1, a), at(r1, y1, b), at(r0, y0, b)], [nrm(kind, a), nrm(kind, a), nrm(kind, b), nrm(kind, b)], [birth, centre, part], [v0, v1, v1, v0], [a, a, b, b], true);
         }
       }
@@ -134,14 +151,16 @@ export class RingworldView extends StructureBase {
       }
     }
 
+    this.pylons(r, built);
     const sqU = { value: this.sq };
     const common = { ...this.u, uSegDur: { value: SEG_DUR }, uRingR: { value: R }, uSegs: { value: S }, uSq: sqU, uLights: { value: 1 } };
     const c = (hex: string) => new THREE.Color(hex);
     const surfMat = new THREE.ShaderMaterial({
       name: 'RingSurface',
-      defines: { OCT: this.hero ? 5 : 3 },
+      defines: { HABITAT: this.hero ? 1 : 0 },
       uniforms: {
         ...common,
+        uWeatherNoise: { value: acquireNoise3D() },
         uC0: { value: c(r.colors[0]) },
         uC1: { value: c(r.colors[1]) },
         uC2: { value: c(r.colors[2]) },
@@ -162,10 +181,12 @@ export class RingworldView extends StructureBase {
       vertexShader: RING_VERT,
       fragmentShader: RING_SURF_FRAG,
     });
-    const hullMat = new THREE.ShaderMaterial({ name: 'RingHull', uniforms: { ...common }, vertexShader: RING_VERT, fragmentShader: RING_HULL_FRAG });
+    this.own({ dispose: releaseNoise3D });
+    const hullMat = new THREE.ShaderMaterial({ name: 'RingHull', defines: { HABITAT: 0 }, uniforms: { ...common }, vertexShader: RING_VERT, fragmentShader: RING_HULL_FRAG });
     for (const [buf, mat] of [[surf, surfMat], [hull, hullMat]] as const) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+      if (buf === surf) g.setIndex(indices);
       g.setAttribute('normal', new THREE.Float32BufferAttribute(buf.nor, 3));
       g.setAttribute('aSeg', new THREE.Float32BufferAttribute(buf.seg, 4));
       g.setAttribute('aAng', new THREE.Float32BufferAttribute(buf.ang, 1));
@@ -215,7 +236,7 @@ export class RingworldView extends StructureBase {
       const a = (k / s.count) * Math.PI * 2;
       const radial = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
       const tang = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-      m.makeBasis(tang.multiplyScalar(width), new THREE.Vector3(0, s.height, 0), radial.clone().multiplyScalar(0.05));
+      m.makeBasis(tang.multiplyScalar(-width), new THREE.Vector3(0, s.height, 0), radial.clone().multiplyScalar(0.05));
       m.setPosition(radial.multiplyScalar(s.radius));
       mesh.setMatrixAt(k, m);
     }

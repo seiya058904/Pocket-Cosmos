@@ -187,14 +187,16 @@ export class GameSystemsKit implements GameKit {
   }
 
   private entry(item: CollectionItem): CollectionEntry {
+    const appraisal = toAppraisalView(item.spec, item.appraisal, this.game.catalog);
     return {
+      kind: appraisal.kind,
       id: item.id,
       spec: item.spec,
       name: item.spec.name,
       code: item.spec.code,
       grade: item.spec.grade,
       value: item.appraisal.value,
-      appraisal: toAppraisalView(item.spec, item.appraisal, this.game.catalog),
+      appraisal,
       acquiredAt: item.acquiredAt,
     };
   }

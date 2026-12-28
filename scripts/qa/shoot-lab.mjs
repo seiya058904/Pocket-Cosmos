@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
-import { baseUrl, collectRejections, freezeLab, identity, observePage, options, readyLab, run } from './common.mjs';
+import { baseUrl, collectRejections, EXPECTED_ARCHETYPES, freezeLab, identity, observePage, options, readyLab, run } from './common.mjs';
 
 const opts = options();
 const [out, port, ...queries] = opts.positional;
@@ -33,7 +33,7 @@ await run('shoot-lab', opts, async ({ browser, url, out, report }) => {
     }
     await writeFile(join(out, 'answer-key.json'), `${JSON.stringify(answerKey, null, 2)}\n`);
     report.result = { images: answerKey.length, seed, ...(await identity(page)) };
-    if (ordered.length !== 28) throw new Error(`Expected 28 archetypes, found ${ordered.length}`);
+    if (ordered.length !== EXPECTED_ARCHETYPES) throw new Error(`Expected ${EXPECTED_ARCHETYPES} archetypes, found ${ordered.length}`);
     await collectRejections(page, report.issues);
     return;
   }

@@ -4,6 +4,7 @@
  * clouds & gilded radial astrolabe ribs, outer glacial frost rim & retaining wall.
  */
 import * as THREE from 'three';
+import { acquireNoise3D, releaseNoise3D } from '../../render/noise3d';
 import { Rng, mixSeed } from '../../core/rng';
 import type { ViewOptions } from '../../cosmos/archetypes';
 import { DEG, StructureBase, smooth } from './common';
@@ -30,6 +31,7 @@ export class AldersonView extends StructureBase {
     // Tilt platter nicely toward the viewer so concentric zones and bobbing star read cleanly.
     this.tilt.rotation.set(Math.abs(r.tilt) * DEG, 0, r.tilt * 0.24 * DEG);
     this.buildDisc(rng);
+    this.pylons(r);
     this.buildTraits(rng);
     this.buildAnchors();
     this.setReveal(1);
@@ -45,14 +47,15 @@ export class AldersonView extends StructureBase {
     const R1 = r.radius;
     const halfT = r.thickness * 0.5;
     const wallH = r.wallH;
-    const segA = this.hero ? 120 : 56;
-    const segR = this.hero ? 18 : 9;
+    const segA = this.hero ? 224 : 56;
+    const segR = this.hero ? 36 : 9;
     const dA = (Math.PI * 2) / segA;
     const startA = rng.range(0, Math.PI * 2);
 
     const pos: number[] = [];
     const nor: number[] = [];
     const meta: number[] = [];
+    const indices: number[] = [];
 
     const push = (p: V3, n: V3, birth: number, rn: number, ang: number, part: number) => {
       pos.push(p[0], p[1], p[2]);
@@ -60,7 +63,11 @@ export class AldersonView extends StructureBase {
       meta.push(birth, rn, ang, part);
     };
     const quad = (p: V3[], n: V3[], b: number[], rn: number[], ang: number[], part: number) => {
-      for (const i of [0, 1, 2, 0, 2, 3]) push(p[i], n[i], b[i], rn[i], ang[i], part);
+      // Increasing azimuth goes from +X towards +Z. Reverse this order
+      // on both decks and walls to put the front face on the outside.
+      const base = pos.length / 3;
+      for (let i = 0; i < 4; ++i) push(p[i], n[i], b[i], rn[i], ang[i], part);
+      indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
     };
     const tierOffset = (rn: number): number => {
       if (r.tiers <= 1) return 0;
@@ -75,40 +82,28 @@ export class AldersonView extends StructureBase {
     const pt = (rad: number, y: number, a: number): V3 => [Math.cos(a) * rad, y, Math.sin(a) * rad];
     const radialN = (a: number, sgn: number): V3 => [Math.cos(a) * sgn, 0, Math.sin(a) * sgn];
 
-    // Top and bottom concentric living faces.
+    // Independent radial fronts share vertices across the two angular edges.
+    for (const sign of [1, -1]) {
+      const base = pos.length / 3;
+      const normal: V3 = [0, sign, 0];
+      for (let i = 0; i <= segA; i++) {
+        const a = i * dA;
+        for (let j = 0; j <= segR; j++) {
+          const t = j / segR;
+          const rad = R0 + (R1 - R0) * t;
+          push(pt(rad, sign * (halfT + tierOffset(t)), a), normal, birthOf(a, t), t, a, 0);
+          if (i === segA || j === segR) continue;
+          const k = base + i * (segR + 1) + j;
+          const l = k + segR + 1;
+          if (sign > 0) indices.push(k, l, l + 1, k, l + 1, k + 1);
+          else indices.push(k, l + 1, l, k, k + 1, l + 1);
+        }
+      }
+    }
     for (let i = 0; i < segA; i++) {
       const a0 = i * dA;
       const a1 = (i + 1) * dA;
       const am = 0.5 * (a0 + a1);
-      for (let j = 0; j < segR; j++) {
-        const t0 = j / segR;
-        const t1 = (j + 1) / segR;
-        const rad0 = R0 + (R1 - R0) * t0;
-        const rad1 = R0 + (R1 - R0) * t1;
-        const yOff0 = tierOffset(t0);
-        const yOff1 = tierOffset(t1);
-        const b0 = birthOf(am, t0);
-        const b1 = birthOf(am, t1);
-        // Top (+Y)
-        quad(
-          [pt(rad0, halfT + yOff0, a0), pt(rad1, halfT + yOff1, a0), pt(rad1, halfT + yOff1, a1), pt(rad0, halfT + yOff0, a1)],
-          [[0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]],
-          [b0, b1, b1, b0],
-          [t0, t1, t1, t0],
-          [a0, a0, a1, a1],
-          0,
-        );
-        // Bottom (-Y)
-        quad(
-          [pt(rad0, -halfT - yOff0, a0), pt(rad0, -halfT - yOff0, a1), pt(rad1, -halfT - yOff1, a1), pt(rad1, -halfT - yOff1, a0)],
-          [[0, -1, 0], [0, -1, 0], [0, -1, 0], [0, -1, 0]],
-          [b0, b0, b1, b1],
-          [t0, t0, t1, t1],
-          [a0, a1, a1, a0],
-          0,
-        );
-      }
-
       // Inner gilded retaining wall + rim lip.
       const bIn = birthOf(am, 0);
       const yIn = halfT + wallH;
@@ -171,9 +166,10 @@ export class AldersonView extends StructureBase {
     const c = (hex: string) => new THREE.Color(hex);
     const mat = new THREE.ShaderMaterial({
       name: 'AldersonDisc',
-      defines: { OCT: this.hero ? 5 : 3 },
+      defines: { HABITAT: this.hero ? 1 : 0, DISC: 1 },
       uniforms: {
         ...this.u,
+        uWeatherNoise: { value: acquireNoise3D() },
         uC0: { value: c(r.colors[0]) },
         uC1: { value: c(r.colors[1]) },
         uC2: { value: c(r.colors[2]) },
@@ -200,12 +196,13 @@ export class AldersonView extends StructureBase {
     });
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(indices);
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 4));
     const mesh = new THREE.Mesh(g, mat);
     mesh.frustumCulled = false;
     this.spin.add(mesh);
-    this.own(g, mat);
+    this.own(g, mat, { dispose: releaseNoise3D });
 
     this.revealHooks.push((t) => {
       mat.uniforms.uWater.value = smooth(0.58, 0.74, t);

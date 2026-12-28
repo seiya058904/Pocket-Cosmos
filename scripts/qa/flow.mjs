@@ -8,7 +8,7 @@ export async function newGame(browser, url, report, settings = {}) {
   });
   const page = await context.newPage();
   await observePage(page, report.issues, report.notes);
-  await page.addInitScript(({ quick, seed, monitorServiceWorker, monitorAudio }) => {
+  await page.addInitScript(({ quick, seed, monitorServiceWorker, monitorAudio, monitorLaunch }) => {
     // A new isolated profile generates a repeatable game through the real new-save path.
     const original = crypto.getRandomValues.bind(crypto);
     crypto.getRandomValues = (array) => {
@@ -20,6 +20,33 @@ export async function newGame(browser, url, report, settings = {}) {
     };
     if (quick && !localStorage.getItem('pocketcosmos.settings')) {
       localStorage.setItem('pocketcosmos.settings', JSON.stringify({ quickShows: true }));
+    }
+    if (monitorLaunch) {
+      const timings = window.__qaLaunch = { tasks: [], ready: null, clear: null, longFrames: [] };
+      if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
+        new PerformanceObserver(list => {
+          for (const frame of list.getEntries()) {
+            const { startTime, duration, blockingDuration, renderStart, styleAndLayoutStart } = frame;
+            timings.longFrames.push({ startTime, duration, blockingDuration, renderStart, styleAndLayoutStart,
+              scripts: Array.from(frame.scripts ?? [], s => ({
+                duration: s.duration, invoker: s.invoker, name: s.sourceFunctionName, position: s.sourceCharPosition,
+              })) });
+          }
+        }).observe({ type: 'long-animation-frame' });
+      }
+      if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+        new PerformanceObserver(list => {
+          for (const entry of list.getEntries()) timings.tasks.push([entry.startTime, entry.duration]);
+        }).observe({ type: 'longtask' });
+      }
+      const observer = new MutationObserver(() => {
+        if (!timings.ready && document.body?.classList.contains('ready')) timings.ready = performance.now();
+        if (timings.ready && !document.getElementById('loader')) {
+          timings.clear = performance.now();
+          observer.disconnect();
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
     if (monitorAudio && window.AudioContext) {
       window.__qaAudioContextMs = [];
@@ -55,7 +82,7 @@ export async function newGame(browser, url, report, settings = {}) {
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
-  }, { quick, seed, monitorServiceWorker: !!settings.monitorServiceWorker, monitorAudio: !!settings.monitorAudio });
+  }, { quick, seed, monitorServiceWorker: !!settings.monitorServiceWorker, monitorAudio: !!settings.monitorAudio, monitorLaunch: !!settings.monitorLaunch });
   const start = new URL(url);
   if (settings.quality) start.searchParams.set('quality', settings.quality);
   await page.goto(start.href);

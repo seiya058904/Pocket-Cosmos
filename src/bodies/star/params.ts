@@ -7,7 +7,7 @@ import type { BodyFeatures } from '../../cosmos/features';
 import { emptyFeatures } from '../../cosmos/features';
 import type { Grade } from '../../cosmos/spec';
 
-export type StarKind = 'reddwarf' | 'yellowdwarf' | 'bluegiant' | 'whitedwarf' | 'pulsar' | 'binary';
+export type StarKind = 'reddwarf' | 'yellowdwarf' | 'bluegiant' | 'whitedwarf' | 'pulsar' | 'binary' | 'magnetar';
 
 export interface StarSpot {
   /** Degrees. */
@@ -97,6 +97,20 @@ export interface StarBinary {
   haloColor: string;
 }
 
+export interface MagnetarParams {
+  variant: 'dipole' | 'braided' | 'crossed';
+  /** Obliquity in radians, separately from the star's axial tilt. */
+  obliquity: number;
+  twist: number;
+  loops: number;
+  period: number;
+  phase: number;
+  height: number;
+  ice: string;
+  fire: string;
+  seismic: number;
+}
+
 export interface StarRender {
   kind: StarKind;
   seed: number;
@@ -128,6 +142,7 @@ export interface StarRender {
   companion: StarCompanion | null;
   nebula: StarNebula | null;
   pulsar: StarPulsar | null;
+  magnetar?: MagnetarParams;
   jets: number;
   jetColor: string;
   magstorm: number;
@@ -142,7 +157,7 @@ export interface StarRender {
   binary?: StarBinary | null;
 }
 
-export const STAR_TRAIT_IDS = ['flare', 'prominence', 'starspots', 'streamers', 'magstorm', 'companion', 'nebula', 'bipolar', 'knots', 'jets', 'windtorus', 'roche_stream'] as const;
+export const STAR_TRAIT_IDS = ['flare', 'prominence', 'starspots', 'streamers', 'magstorm', 'companion', 'nebula', 'bipolar', 'knots', 'jets', 'windtorus', 'roche_stream', 'flux_rope', 'starquake', 'multipole', 'twisted_field'] as const;
 export type StarTrait = (typeof STAR_TRAIT_IDS)[number];
 
 const CANDIDATES: Record<StarKind, [StarTrait, number, Grade][]> = {
@@ -151,6 +166,7 @@ const CANDIDATES: Record<StarKind, [StarTrait, number, Grade][]> = {
   bluegiant: [['streamers', 3, 0], ['prominence', 2.2, 0], ['flare', 1.5, 0], ['companion', 2, 0], ['magstorm', 1, 2]],
   whitedwarf: [['bipolar', 2.2, 1], ['knots', 1.8, 1], ['jets', 1.4, 2], ['companion', 1.3, 2]],
   pulsar: [['windtorus', 3, 0], ['jets', 3, 0], ['magstorm', 2, 0], ['companion', 1, 2]],
+  magnetar: [['starquake', 3.3, 0], ['magstorm', 2.1, 0]],
   binary: [['roche_stream', 3.4, 0], ['flare', 2.2, 0], ['prominence', 2.0, 0], ['streamers', 2.0, 0], ['magstorm', 1.4, 1], ['jets', 1.2, 2]],
 };
 
@@ -158,8 +174,8 @@ function pickTraits(rng: Rng, kind: StarKind, grade: Grade): StarTrait[] {
   const counts: [number, number][] = [[0, 1], [1, 1], [1, 2], [2, 3], [3, 4]];
   let [lo, hi] = counts[grade];
   const out: StarTrait[] = [];
-  if (kind === 'whitedwarf') {
-    out.push('nebula');
+  if (kind === 'whitedwarf' || kind === 'magnetar') {
+    out.push(kind === 'whitedwarf' ? 'nebula' : 'flux_rope');
     lo = Math.max(0, lo - 1);
     hi = Math.max(0, hi - 1);
   }
@@ -181,7 +197,7 @@ function pickTraits(rng: Rng, kind: StarKind, grade: Grade): StarTrait[] {
   return out;
 }
 
-const SALT: Record<StarKind, number> = { reddwarf: 0x5d01, yellowdwarf: 0x5d02, bluegiant: 0x5d03, whitedwarf: 0x5d04, pulsar: 0x5d05, binary: 0x5d06 };
+const SALT: Record<StarKind, number> = { reddwarf: 0x5d01, yellowdwarf: 0x5d02, bluegiant: 0x5d03, whitedwarf: 0x5d04, pulsar: 0x5d05, binary: 0x5d06, magnetar: 0x5d07 };
 const SUN_T = 5772;
 const R_SUN_KM = 696000;
 const M_SUN_EARTHS = 333000;
@@ -302,6 +318,37 @@ export function buildStar(kind: StarKind, seed: number, grade: Grade): { render:
       r.corona = 1.2;
       r.coronaColor = '#dcecff';
       break;
+    case 'magnetar': {
+      const variant = rng.pick(['dipole', 'braided', 'crossed'] as const);
+      if (variant === 'crossed') traits.push('multipole');
+      if (variant === 'braided') traits.push('twisted_field');
+      const [ice,fire] = rng.pick([
+        ['#49e5ff','#ec367e'], ['#a4a1ff','#ff7328'],
+        ['#53fece','#8145fb'], ['#64a4ff','#ff3951'],
+      ]);
+      r.tempK = Math.round(rng.range(1760000, 5730000));
+      rSun = rng.range(10,14) / R_SUN_KM;
+      mSun = rng.range(1.29,2.08);
+      r.radius = rng.range(.346,.412);
+      r.spin = rng.range(.135,.248);
+      r.tilt = rng.range(-24,35);
+      r.colorTemp = 22000;
+      r.brightness = 2.3;
+      r.granAmt = 0;
+      r.coronaSize = 3.3;
+      r.streamers = .26;
+      r.corona = .76;
+      r.coronaColor = ice;
+      r.magstorm = has('magstorm') ? 1 : 0;
+      r.magnetar = {
+        variant, ice, fire, obliquity: rng.range(.28,.84),
+        twist: (variant === 'braided' ? rng.range(2.4,3.55) : rng.range(.28,1.14)) * (rng.chance(.5) ? -1 : 1),
+        loops: (variant === 'crossed' ? 8 : 5) + rng.int(0,2) + r.magstorm * 2,
+        period: rng.range(6.17,10.1), phase: rng.range(0,Math.PI*2),
+        height: rng.range(.99,1.16), seismic: has('starquake') ? rng.range(.81,1.19) : 0,
+      };
+      break;
+    }
     case 'pulsar':
       r.tempK = Math.round(rng.range(600000, 1200000));
       rSun = rng.range(10, 14) / R_SUN_KM;
@@ -577,6 +624,7 @@ export function nebulaMaxRadius(neb: StarNebula): number {
 /** Body units that frame the star (corona, nebula, binary pair or beams). */
 export function starExtent(r: StarRender): number {
   if (r.nebula) return nebulaMaxRadius(r.nebula);
+  if (r.magnetar) return r.magnetar.height * 1.12;
   if (r.pulsar) return Math.max(r.pulsar.beamLen * 0.82, r.pulsar.torus > 0 ? 1.25 : 0);
   if (r.binary) {
     const b = r.binary;
@@ -593,9 +641,13 @@ export function measureStar(r: StarRender): BodyFeatures {
   f.temperatureK = r.tempK;
   f.luminosity = r.lumSolar;
   f.volcanism = Math.min(1, r.flares * 0.6 + r.magstorm * 0.25 + r.arcs.length * 0.05 + (r.binary?.stream ?? 0) * 0.25);
-  const exotic: Record<StarKind, number> = { reddwarf: 0.05, yellowdwarf: 0.04, bluegiant: 0.18, whitedwarf: 0.62, pulsar: 0.92, binary: 0.54 };
+  const exotic: Record<StarKind, number> = { reddwarf: 0.05, yellowdwarf: 0.04, bluegiant: 0.18, whitedwarf: 0.62, pulsar: 0.92, binary: 0.54, magnetar: 0.94 };
   f.exotic = Math.min(1, exotic[r.kind] + r.jets * 0.05 + r.magstorm * 0.04 + (r.companion ? 0.04 : 0) + (r.binary?.stream ? 0.08 : 0));
+  if (r.magnetar) {
+    f.exotic = Math.min(1, f.exotic + .044 * r.magnetar.seismic);
+    f.extra = { fluxLoops: r.magnetar.loops, quakePeriod: r.magnetar.seismic > 0 ? r.magnetar.period : 0 };
+  }
   f.moons = 0;
-  f.gasReserve = r.kind === 'whitedwarf' || r.kind === 'pulsar' ? 0.05 : Math.min(1, 0.4 + Math.log10(Math.max(r.massEarths / M_SUN_EARTHS, 0.05)) * 0.3 + 0.3);
+  f.gasReserve = r.kind === 'whitedwarf' || r.kind === 'pulsar' || r.kind === 'magnetar' ? 0.05 : Math.min(1, 0.4 + Math.log10(Math.max(r.massEarths / M_SUN_EARTHS, 0.05)) * 0.3 + 0.3);
   return f;
 }

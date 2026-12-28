@@ -85,6 +85,11 @@ async function loadGrid(archs: string[], seeds: number[], grade: Grade): Promise
   applyTransforms();
   await Promise.all(current.map((c) => c.view.ready));
   if (token !== loadToken) return;
+  // Only the first hero normally receives Stage.prerender. A small
+  // multi-hero comparison also needs the other galaxies' density maps.
+  for (const { spec, view } of current.slice(1)) {
+    if (spec.archetype === 'galaxy') view.prerender?.(stage.renderer, stage.scene);
+  }
   const rows = Math.ceil(n / cols);
   stage.controls.target.set(0, 0, 0);
   stage.camera.position.set(0, 0, stage.fitDistance(Math.max(cols, rows * 1.3) * 1.25, 0.9));

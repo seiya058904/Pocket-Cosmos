@@ -26,11 +26,13 @@ export interface TerrainResponse {
   ms: number;
 }
 
+type JobResponse = TerrainResponse & Pick<TerrainJobResult, 'heightFace'>;
+
 interface Pending {
   job: TerrainJob;
   priority: number;
   token?: { cancelled: boolean };
-  resolve: (r: TerrainResponse) => void;
+  resolve: (r: JobResponse) => void;
   reject: (e: Error) => void;
 }
 
@@ -63,6 +65,11 @@ function completePropSet(set: PropSet): boolean {
 }
 
 function completeResult(job: TerrainJob, result: TerrainJobResult): boolean {
+  if (job.heightFace) {
+    const tile = result.heightFace;
+    const { index, size } = job.heightFace;
+    return tile?.index === index && tile.data instanceof Uint16Array && tile.data.length === size * size * 2;
+  }
   if (job.terrain) {
     const terrain = result.terrain;
     if (!terrain || !completeMesh(terrain.mesh) || terrain.vertexCount * 3 !== terrain.mesh.positions.length) return false;
@@ -125,7 +132,31 @@ export class TerrainService {
       frequency: req.frequency,
       props: req.props,
     };
-    return new Promise<TerrainResponse>((resolve, reject) => {
+    const size = req.props?.heightFieldSize;
+    if (!job.terrain || job.shape.lowPoly || !req.props?.flight || !size || this.workers.length < 2) {
+      return this.dispatch(job, req);
+    }
+
+    // Reuse idle workers while a single high-resolution world is on the
+    // critical path. Museum orbs already parallelise across specimens. Keep
+    // the same cancellation token, priority, retries and independent deadlines.
+    const start = performance.now();
+    job.props = { ...req.props, heightFieldSize: undefined };
+    const mesh = this.dispatch(job, req);
+    const faces = Array.from({ length: 6 }, (_, index) => this.dispatch({
+      id: this.nextId++, shape: job.shape, terrain: false, moons: false, preview: false,
+      heightFace: { size, index },
+    }, req).then((r) => r.heightFace!.data));
+    return Promise.all([mesh, Promise.all(faces)]).then(([result, faces]) => {
+      if (this.disposed || req.token?.cancelled) throw new Error(this.disposed ? 'disposed' : 'cancelled');
+      result.terrain!.heightField = { size, faces };
+      result.ms = performance.now() - start;
+      return result;
+    });
+  }
+
+  private dispatch(job: TerrainJob, req: TerrainRequest): Promise<JobResponse> {
+    return new Promise<JobResponse>((resolve, reject) => {
       const item: Pending = { job, priority: req.priority ?? 0, token: req.token, resolve, reject };
       this.enqueue(item);
       this.pump();
@@ -174,7 +205,8 @@ export class TerrainService {
     else if (!res.ok) item.reject(new Error(res.error ?? 'terrain generation failed'));
     else {
       if (res.flightIndex && res.terrain) attachSurfaceIndex(res.terrain.mesh, res.flightIndex);
-      item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
+      if (res.heightFace) item.resolve({ heightFace: res.heightFace, ms: res.ms });
+      else item.resolve({ terrain: res.terrain, moons: res.moons, props: res.props, landmarks: res.landmarks, ms: res.ms });
     }
   }
 

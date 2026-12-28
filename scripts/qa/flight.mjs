@@ -37,8 +37,10 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
           finally { (window.__events[key] ??= []).push([start, performance.now() - start]); }
         };
       }
-      new PerformanceObserver(list => window.__long.push(...list.getEntries().map(x => [x.startTime, x.duration])))
-        .observe({ type: 'longtask' });
+      if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+        new PerformanceObserver(list => window.__long.push(...list.getEntries().map(x => [x.startTime, x.duration])))
+          .observe({ type: 'longtask' });
+      }
     });
     const stamp = name => page.evaluate(key => { window.__events[key] = performance.now(); }, name);
     await stamp('open');
@@ -78,6 +80,22 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
       const pad = page.locator('.explore-pad.boost');
       await pad.tap();
       assert.equal(await pad.evaluate(el => el.classList.contains('is-down')), false);
+    }
+    if (opts.guide) {
+      const nav = page.locator('.explore-guide');
+      if (await nav.isVisible()) {
+        await page.keyboard.press('g');
+        await page.waitForFunction(() => window.__pc.flow.explore.telemetry.guideTarget);
+        assert.equal(await nav.getAttribute('aria-pressed'),'true');
+        await page.waitForTimeout(680);
+        await shoot('guide');
+        await nav.click();
+        assert.equal(await nav.getAttribute('aria-pressed'),'false');
+        await nav.click();
+        await page.keyboard.down('a');
+        await page.waitForFunction(() => window.__pc.flow.explore.telemetry.guideTarget===null);
+        await page.keyboard.up('a');
+      } else assert.notEqual(await page.evaluate(() => window.__pc.flow.explore.kind),'surface');
     }
     const trace = await page.evaluate(async () => {
       const gaps = [];

@@ -3,7 +3,8 @@ import { Rng } from '../../core/rng';
 import type { QualityLevel } from '../../render/quality';
 import type { AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../BodyView';
 import { COMMON_GLSL } from './glsl';
-import { acquireNoise3D, releaseNoise3D } from './noise3d';
+import { acquireNoise3D, releaseNoise3D } from '../../render/noise3d';
+import { acquireCellular } from '../../render/cellular';
 import type { ShatteredParams } from './params';
 import { band, ease, smooth } from './reveal';
 import { buildShatter, type ChunkInfo } from './shatterMesh';
@@ -55,6 +56,7 @@ void main() {
 const CHUNK_FRAG = /* glsl */ `
 ${COMMON_GLSL}
 ${LIGHT_GLSL}
+uniform highp sampler3D uCells;
 uniform vec3 uCrustLow;
 uniform vec3 uCrustHigh;
 uniform vec3 uSeabed;
@@ -100,6 +102,9 @@ void main() {
   float fault = abs(tnoise(d * 0.85 + uNoiseOff + r * 0.11) - 0.5 + 0.35 * (grain.b - 0.5));
   float aa = min(0.16, fwidth(fault) * 0.65);
   float fissure = (1.0 - smoothstep(0.0, 0.021 + aa, fault)) * 0.021 / (0.021 + aa);
+  vec4 bedrock = textureLod(uCells, warped * 1.08 + uNoiseOff, 0.);
+  float ridge = exp(-bedrock.g*26.);
+  float coverage = 1.-smoothstep(0.02,0.057,length(fwidth(vOrig)));
   float activity = smoothstep(0.27, 0.68, fold.g + (grain.r - 0.5) * 0.42);
   if (kind < 0.5) {
     // --- crust: dried seas, continents, ice caps; fracture lines glowing
@@ -126,6 +131,12 @@ void main() {
     float ice = smoothstep(1.0 - uIceCaps * 0.5, 1.0 - uIceCaps * 0.5 + 0.08, abs(d.y) + (n2 - 0.5) * 0.18) * step(0.01, uIceCaps);
     albedo = mix(albedo, uIce * 0.85, ice);
     shine = ice * 0.3;
+    if (uWallStyle == 2) {
+      float lake = smoothstep(0.49,0.76,fold.r + 0.26*(grain.x-0.5));
+      albedo *= mix(vec3(0.54,0.72,0.95),vec3(0.11,0.27,0.53), lake);
+      albedo += vec3(0.14,0.37,0.45)*ridge*coverage;
+      shine = 0.41;
+    }
     float edge = max(vInfo.z, 0.0);
     float wig = (n3 - 0.5) * 0.014;
     float crackG = exp(-max(edge + wig, 0.0) / 0.008) * uCrack * 5.0 + exp(-edge / 0.02) * uHeat * 0.6;
@@ -138,6 +149,9 @@ void main() {
     albedo *= 0.52 + 0.78 * reliefField;
     albedo *= 0.68 + grain.r * 0.45;
     emis += uGlow * (crackG * activity + uHeat * fissure * activity * (intrusion * 5.0));
+    float collapse = (1.-smoothstep(0.01,0.095,edge))*ridge*activity*coverage;
+    emis += uGlow*collapse*3.1*uHeat;
+    relief -= ridge*coverage*0.003;
     emis += uGlow * uVolcanic * (1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5))) * smoothstep(0.35, 0.7, n1) * 1.6 * (0.3 + uHeat);
     // The newborn planet glows like magma before it cools.
     emis += mix(uGlow, uCoreCol, 0.5) * (1.0 - uCool) * (0.5 + 1.0 * n2) * 2.2;
@@ -155,13 +169,13 @@ void main() {
     float seam = dot(exp(-layerDepth * layerDepth), vec3(1.0));
     float bands = rr * 121.0 + 2.6 * sin(rr * 36.0 + fold.r);
     float bed = 0.67 + 0.26 * sin(bands);
-    relief = 0.008 * bed + 0.017 * grain.g - 0.007 * seam;
+    relief = 0.008 * bed + 0.017 * grain.g - 0.007 * seam - 0.005*ridge*coverage;
     c *= 0.44 + 0.83 * fold.g;
     c *= bed * (0.72 + 0.52 * tnoise(vOrig * 10.5));
     c = mix(c, uStrataA * 1.4 + 0.16, seam * 0.8);
-    albedo = c;
+    albedo = c * (1. - 0.66*ridge*coverage);
     float hot = 1.0 - smoothstep(0.42, 0.74, rr);
-    float vein = fissure * (0.06 + 1.08 * activity);
+    float vein = fissure * (0.06 + 1.08 * activity) + ridge*coverage*0.41*activity*hot;
     float contact = hot * hot * (0.12 + 0.67 * activity) + seam * activity * 0.16;
     emis += mix(uGlow, uCoreCol, 0.35 * hot) * (contact + vein * (1.0 - smoothstep(0.68, 1.1, rr)) * 4.0) * uHeat;
     if (kind > 1.5) emis += mix(uGlow, uCoreCol, 0.45) * (0.14 + 1.7 * activity * grain.g) * uHeat;
@@ -174,9 +188,11 @@ void main() {
       // Fractured ice catches daylight at grazing angles, with opaque seams inside the wall.
       float edgeLight = 1.0 - clamp(abs(dot(N, V)), 0.0, 1.0);
       float bubble = smoothstep(0.45, 0.73, tnoise(vOrig * 23.0));
-      albedo = mix(uIce * (0.3 + 0.42 * bubble), uStrataA, 0.35 + 0.55 * seam);
+      albedo = mix(uIce*vec3(0.026,0.14,0.27),uStrataA*vec3(0.24,0.51,0.79),0.26 + 0.45*bubble + 0.24*seam);
+      albedo += vec3(0.096,0.21,0.29) * (ridge*0.74 + seam + 0.16*bedrock.b) * coverage;
       emis = uIce * edgeLight * edgeLight * (0.10 + 0.32 * max(dot(-N, uSunDir), 0.0));
       shine = 0.38;
+      emis += vec3(0.013,0.088,0.24)*(0.47 + bedrock.a + 1.37*ridge*coverage);
     } else if (uWallStyle == 3) {
       albedo *= 0.42 + 0.58 * smoothstep(0.35, 0.65, tnoise(vOrig * 12.0));
       emis += uGlow * vein * (0.20 + 0.75 * uHeat);
@@ -188,7 +204,8 @@ void main() {
     if (uCrystal > 0.5) {
       // Crystallised fracture: faceted, glassy, lit from within along the seams.
       N = normalize(cross(dFdx(vW), dFdy(vW)));
-      albedo = mix(albedo, albedo * 1.6 + 0.05, 0.5);
+      albedo = mix(albedo*vec3(0.46,0.52,0.89),vec3(0.14,0.08,0.35),bedrock.b*0.72);
+      emis += uGlow*ridge*bedrock.a*0.93;
       shine = 1.2;
       emis *= 0.6;
       emis += uGlow * vein * 1.5 * uHeat;
@@ -215,11 +232,19 @@ void main() {
 `;
 
 const CORE_VERT = /* glsl */ `
+#if CRYSTAL
+attribute vec3 aBarycentric;
+varying vec3 vBarycentric, vEye;
+#endif
 varying vec3 vP;
 varying vec3 vN;
 varying vec3 vW;
 void main() {
   vP = position;
+#if CRYSTAL
+  vBarycentric = aBarycentric;
+  vEye = (inverse(modelMatrix)*vec4(cameraPosition,1.)).xyz;
+#endif
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vW = wp.xyz;
   vN = normalize(mat3(modelMatrix) * normal);
@@ -231,6 +256,11 @@ const CORE_FRAG = /* glsl */ `
 ${COMMON_GLSL}
 uniform float uTime;
 uniform float uCoreBright;
+uniform highp sampler3D uCells;
+#if CRYSTAL
+uniform float uRadius;
+varying vec3 vBarycentric, vEye;
+#endif
 uniform float uHeat;
 uniform vec3 uCoreCol;
 uniform vec3 uCoreHot;
@@ -246,32 +276,59 @@ void main() {
   vec3 d = normalize(vP);
   vec3 col;
 #if CRYSTAL
-  // A single giant crystal: faceted, cold light trapped inside.
+  // Trace a refracted chord through nested, misaligned crystal planes. The
+  // inside of the gem shifts against its silhouette as the observer circles.
   vec3 Nf = normalize(cross(dFdx(vW), dFdy(vW)));
-  float facet = tnoise(floor(d * 3.0) * 0.37 + uNoiseOff);
-  vec3 inner = mix(uCoreCol, uCoreHot, 0.4 + 0.6 * facet);
-  float sweep = 0.5 + 0.5 * sin(uTime * 0.6 + dot(d, vec3(3.0, 1.7, 2.3)));
-  float facetShade = 0.55 + 0.45 * abs(dot(Nf, normalize(vec3(0.3, 0.8, 0.5))));
-  col = inner * (0.3 + 0.8 * pow(fr, 1.5) + 0.3 * sweep) * facetShade * uCoreBright * 0.45;
-  vec3 H = normalize(uSunDir + V);
-  col += vec3(1.0) * pow(max(dot(Nf, H), 0.0), 60.0) * 2.0;
-  col *= 0.35 + 0.65 * uHeat;
+  vec3 nl = normalize(cross(dFdx(vP),dFdy(vP)));
+  vec3 vin = normalize(vP - vEye);
+  vec3 thru = refract(vin,nl,0.59);
+  vec3 p = vP/uRadius;
+  vec3 back = p + thru*max(0.08,-1.91*dot(p,thru));
+  vec3 warp = tnoise4(back*0.29 + uNoiseOff).xyz - 0.5;
+  vec3 prism = back + warp*0.074;
+  vec4 lattice = textureLod(uCells,prism*0.48 + uNoiseOff,0.);
+  vec4 sub = textureLod(uCells,prism*1.37 + lattice.r*0.077,0.);
+  float fres = 1. - clamp(dot(Nf,V),0.,1.);
+  float iridescence = 0.5 + 0.5*sin(2.5*uTime*0.14 + lattice.b*6. + back.z*4. + nl.x*5.);
+  vec3 cold = mix(uCoreCol*uCoreCol*vec3(0.26,0.34,0.74),vec3(0.24,0.038,0.62),iridescence);
+  float seam = exp(-lattice.g*24.) + 0.52*exp(-sub.g*27.);
+  float crack = exp(-abs(dot(back,normalize(vec3(0.46,-0.2,1.))) + warp.z*0.23)*22.);
+  float depth = max(0.,1. - length(p + thru*max(0.,-dot(p,thru))));
+  float light = 0.11 + 0.68*lattice.a*lattice.a + 0.43*sub.b;
+  col = cold*light + uCoreCol*light*(0.85*seam + 0.95*crack);
+  vec3 width = max(fwidth(vBarycentric)*1.35, vec3(0.00001));
+  vec3 edge = smoothstep(vec3(0.),width,vBarycentric);
+  float bevel = 1.-min(edge.x,min(edge.y,edge.z));
+  float sun = abs(dot(Nf,uSunDir));
+  col += uCoreHot*(bevel*(0.09+0.64*sun*sun) + 0.68*fres*fres);
+  col += uCoreHot*pow(depth,5.)*(0.6+0.84*lattice.g+seam);
+  col *= uCoreBright*(0.31 + 0.32*sun);
+  col += pow(max(0.,dot(reflect(-V,Nf),uSunDir)),27.) * vec3(1.7,2.4,2.7);
+  col *= 0.42 + 0.58*uHeat;
 #else
-  // Churning molten rock: dark crust plates drifting over white-hot convection.
-  float turn = d.y * 1.7 + sin(uTime * 0.13 + d.x * 3.0) * 0.28;
-  vec3 q = d;
-  q.xz = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * q.xz;
-  vec3 flow = q * 0.47 + uNoiseOff + vec3(0.0, uTime * 0.017, 0.0);
-  flow += 0.21 * (tnoise4(flow * 0.84).xyz - 0.5);
-  float n = tfbm(flow, 3);
-  float m = tfbm(flow * 1.85 + uNoiseOff.zxy, 3);
-  float veins = 1.0 - smoothstep(0.0, 0.05, abs(m - 0.5));
-  float plates = smoothstep(0.42, 0.61, n + (m - 0.5) * 0.25);
-  vec3 hot = mix(uCoreCol * vec3(1.0, 0.52, 0.38), uCoreHot, smoothstep(0.46, 0.76, m) * (1.0 - plates));
-  col = hot * (1.0 - 0.97 * plates) * (1.0 + 0.6 * veins * (1.0 - plates));
-  // Brighter towards the centre of the disc, a deep red rim.
-  col = mix(col, uCoreCol * vec3(0.9, 0.35, 0.25), fr * fr * 0.6);
-  col *= uCoreBright * 0.57 * (0.25 + 0.75 * uHeat);
+  // Fissures follow the same overturning current as the floating crust.
+  vec4 warp = tnoise4(d*0.27 + uNoiseOff + uTime*vec3(0.019,0.,-0.007));
+  vec3 q = d + 0.33*(warp.xyz-0.5);
+  vec3 p = q*0.67 + uNoiseOff + vec3(0.,0.015*uTime,0.);
+  vec4 flow = tnoise4(p);
+  vec3 stretched = p + (flow.zyw - 0.5)*0.147;
+  vec4 plate = textureLod(uCells,stretched*1.4,0.);
+  vec4 pebble = textureLod(uCells,stretched*4.1,0.);
+  vec4 boil = tnoise4(stretched*3.14);
+  float grain = tnoise(stretched*9.6 + boil.gbr*0.41);
+  float lava = 0.42*flow.r + 0.38*boil.g + 0.17*grain + 0.25*warp.y;
+  float crack = exp(-plate.g*18.);
+  float fine = exp(-pebble.g*29.);
+  float cell = smoothstep(0.433,0.886,lava - 0.44*plate.g + 0.105*pebble.b);
+  float melt = clamp(cell + (0.23*crack + 0.105*fine)*(0.34+boil.b),0.,1.);
+  vec3 scoria = uCoreCol * vec3(0.043,0.012,0.024) * (0.11 + 1.3*grain);
+  vec3 hot = mix(uCoreCol*vec3(1.4,0.26,0.19), uCoreHot, smoothstep(0.66,1.,melt)*lava);
+  col = mix(scoria,hot*(0.26+1.34*melt*melt),melt);
+  col += uCoreHot*(0.08*crack + 0.18*fine)*smoothstep(0.42,0.84,lava);
+  col *= uCoreBright * 0.54 * (0.25 + 0.75*uHeat);
+  col /= 1. + 0.21*max(0.,col.r - 1.);
+  col = mix(col,uCoreCol*vec3(1.25,0.48,0.31),fr*fr*0.53);
+  col += uCoreHot*exp(-max(0.,1.-fr)*14.)*(0.16 + 0.66*grain);
 #endif
   gl_FragColor = vec4(col, 1.0);
 }
@@ -295,7 +352,7 @@ void main() {
   float r = length(vUv);
   float a = exp(-r * r * 9.0) * 0.9 + exp(-r * 3.5) * 0.25;
   a *= 1.0 - smoothstep(0.75, 1.0, r);
-  gl_FragColor = vec4(uColor * a, 0.0);
+  gl_FragColor = vec4(uColor * a * 0.42, 0.0);
 }
 `;
 
@@ -313,6 +370,7 @@ uniform vec3 uRingN;
 varying vec3 vN;
 varying vec3 vW;
 varying float vHot;
+varying vec3 vRock;
 vec3 rot(vec3 v, vec3 k, float a) {
   float c = cos(a), s = sin(a);
   return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
@@ -340,25 +398,34 @@ void main() {
   ang = iC.y + E * 3.0 + iC.x * uTime * E;
   vHot = iC.w * (0.4 + 0.6 * (1.0 - E));
 #endif
-  vec3 v = rot(position * size, iB.xyz, ang);
+  vec3 axes = vec3(0.79,0.63,0.85) + abs(iB.xyz)*vec3(0.28,0.57,0.39);
+  vec3 v = rot(position * size * axes, iB.xyz, ang);
+  vRock = position + iB.xyz*5.3;
   vec4 wp = modelMatrix * vec4(center + v, 1.0);
   vW = wp.xyz;
-  vN = normalize(mat3(modelMatrix) * rot(normal, iB.xyz, ang));
+  vN = normalize(mat3(modelMatrix) * rot(normal/axes, iB.xyz, ang));
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
 const ROCK_FRAG = /* glsl */ `
 ${LIGHT_GLSL}
+${COMMON_GLSL}
 uniform vec3 uRockCol;
 uniform vec3 uGlow;
 uniform float uHeat;
 varying vec3 vN;
 varying vec3 vW;
 varying float vHot;
+varying vec3 vRock;
 void main() {
   vec3 N = normalize(vN);
-  vec3 col = lightAt(vW, N, uRockCol, 0.15) + uGlow * vHot * uHeat * 1.8;
+  vec4 noise = tnoise4(vRock*0.5);
+  float fleck = exp(-abs(noise.z-0.6)*12.);
+  float resolve = 1. - smoothstep(0.2,0.9,length(fwidth(vRock)));
+  vec3 color = uRockCol*(1. + resolve*(noise.g - 0.51 + 0.32*fleck));
+  N = normalize(N + (noise.xyw - 0.5)*0.61*resolve);
+  vec3 col = lightAt(vW,N,color,0.15) + uGlow * vHot * uHeat * (0.44 + fleck);
   gl_FragColor = vec4(min(col, vec3(24.0)), 1.0);
 }
 `;
@@ -394,7 +461,9 @@ void main() {
   float prof = smoothstep(-0.05, 0.25, x) * (1.0 - smoothstep(0.6, 1.05, x));
   float bands = 0.45 + 0.55 * tnoise(vec3(r * 3.1, 0.3, 0.7) + uNoiseOff);
   float clumps = 0.6 + 0.6 * tnoise(vec3(vL.xy * 1.6, 0.2) + uNoiseOff.zyx);
-  float a = prof * bands * clumps * uDust * uForm * 0.42;
+  float lane = tnoise(vec3(0.7, r*7., 0.5) + uNoiseOff.yzx);
+  float fil = smoothstep(0.33,0.62,lane) * exp(-abs(clumps-0.95)*3.);
+  float a = prof*bands*clumps*(0.42 + 0.91*fil)*uDust*uForm*0.42;
   // Translucent dust: lit from either side, warmed by the core.
   float sun = abs(dot(uRingNW, uSunDir)) * 0.7 + 0.3;
   vec3 L = uCoreW - vW;
@@ -412,13 +481,17 @@ uniform float uTime;
 uniform float uSpread;
 uniform float uWidth;
 varying float vT;
+varying float vAcross;
 varying float vA;
 void main() {
   // iA: direction, final distance; iB: delay, trail length, flicker phase, brightness.
   float s0 = 0.38 + iB.x;
   float e = clamp((uReveal - s0) / max(0.98 - s0, 0.05), 0.0, 1.0);
   float E = 1.0 - pow(1.0 - e, 3.0);
-  vec3 head = iA.xyz * mix(0.95, iA.w * uSpread, E);
+  float age = fract(0.16*uTime*(0.7 + iB.w) + iB.z);
+  float moving = smoothstep(0.74,1.,e);
+  float radius = iA.w*uSpread*mix(1.,0.64 + 0.36*age,moving);
+  vec3 head = iA.xyz*mix(0.95,radius,E);
   vec3 tail = head - iA.xyz * iB.y * (0.35 + 0.65 * (1.0 - E * 0.6));
   vec4 h = modelViewMatrix * vec4(head, 1.0);
   vec4 t = modelViewMatrix * vec4(tail, 1.0);
@@ -426,10 +499,12 @@ void main() {
   vec2 dir2 = h.xy / max(-h.z, 1e-3) - t.xy / max(-t.z, 1e-3);
   vec2 side = normalize(vec2(-dir2.y, dir2.x) + 1e-6);
   float w = uWidth * mix(0.3, 1.0, position.y);
-  p.xy += side * position.x * w;
+  p.xy += side * position.x * w * length(modelMatrix[0].xyz);
   gl_Position = projectionMatrix * p;
   vT = position.y;
+  vAcross = position.x;
   vA = iB.w * smoothstep(0.0, 0.05, e) * (0.65 + 0.35 * sin(uTime * 7.0 + iB.z * 6.28)) * (1.0 - 0.5 * E);
+  vA *= mix(1.,smoothstep(0.,0.11,age)*(1.-smoothstep(0.78,1.,age)),moving);
 }
 `;
 
@@ -437,10 +512,11 @@ const EMBER_FRAG = /* glsl */ `
 uniform vec3 uGlow;
 uniform vec3 uHot;
 varying float vT;
+varying float vAcross;
 varying float vA;
 void main() {
   vec3 c = mix(uGlow, uHot, vT * vT) * (0.2 + 2.6 * vT * vT * vT);
-  gl_FragColor = vec4(c * vA, 0.0);
+  gl_FragColor = vec4(c * vA * exp(-vAcross*vAcross*3.8),0.);
 }
 `;
 
@@ -466,7 +542,9 @@ void main() {
   float y = position.y + 0.5;
   float sag = sin(y * 3.14159);
   vec3 c = mix(a, b, y) + (t1 * sin(sA.w * 1.7 + uTime * 0.35) + t2 * cos(sA.w * 2.3 + uTime * 0.27)) * sag * L * 0.07;
-  float neck = sqrt(clamp(0.12 / L, 0.04, 1.0));
+  c += (t1 * cos(8.*y + sA.w) + t2 * sin(10.*y - uTime*0.43))*L*0.047*sag;
+  float bead = sin(27.*y - uTime*1.9 + sA.w);
+  float neck = sqrt(clamp(0.12 / L, 0.04, 1.0)) * (0.91 + 0.22*bead);
   float rad = sB.w * neck * (0.3 + 0.7 * pow(abs(2.0 * y - 1.0), 1.6)) * uShow;
   vec3 radial = t1 * position.x + t2 * position.z;
   vec4 wp = modelMatrix * vec4(c + radial * rad, 1.0);
@@ -478,6 +556,7 @@ void main() {
 `;
 
 const STRAND_FRAG = /* glsl */ `
+uniform float uTime;
 uniform vec3 uGlow;
 uniform vec3 uHot;
 uniform float uHeat;
@@ -485,7 +564,9 @@ varying float vY;
 varying float vFacing;
 void main() {
   float h = (1.0 - vY) * (1.0 - vY);
-  vec3 c = mix(uGlow * 1.2, uHot * 1.6, h) * (1.4 + 1.6 * h) * (0.55 + 0.45 * vFacing) * uHeat;
+  float flow = 0.5 + 0.5*sin(vY*27. - uTime*1.9);
+  vec3 c = mix(uGlow*vec3(1.45,0.51,0.23), uHot, h*flow) *
+    (0.76 + 1.33*h)*(0.31 + 0.75*vFacing)*(0.49 + 0.75*flow)*uHeat;
   gl_FragColor = vec4(min(c, vec3(12.0)), 1.0);
 }
 `;
@@ -507,8 +588,8 @@ uniform float uFade;
 varying vec3 vN;
 varying vec3 vW;
 void main() {
-  float f = 1.0 - abs(dot(normalize(vN), normalize(cameraPosition - vW)));
-  float rim = pow(f, 3.0) * 0.8 + pow(f, 12.0) * 1.5;
+  float f = clamp(1.0 - abs(dot(normalize(vN),normalize(cameraPosition - vW))),0.,1.);
+  float rim = pow(f,3.) * 0.26 + pow(f,13.) * 0.68;
   gl_FragColor = vec4(uColor * rim * uFade, 0.0);
 }
 `;
@@ -606,6 +687,7 @@ export class ShatteredView implements BodyView {
     const v3 = (c: readonly number[]) => new THREE.Vector3(c[0], c[1], c[2]);
     const shared = {
       uNoise: { value: noise },
+      uCells: { value: acquireCellular() },
       uTime: { value: 0 },
       uNoiseOff: { value: new THREE.Vector3(rng.next(), rng.next(), rng.next()) },
       uHeat: { value: 1 },
@@ -647,7 +729,7 @@ export class ShatteredView implements BodyView {
 
     // --- core and its glow
     const crystal = p.crystal > 0;
-    const coreGeo = crystal ? new THREE.IcosahedronGeometry(p.coreR * 0.95, 1) : new THREE.IcosahedronGeometry(p.coreR, this.museum ? 3 : 5);
+    const coreGeo = crystal ? new THREE.IcosahedronGeometry(p.coreR * 0.95, 1) : new THREE.IcosahedronGeometry(p.coreR, this.museum ? 3 : 13);
     if (crystal) {
       // A stretched, irregular gem.
       const pos = coreGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -662,6 +744,11 @@ export class ShatteredView implements BodyView {
         pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k * 1.35, pos.getZ(i) * k);
       }
       coreGeo.computeVertexNormals();
+      // IcosahedronGeometry is unindexed. Give each face three distinct
+      // barycentric corners to antialias the polished edges in the shader.
+      const bary = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) bary[3 * i + i % 3] = 1;
+      coreGeo.setAttribute('aBarycentric', new THREE.BufferAttribute(bary, 3));
     }
     this.geometries.push(coreGeo);
     this.coreMat = new THREE.ShaderMaterial({
@@ -670,6 +757,7 @@ export class ShatteredView implements BodyView {
         ...shared,
         uSunDir: this.light.uSunDir,
         uCoreBright: { value: p.coreBright },
+        uRadius: { value: p.coreR },
         uCoreCol: { value: v3(p.coreColor) },
         uCoreHot: { value: v3(p.coreHot) },
       },
@@ -691,6 +779,7 @@ export class ShatteredView implements BodyView {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      premultipliedAlpha: true,
     });
     this.glow = new THREE.Mesh(quad, this.glowMat);
     this.glow.frustumCulled = false;
@@ -700,7 +789,7 @@ export class ShatteredView implements BodyView {
 
     // --- molten strands stretched between the core and the fragments
     if (!crystal) {
-      const cyl = new THREE.CylinderGeometry(1, 1, 1, this.museum ? 5 : 7, this.museum ? 6 : 12, true);
+      const cyl = new THREE.CylinderGeometry(1, 1, 1, this.museum ? 5 : 7, this.museum ? 6 : 23, true);
       const g = new THREE.InstancedBufferGeometry();
       g.index = cyl.index;
       g.setAttribute('position', cyl.getAttribute('position'));
@@ -752,6 +841,7 @@ export class ShatteredView implements BodyView {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      premultipliedAlpha: true,
     });
     this.shock = new THREE.Mesh(shockGeo, this.shockMat);
     this.shock.renderOrder = 4;
@@ -856,6 +946,7 @@ export class ShatteredView implements BodyView {
         },
         vertexShader: DUST_VERT,
         fragmentShader: DUST_FRAG,
+        forceSinglePass: true,
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -900,9 +991,12 @@ export class ShatteredView implements BodyView {
         },
         vertexShader: EMBER_VERT,
         fragmentShader: EMBER_FRAG,
+        side: THREE.DoubleSide,
+        forceSinglePass: true,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        premultipliedAlpha: true,
       });
       this.embers = new THREE.Mesh(g, this.emberMat);
       this.embers.frustumCulled = false;
@@ -927,6 +1021,7 @@ export class ShatteredView implements BodyView {
       uniforms: {
         ...this.light,
         uTime: shared.uTime,
+        uNoise: shared.uNoise,
         uHeat: shared.uHeat,
         uReveal: { value: 1 },
         uRingForm: { value: 1 },

@@ -161,6 +161,36 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
     core: '云yun 雾wu 霭ai 岚lan 梦meng 萌meng 蕴yun 霓ni 纱sha 絮xu',
     tail: '境jing 域yu 海hai',
   },
+  skyisles: {
+    head: '浮fu 云yun 天tian 雾wu 空kong 凌ling 轻qing 远yuan 碧bi 沧cang',
+    core: '岫xiu 洲zhou 岛dao 霄xiao 屿yu 峰feng 阙que 崖ya 瀑pu 岚lan',
+    tail: '境jing 洲zhou 屿yu',
+  },
+  tempest: {
+    head: '雷lei 霆ting 玄xuan 暗an 紫zi 震zhen 沉chen 赤chi 霄xiao 黑hei',
+    core: '电dian 霆ting 海hai 渊yuan 潮chao 风feng 暴bao 鸣ming 涡wo',
+    tail: '星xing 海hai 极ji',
+  },
+  magnetar: {
+    head: '磁ci 缚fu 鸣ming 烈lie 绛jiang 沧cang 极ji 青qing 星xing 织zhi',
+    core: '弦xian 脉mai 缚fu 潮chao 弧hu 索suo 冕mian 核he 轰hong 震zhen',
+    tail: '星xing 辰chen 宿xiu',
+  },
+  cylinder: {
+    head: '恒heng 银yin 旋xuan 永yong 千qian 绿lü 星xing 翔xiang 归gui 安an',
+    core: '舟zhou 廊lang 航hang 轮lun 轴zhou 园yuan 穹qiong 港gang 辰chen 环huan',
+    tail: '城cheng 港gang 坞wu 舟zhou',
+  },
+  comet: {
+    head: '流liu 飞fei 银yin 雪xue 霜shuang 青qing 长chang 玉yu 远yuan 巡xun',
+    core: '彗hui 羽yu 芒mang 翎ling 尾wei 信xin 渡du 迹ji 纱sha 翼yi',
+    tail: '星xing 辰chen 彗hui',
+  },
+  galaxy: {
+    head: '天tian 云yun 绮qi 繁fan 浩hao 星xing 光guang 沉chen 旋xuan 银yin',
+    core: '川chuan 环huan 织zhi 河he 潮chao 瀚han 海hai 涡wo 带dai 璇xuan',
+    tail: '河he 界jie 系xi 海hai',
+  },
   protodisc: {
     head: '初chu 创chuang 启qi 萌meng 晨chen 尘chen 曦xi 育yu 溯su 源yuan 鸿hong 胎tai',
     core: '盘pan 涡wo 尘chen 环huan 澜lan 烬jin 胚pei 弦xian 轮lun 汐xi',
@@ -170,11 +200,11 @@ const THEME_SOURCES: Record<string, ThemeSource> = {
 
 /** Themes used when an archetype has none of its own (new archetypes land before their names). */
 const FAMILY_THEMES: Record<BodyFamily, readonly string[]> = {
-  terrestrial: ['verdant', 'ocean', 'glacier', 'lava', 'desert', 'crystal', 'barren', 'xeno', 'ecumenopolis', 'eyeball'],
-  giant: ['jovian', 'icegiant', 'exoticgiant', 'hotjupiter', 'roguegiant'],
-  star: ['reddwarf', 'yellowdwarf', 'bluegiant', 'whitedwarf', 'pulsar', 'binary'],
-  structure: ['dyson', 'ringworld', 'alderson'],
-  anomaly: ['blackhole', 'shattered', 'nebula', 'protodisc'],
+  terrestrial: ['verdant', 'ocean', 'glacier', 'lava', 'desert', 'crystal', 'barren', 'xeno', 'ecumenopolis', 'eyeball', 'skyisles'],
+  giant: ['jovian', 'icegiant', 'exoticgiant', 'hotjupiter', 'roguegiant', 'tempest'],
+  star: ['reddwarf', 'yellowdwarf', 'bluegiant', 'whitedwarf', 'pulsar', 'binary', 'magnetar'],
+  structure: ['dyson', 'ringworld', 'alderson', 'cylinder'],
+  anomaly: ['blackhole', 'shattered', 'nebula', 'protodisc', 'comet', 'galaxy'],
 };
 
 interface Theme {

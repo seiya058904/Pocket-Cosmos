@@ -22,7 +22,7 @@ export interface SynthAudioKit extends AudioKit {
   orbFocus(): void;
   milestone(): void;
   notify(): void;
-  setFlightSound(state: { speed: number; boost: number; altitude: number; atmospheric: number; presence?: number } | null): void;
+  setFlightSound: NonNullable<AudioKit['setFlightSound']>;
 }
 
 export function createAudioKit(engine: AudioEngine = AudioEngine.shared()): SynthAudioKit {
@@ -34,10 +34,11 @@ export function createAudioKit(engine: AudioEngine = AudioEngine.shared()): Synt
     setMuted: (m) => engine.setMuted(m),
     muted: () => engine.isMuted(),
     setVolumes: (master, music, sfx) => engine.setVolumes(master, music, sfx),
-    mood: (m) => {
+    resolve: () => engine.resolve(),
+    mood: (m, subject) => {
       const prev = current;
       current = m;
-      engine.setMood(m);
+      engine.setMood(m, undefined, subject);
       if (m === prev) return;
       if (m === 'museum') engine.museumEnter();
       else if (prev === 'museum' && m === 'observatory') engine.museumExit();

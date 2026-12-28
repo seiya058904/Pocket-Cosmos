@@ -18,7 +18,7 @@ export interface Animated {
 }
 
 export const FOV = 35;
-/** The observatory's sky: a faint violet nebula band (chosen from a few candidates). */
+/** The observatory's sky and the lensed sky share a single galactic dust lane. */
 export const SKY_SEED = 23;
 
 export class Stage {
@@ -158,6 +158,8 @@ export class Stage {
   private readonly onContextLost = (event: Event) => {
     event.preventDefault();
     this.contextLost = true;
+    // A link started on the old context can settle after restoration.
+    ++this.qualityRequestId;
     this.frameTimes.length = 0;
     this.scene.environment = null;
     this.environmentTarget?.dispose();
@@ -171,6 +173,7 @@ export class Stage {
     this.parallelCompile = this.renderer.getContext().getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
     this.bakeEnvironment();
     this.space.restore(this.renderer, this.scene);
+    this.applyQualityNow(this.targetQuality);
     this.timer.reset();
     this.contextLost = false;
   };
@@ -250,6 +253,7 @@ export class Stage {
     if (this.contextLost || this.disposed) return;
     const scratch = new THREE.Scene();
     const restore = objects.map((o) => ({ o, parent: o.parent, visible: o.visible }));
+    const before = this.quality.level;
     const listed = bodies.filter((b) => this.bodies.delete(b));
     for (const b of listed) this.compilingBodies.add(b);
     for (const o of objects) {
@@ -296,7 +300,10 @@ export class Stage {
         else o.removeFromParent();
       }
       for (const b of listed) {
-        if (this.compilingBodies.delete(b) && !this.disposed && b.root.parent) this.bodies.add(b);
+        if (!this.compilingBodies.delete(b) || this.disposed || !b.root.parent) continue;
+        this.bodies.add(b);
+        // A setting may have settled while this body was outside the live scene.
+        if (this.quality.level !== before && !this.museumBodies.has(b)) b.setQuality(this.quality.level);
       }
     }
   }
@@ -316,10 +323,12 @@ export class Stage {
 
   setQuality(level: QualityLevel): void {
     if (this.disposed) return;
-    if (level === this.targetQuality && level === this.quality.level) return;
+    if (level === this.targetQuality) return;
     this.targetQuality = level;
     const reqId = ++this.qualityRequestId;
-    if (this.manualFrames || this.contextLost) {
+    // Returning to the live tier cancels a pending change with no new probes.
+    if (level === this.quality.level || this.contextLost) return;
+    if (this.manualFrames) {
       this.applyQualityNow(level);
       return;
     }
@@ -329,8 +338,6 @@ export class Stage {
   private async transitionQualityAsync(level: QualityLevel, reqId: number): Promise<void> {
     const nextQ = qualitySettings(level);
     const probes: Array<{ objects: THREE.Object3D[]; dispose: () => void }> = [];
-    const atmoProbe = this.post.createQualityProbe(nextQ);
-    if (atmoProbe) probes.push(atmoProbe);
     for (const b of this.bodies) {
       if (this.museumBodies.has(b)) continue;
       const p = b.qualityProbeObjects?.(level);
@@ -339,13 +346,12 @@ export class Stage {
     const disposeAll = () => {
       for (const p of probes) p.dispose();
     };
-    if (probes.length) {
-      try {
-        await this.precompile(probes.flatMap((p) => p.objects));
-      } catch {
-        // Fall through to synchronous apply if async precompile fails.
-      }
-    }
+    // Both promises must settle before the temporary scene is released.
+    // A failed precompile can still fall back to a synchronous first draw.
+    await Promise.allSettled([
+      this.post.preparePasses(nextQ),
+      ...(probes.length ? [this.precompile(probes.flatMap((p) => p.objects))] : []),
+    ]);
     if (reqId !== this.qualityRequestId || this.disposed || this.contextLost) {
       if (this.disposed || this.contextLost || this.settleShaderLinks(false)) disposeAll();
       else if (probes.length) this.pendingProbeDisposals.push({ framesLeft: 0, dispose: disposeAll });
@@ -414,14 +420,26 @@ export class Stage {
     this.onBeforeRender?.(time, dt);
     if (this.hero && this.bodies.has(this.hero) && shownInScene(this.hero.root)) this.hero.prerender?.(this.renderer, this.scene);
     this.atmospheres.length = 0;
+    let daylight = 0;
     for (const b of this.bodies) {
       // A body hidden through a parent (a detached museum slot, the museum ring while away) must
       // not leave a ghost atmosphere behind.
       if (!shownInScene(b.root)) continue;
       const a = b.atmosphere();
-      if (a) this.atmospheres.push(a);
+      if (!a) continue;
+      this.atmospheres.push(a);
+      // Adapt the sky exposure only inside the lit part of an atmosphere.
+      // Distance uses world coordinates, including scaled museum specimens.
+      const eye = this.camera.position;
+      const radius = eye.distanceTo(a.center);
+      if (radius < a.outer && radius > 0 && a.outer > a.inner) {
+        const mu = (eye.dot(this.sunDir) - a.center.dot(this.sunDir)) / radius;
+        const haze = 1 - THREE.MathUtils.smoothstep(radius, a.inner, a.outer);
+        daylight = Math.max(daylight, haze * THREE.MathUtils.smoothstep(mu, -0.13, 0.3) * a.intensity);
+      }
     }
-    this.post.render(this.scene, this.camera, dt, this.atmospheres, this.glassVisible);
+    this.space.setVisibility(this.scene, Math.exp(-4.6 * daylight));
+    this.post.render(this.scene, this.camera, this.atmospheres, this.glassVisible);
     this.flushDeferredDisposals();
   }
 

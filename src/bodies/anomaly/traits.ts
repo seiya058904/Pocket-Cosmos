@@ -24,6 +24,17 @@ export const ANOMALY_TRAITS: readonly TraitDef[] = [
   { id: 'hh_jets', name: '原星喷流', desc: '新生恒星两极射出细长的喷流', valueMul: 1.18, topic: 'trait' },
   { id: 'wind_cavity', name: '星风空腔', desc: '星风在云心吹出一个发光的空腔', valueMul: 1.15, topic: 'trait' },
   { id: 'reflection', name: '反射星云', desc: '尘埃反射星光，泛着幽蓝', valueMul: 1.12, topic: 'trait' },
+  // Active comet
+  { id: 'ion_tail', name: '离子长尾', desc: '离子顺着恒星风飘散，与弯曲的尘尾分离', valueMul: 1.09, topic: 'energy' },
+  { id: 'double_lobe', name: '双瓣彗核', desc: '两块冰岩在狭窄的颈部相连', valueMul: 1.14, topic: 'minerals' },
+  { id: 'ice_geysers', name: '冰尘喷泉', desc: '阳光照进深坑，升华的冰携尘喷出', valueMul: 1.18, topic: 'energy' },
+  { id: 'comet_train', name: '彗核列车', desc: '解体的冰核碎片排成长列，拖出细长尾迹', valueMul: 1.27, topic: 'trait' },
+  // Galaxies
+  { id: 'grand_design', name: '旋臂长廊', desc: '年轻的蓝星沿着尘埃暗带汇成旋臂', valueMul: 1.15, topic: 'trait' },
+  { id: 'stellar_bar', name: '恒星棒', desc: '金色的星棒横贯银心，两端各牵出一条旋臂', valueMul: 1.18, topic: 'trait' },
+  { id: 'ringburst', name: '车轮星环', desc: '撞击波扫过盘面，在外圈点燃一环新星', valueMul: 1.26, topic: 'trait' },
+  { id: 'tidal_bridge', name: '潮汐星桥', desc: '引力把旋臂拉长，搭向一旁的小星系', valueMul: 1.31, topic: 'trait' },
+  { id: 'starburst', name: '恒星暴增', desc: '密集的恒星在红色发光云团中诞生', valueMul: 1.2, topic: 'energy' },
   // protoplanetary disc
   { id: 'protoplanets', name: '原行星胚胎', desc: '炽热的幼年行星正在清扫出的环缝中吸积成长', valueMul: 1.24, topic: 'trait' },
   { id: 'alma_gaps', name: '尘埃环缝', desc: '引力共振在尘埃盘上刻出锐利的同心暗缝', valueMul: 1.16, topic: 'trait' },

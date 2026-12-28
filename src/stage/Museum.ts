@@ -12,6 +12,10 @@ export const MUSEUM_Y = -7;
 export const VIEW_DISTANCE = 7.2;
 /** Arc length between neighbouring orbs (world units). */
 const SPACING = 3.1;
+// Only a short arc is on display. Wrap the catalogue through the same
+// gallery so large collections don't move the lens hundreds of units away.
+const RADIUS = 8;
+const STEP = SPACING / RADIUS;
 /** Orb radius in the museum. */
 export const ORB_RADIUS = 0.95;
 /** How many neighbours on each side of the focus get a live body. */
@@ -26,6 +30,7 @@ export interface MuseumItem {
   spec: BodySpec;
   name: string;
   code: string;
+  kind: string;
   grade: number;
   value: number;
 }
@@ -48,7 +53,7 @@ export type OrbFactory = (grade: number) => OrbVisual;
 
 interface Slot {
   item: MuseumItem;
-  angle: number;
+  index: number;
   orb: OrbVisual;
   holder: THREE.Group;
   targetPos: THREE.Vector3;
@@ -56,7 +61,6 @@ interface Slot {
   body: BodyView | null;
   loading: { cancelled: boolean } | null;
   failed: boolean;
-  plaqueInRange: boolean;
   /** Hidden while it travels (collect / take out animations own it). */
   detached: boolean;
 }
@@ -67,9 +71,10 @@ interface Slot {
  */
 export class Museum {
   readonly group = new THREE.Group();
-  private slots: Slot[] = [];
-  private radius = 8;
-  private visualRadius = 8;
+  private catalogue: MuseumItem[] = [];
+  private readonly slots = new Map<string, Slot>();
+  /** Catalogue index currently aligned with the centre of the vault. */
+  private origin = 0;
   /** Continuous focus position (slot index, fractional while browsing). */
   private focusPos = 0;
   private focusVel = 0;
@@ -101,98 +106,118 @@ export class Museum {
     stage.scene.add(this.group);
     const trackMat = new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(0.85, 0.74, 0.5) } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader:
-        'uniform vec3 uColor; varying vec2 vUv; void main(){ float d = abs(length(vUv - 0.5) * 2.0 - 1.0); float a = exp(-d * d * 4.0e5) * 0.32 + exp(-d * d * 1.0e4) * 0.026; gl_FragColor = vec4(uColor * a, 1.0); }',
+      vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        varying vec2 vP;
+        float line(float d, float w) {
+          float a = max(.0001,fwidth(d));
+          return (1.-smoothstep(-a,a,abs(d)-max(w,a*.45)))*min(1.,w*2.2/a);
+        }
+        void main() {
+          float r = length(vP);
+          float turn = atan(vP.y, vP.x) / 6.2831853;
+          float d = r - 1.;
+          float major = 1.-smoothstep(.025,.065,abs(fract(turn*64.+.5)-.5));
+          float tick = line(fract(turn * 512.+.5)-.5,.069);
+          float wedge = abs(fract(turn * 64.+.5)-.5) * .093 + abs(d+.042)*.54;
+          float scale = tick * smoothstep(-.029,-.025,d) * (1.-smoothstep(-.016+.007*major,-.012+.007*major,d));
+          float band = line(d,.0016)*.46 + line(d+.032,.0011)*.53 + line(wedge,.0028)*.73;
+          float spill = exp(-abs(d+.021)*65.)*.026;
+          vec3 brass = uColor * (band + scale*(.21+.38*major) + spill);
+          gl_FragColor = vec4(brass * (.79+.21*sin(100.53*turn)), 1.);
+        }`,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.track = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), trackMat);
+    this.track = new THREE.Mesh(new THREE.RingGeometry(.913, 1.03, 192), trackMat);
+    this.track.scale.setScalar(RADIUS);
     this.track.rotation.x = -Math.PI / 2;
     // Leave a clear band of negative space below the stand for the projected catalogue number.
-    this.track.position.y = -ORB_RADIUS * 1.83;
+    this.track.position.y = -ORB_RADIUS * 1.797;
     this.track.renderOrder = -1;
     this.group.add(this.track);
   }
 
   get count(): number {
-    return this.slots.length;
+    return this.catalogue.length;
   }
 
   get focusIndex(): number {
-    return this.slots.length ? Math.round(this.focusTarget) : -1;
+    return this.catalogue.length ? Math.round(this.focusTarget) : -1;
   }
 
   get focusedItem(): MuseumItem | null {
-    return this.slots[this.focusIndex]?.item ?? null;
+    return this.catalogue[this.focusIndex] ?? null;
   }
 
-  items(): MuseumItem[] {
-    return this.slots.map((s) => s.item);
+  items(): readonly MuseumItem[] {
+    return this.catalogue;
   }
 
   /** Replace the displayed items (filtering or a fresh load). Keeps live bodies when possible. */
   setItems(items: MuseumItem[], focusId?: string, smooth = false): void {
     this.dragging = false;
     this.wheelTimer = 0;
-    const hadItems = this.slots.length > 0;
-    const glide = smooth && hadItems && this.active && !reducedMotion();
-    const old = new Map(this.slots.map((s) => [s.item.id, s]));
-    this.radius = Math.max(8, (items.length * SPACING) / (Math.PI * 2));
-    if (!glide) {
-      this.visualRadius = this.radius;
-      this.track.scale.setScalar(this.visualRadius * 1.002);
-    }
-    const step = SPACING / this.radius;
-    this.slots = items.map((item, i) => {
-      const prev = old.get(item.id);
-      old.delete(item.id);
-      const targetPos = this.localSlotPosition(i);
-      const slot: Slot = prev ?? {
-        item,
-        angle: 0,
-        orb: this.orbFactory(item.grade),
-        holder: new THREE.Group(),
-        targetPos: targetPos.clone(),
-        liftY: 0,
-        body: null,
-        loading: null,
-        failed: false,
-        plaqueInRange: false,
-        detached: false,
-      };
-      slot.item = item;
-      slot.angle = i * step;
-      slot.targetPos.copy(targetPos);
-      if (!prev) {
-        slot.orb.setRadius(ORB_RADIUS);
-        slot.orb.setForm(1);
-        slot.holder.add(slot.orb.object);
-        this.group.add(slot.holder);
-        slot.holder.position.copy(targetPos);
-      } else if (!glide) {
-        slot.holder.position.copy(targetPos);
-        slot.holder.position.y += slot.liftY;
+    const glide = smooth && this.catalogue.length && this.active && !reducedMotion();
+    const idx = focusId ? items.findIndex(item => item.id === focusId) : -1;
+    const target = idx >= 0 ? idx : Math.min(this.focusTarget, Math.max(0, items.length - 1));
+    // Changing filters might jump thousands of catalogue numbers. Rebase
+    // around the chosen case, keeping the camera direction continuous.
+    this.origin = glide ? target - (this.focusPos - this.origin) : Math.max(0, items.length - 1);
+    this.focusTarget = this.focusPos = target;
+    this.focusVel = 0;
+    this.catalogue = items;
+    for (const [id, s] of this.slots) {
+      const i = items.findIndex(item => item.id === id);
+      if (i < 0 || items[i].spec !== s.item.spec) {
+        this.disposeSlot(s);
+        continue;
       }
-      return slot;
-    });
-    for (const s of old.values()) this.disposeSlot(s);
-    const idx = focusId ? this.slots.findIndex((s) => s.item.id === focusId) : -1;
-    const target = idx >= 0 ? idx : Math.min(this.focusTarget, Math.max(0, this.slots.length - 1));
-    this.focusTarget = target;
-    if (!glide) {
-      this.focusPos = target;
-      this.focusVel = 0;
-    } else {
-      this.focusPos = THREE.MathUtils.clamp(this.focusPos, -0.5, Math.max(0, this.slots.length - 0.5));
+      s.item = items[i];
+      s.index = i;
+      this.localSlotPosition(i, s.targetPos);
+      if (!glide || s.holder.position.distanceToSquared(s.targetPos) > SPACING ** 2 * 2.5) {
+        s.holder.position.copy(s.targetPos);
+        s.holder.position.y += s.liftY;
+      }
     }
+    this.syncWindow();
+  }
+
+  /** Materialise glass, stands and labels only inside the live arc. */
+  private syncWindow(): void {
+    const first = Math.max(0, Math.ceil(this.focusPos - LIVE_WINDOW - .5));
+    const last = Math.min(this.count - 1, Math.floor(this.focusPos + LIVE_WINDOW + .5));
+    for (const s of this.slots.values()) {
+      if (s.index >= first && s.index <= last) continue;
+      s.holder.visible = false;
+      if (s.loading) s.loading.cancelled = true;
+      if (!s.body && !s.detached) this.disposeSlot(s);
+    }
+    for (let i = first; i <= last; i++) {
+      const item = this.catalogue[i];
+      if (this.slots.has(item.id)) continue;
+      const targetPos = this.localSlotPosition(i);
+      const orb = this.orbFactory(item.grade);
+      orb.setRadius(ORB_RADIUS);
+      orb.setForm(1);
+      const holder = new THREE.Group();
+      holder.add(orb.object);
+      holder.position.copy(targetPos);
+      this.group.add(holder);
+      this.slots.set(item.id, {
+        index: i, item, orb, holder, targetPos, liftY: 0, body: null,
+        loading: null, failed: false, detached: false,
+      });
+    }
+    if (this.slots.size > MAX_RESIDENT_ACTIVE) this.evictFarthest(MAX_RESIDENT_ACTIVE);
   }
 
   private localSlotPosition(i: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const step = SPACING / this.radius;
-    const a = i * step;
-    return out.set(Math.sin(a) * this.radius, 0, -Math.cos(a) * this.radius);
+    const a = (i - this.origin) * STEP;
+    return out.set(Math.sin(a) * RADIUS, 0, -Math.cos(a) * RADIUS);
   }
 
   /** World position of slot i (also valid for the next free slot, i = count). */
@@ -202,16 +227,14 @@ export class Museum {
 
   /** Where a slot would be if `count` items were on the ring (for placing a newcomer). */
   slotWorldPositionWithCount(i: number, count: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const r = Math.max(8, (count * SPACING) / (Math.PI * 2));
-    const a = (i * SPACING) / r;
-    return out.set(Math.sin(a) * r, MUSEUM_Y, -Math.cos(a) * r);
+    const a = (i - Math.max(0, count - 1)) * STEP;
+    return out.set(Math.sin(a) * RADIUS, MUSEUM_Y, -Math.cos(a) * RADIUS);
   }
 
   /** Camera framing for a (possibly fractional) focus position. */
   shotFor(pos: number, out?: Shot): Shot {
-    const r = this.visualRadius;
-    const step = SPACING / r;
-    const a = pos * step;
+    const r = RADIUS;
+    const a = (pos - this.origin) * STEP;
     const dir = this.tmp.set(Math.sin(a), 0, -Math.cos(a));
     const target = this.shotTarget.copy(dir).multiplyScalar(r).add(this.group.position);
     // Stand inside the ring looking out, a little above the orbs.
@@ -234,12 +257,23 @@ export class Museum {
   }
 
   focus(index: number, immediate = false): void {
-    if (!this.slots.length) return;
+    if (!this.catalogue.length) return;
     this.wheelTimer = 0;
-    this.focusTarget = THREE.MathUtils.clamp(index, 0, this.slots.length - 1);
-    if (immediate || reducedMotion()) {
+    this.focusTarget = THREE.MathUtils.clamp(index, 0, this.catalogue.length - 1);
+    const jump = Math.abs(this.focusTarget - this.focusPos) > LIVE_WINDOW + 1;
+    if (immediate || reducedMotion() || jump) {
+      if (jump) {
+        // Retain the current line of sight across a remote catalogue jump.
+        this.origin += this.focusTarget - this.focusPos;
+        for (const s of this.slots.values()) {
+          this.localSlotPosition(s.index, s.targetPos);
+          s.holder.position.copy(s.targetPos);
+          s.holder.position.y += s.liftY;
+        }
+      }
       this.focusPos = this.focusTarget;
       this.focusVel = 0;
+      this.syncWindow();
     }
   }
 
@@ -249,7 +283,7 @@ export class Museum {
 
   /** Mouse-wheel / trackpad browse impulse with automatic snap-to-orb settle. */
   wheel(delta: number): void {
-    if (this.slots.length <= 1 || delta === 0) return;
+    if (this.catalogue.length <= 1 || delta === 0) return;
     if (reducedMotion()) {
       this.step(delta > 0 ? 1 : -1);
       return;
@@ -257,7 +291,7 @@ export class Museum {
     // Accumulate trackpad deltas on a destination, never teleport the lens.
     if (!this.wheelTimer) this.wheelPosition = this.focusTarget;
     const impulse = THREE.MathUtils.clamp(delta / 170, -1, 1);
-    this.wheelPosition = THREE.MathUtils.clamp(this.wheelPosition + impulse, 0, this.slots.length - 1);
+    this.wheelPosition = THREE.MathUtils.clamp(this.wheelPosition + impulse, 0, this.catalogue.length - 1);
     // Resolve exact half-steps in the direction of travel. Math.round
     // alone favours the next exhibit even when scrolling backwards.
     this.focusTarget = delta < 0 ? Math.ceil(this.wheelPosition - 0.5) : Math.round(this.wheelPosition);
@@ -269,7 +303,7 @@ export class Museum {
     this.dragging = true;
     this.wheelTimer = 0;
     const perPixel = (VIEW_DISTANCE * 1.1) / (SPACING * viewWidth);
-    this.focusPos = THREE.MathUtils.clamp(this.focusPos - dxPixels * perPixel, -0.35, this.slots.length - 0.65);
+    this.focusPos = THREE.MathUtils.clamp(this.focusPos - dxPixels * perPixel, -0.35, this.catalogue.length - 0.65);
     const velocity = THREE.MathUtils.clamp(-dxPixels * perPixel / dt, -8, 8);
     this.focusVel += (velocity - this.focusVel) * (1 - Math.exp(-dt * 32));
   }
@@ -278,15 +312,15 @@ export class Museum {
     this.dragging = false;
     // Project the flick, then snap to the nearest orb.
     const projected = this.focusPos + (reducedMotion() ? 0 : this.focusVel * 0.16);
-    this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.slots.length - 1));
+    this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.catalogue.length - 1));
   }
 
   /** Raycast all visible orbs on the shelf; returns the closest hit slot index or -1. */
   pickVisibleSlot(ray: THREE.Ray): number {
     let bestIdx = -1;
     let bestDistSq = Infinity;
-    for (let i = 0; i < this.slots.length; i++) {
-      const s = this.slots[i];
+    for (const s of this.slots.values()) {
+      const i = s.index;
       if (!s.holder.visible || s.detached) continue;
       if (Math.abs(i - this.focusPos) > LIVE_WINDOW + 0.5) continue;
       s.holder.getWorldPosition(this.pickSphere.center);
@@ -303,19 +337,19 @@ export class Museum {
 
   /** Gently levitate a slot's orb in place (used during takeOut prelude while hero prepares). */
   setSlotLift(id: string, liftY: number): void {
-    const s = this.slots.find((x) => x.item.id === id);
+    const s = this.slots.get(id);
     if (!s) return;
     s.liftY = liftY;
     s.holder.position.y = s.targetPos.y + liftY;
   }
 
   hasBody(id: string): boolean {
-    return !!this.slots.find((x) => x.item.id === id)?.body;
+    return !!this.slots.get(id)?.body;
   }
 
   /** Hide a slot's orb while an animation carries it (collect / take out). */
   setDetached(id: string, detached: boolean): void {
-    const s = this.slots.find((x) => x.item.id === id);
+    const s = this.slots.get(id);
     if (s) {
       s.detached = detached;
       if (!detached) {
@@ -329,15 +363,11 @@ export class Museum {
   /** Screen data for each visible plaque (for the UI): id, world anchor, distance to focus. */
   forEachVisible(fn: (item: MuseumItem, anchor: THREE.Vector3, offset: number) => void): void {
     const p = this.plaquePos;
-    for (let i = 0; i < this.slots.length; i++) {
-      const s = this.slots[i];
+    for (const s of this.slots.values()) {
+      const i = s.index;
       if (s.detached) continue;
       const off = i - this.focusPos;
-      // Re-entry and fast jumps can skip the entire fade. Project departing labels
-      // once more at zero opacity so the previous specimen's name never stays on glass.
-      const inRange = Math.abs(off) <= LIVE_WINDOW + 0.5;
-      if (!inRange && !s.plaqueInRange) continue;
-      s.plaqueInRange = inRange;
+      if (Math.abs(off) > LIVE_WINDOW + .5) continue;
       if (s.orb.plaqueAnchor) {
         s.orb.plaqueAnchor(p);
       } else {
@@ -350,14 +380,6 @@ export class Museum {
 
   update(time: number, dt: number): void {
     if (!this.active) return;
-    if (Math.abs(this.visualRadius - this.radius) > 1e-3) {
-      const rk = 1 - Math.exp(-dt * 9);
-      this.visualRadius += (this.radius - this.visualRadius) * rk;
-      this.track.scale.setScalar(this.visualRadius * 1.002);
-    } else if (this.visualRadius !== this.radius) {
-      this.visualRadius = this.radius;
-      this.track.scale.setScalar(this.visualRadius * 1.002);
-    }
     if (!this.dragging) {
       this.wheelTimer = Math.max(0, this.wheelTimer - dt);
       const target = this.wheelTimer > 0 ? this.wheelPosition : this.focusTarget;
@@ -365,15 +387,24 @@ export class Museum {
       this.focusPos += (target - this.focusPos) * k;
       this.focusVel = 0;
     }
+    this.syncWindow();
     const posK = 1 - Math.exp(-dt * 9.5);
     const cam = this.stage.camera;
     this.camRight.setFromMatrixColumn(cam.matrixWorld, 0);
     this.camUp.setFromMatrixColumn(cam.matrixWorld, 1);
     let nextLoad: Slot | undefined;
+    this.track.rotation.z = -(this.focusPos - this.origin) * STEP * .064;
+    // The window retains warm neighbours in both directions. Only build
+    // new bodies for the arc that can actually enter this viewport. Give
+    // motion one extra case of lookahead, in the direction of travel.
+    const { width, height } = this.stage.viewport;
+    const lens = Math.atan(.3153 * width / Math.max(1, height));
+    const halfArc = (lens - Math.asin((1 - VIEW_DISTANCE / RADIUS) * Math.sin(lens))) / STEP;
+    const reach = Math.min(LIVE_WINDOW + .5, halfArc + .61);
+    const motion = this.dragging ? this.focusVel : this.focusTarget - this.focusPos;
     let nextDistance = Infinity;
-    let residentCount = 0;
-    for (let i = 0; i < this.slots.length; i++) {
-      const s = this.slots[i];
+    for (const s of this.slots.values()) {
+      const i = s.index;
       const distance = Math.abs(i - this.focusPos);
       const near = distance <= LIVE_WINDOW + 0.5;
       s.holder.visible = near && !s.detached;
@@ -386,8 +417,8 @@ export class Museum {
         }
       }
       s.holder.position.y = s.targetPos.y + s.liftY;
-      if (s.body) residentCount++;
-      if (near && !s.body && !s.loading && !s.failed && distance < nextDistance) {
+      const approaching = motion * (i - this.focusPos) > .04;
+      if (near && distance <= reach + Number(approaching) && !s.body && !s.loading && !s.failed && distance < nextDistance) {
         nextLoad = s;
         nextDistance = distance;
       }
@@ -399,6 +430,8 @@ export class Museum {
         s.orb.update(time, dt);
         // A slow, individual turn so the shelf feels alive.
         s.holder.rotation.y = time * 0.05 + i * 1.7;
+        // The turntable carries the specimen. Its meridian faces the aisle.
+        s.orb.object.rotation.y = -(s.index - this.origin) * STEP - s.holder.rotation.y;
         // Display-case lighting: every specimen is lit from the viewer's upper right, wherever it
         // stands on the ring (a single world-space sun would leave half the shelf in shadow).
         s.holder.getWorldPosition(this.tmp);
@@ -408,8 +441,19 @@ export class Museum {
         s.orb.setKeyLight?.(this.studio);
       }
     }
-    if (residentCount > MAX_RESIDENT_ACTIVE) this.evictFarthest(MAX_RESIDENT_ACTIVE);
     if (nextLoad && this.loadingCount < CONCURRENT_LOADS) void this.loadBody(nextLoad);
+  }
+
+  /** Use spare compile time on a returning visit for the two real cases
+   * that will first enter the viewport. Keep them in the same cache as a
+   * normal visit so opening a case does not recreate its renderer. */
+  prepareEntrance(items: MuseumItem[]): void {
+    if (!items.length || this.active || this.slots.size) return;
+    this.setItems(items, items.at(-1)?.id);
+    for (let i = 0; i < Math.min(CONCURRENT_LOADS, items.length); i++) {
+      const slot = this.slots.get(items[items.length - 1 - i].id);
+      if (slot) void this.loadBody(slot);
+    }
   }
 
   private async loadBody(s: Slot): Promise<void> {
@@ -449,21 +493,18 @@ export class Museum {
   }
 
   private evictFarthest(cap: number): void {
-    const loaded: Array<{ slot: Slot; dist: number }> = [];
-    for (let i = 0; i < this.slots.length; i++) {
-      const slot = this.slots[i];
-      if (!slot.body) continue;
-      const dist = Math.abs(i - this.focusPos);
-      if (dist > LIVE_WINDOW + 0.5 || !this.active) loaded.push({ slot, dist });
-    }
-    let total = 0;
-    for (const s of this.slots) if (s.body) total++;
-    if (total <= cap) return;
-    loaded.sort((a, b) => b.dist - a.dist);
-    for (const entry of loaded) {
-      if (total <= cap) break;
-      this.unloadBody(entry.slot);
-      total--;
+    while (this.slots.size > cap) {
+      let farthest: Slot | undefined;
+      let max = this.active ? LIVE_WINDOW + .5 : -1;
+      for (const s of this.slots.values()) {
+        const d = Math.abs(s.index - this.focusPos);
+        if (!s.detached && d > max) {
+          farthest = s;
+          max = d;
+        }
+      }
+      if (!farthest) break;
+      this.disposeSlot(farthest);
     }
   }
 
@@ -474,6 +515,7 @@ export class Museum {
   }
 
   private disposeSlot(s: Slot): void {
+    this.slots.delete(s.item.id);
     if (s.loading) s.loading.cancelled = true;
     this.unloadBody(s);
     s.orb.dispose();
@@ -485,7 +527,7 @@ export class Museum {
     this.group.visible = active;
     if (!active) {
       this.wheelTimer = 0;
-      for (const s of this.slots) {
+      for (const s of this.slots.values()) {
         if (s.loading) s.loading.cancelled = true;
         s.failed = false;
         s.liftY = 0;
@@ -497,8 +539,10 @@ export class Museum {
   }
 
   dispose(): void {
-    for (const s of this.slots) this.disposeSlot(s);
-    this.slots = [];
+    for (const s of this.slots.values()) this.disposeSlot(s);
+    this.catalogue = [];
+    this.track.geometry.dispose();
+    (this.track.material as THREE.Material).dispose();
     this.group.removeFromParent();
   }
 }

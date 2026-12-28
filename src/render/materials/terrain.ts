@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { COMMON_GLSL } from '../shaders/common';
-import { NOISE_GLSL } from '../shaders/noise';
+import { VOLUME_NOISE_GLSL } from '../shaders/noise';
 import { HEIGHT_FIELD_GLSL } from '../shaders/heightField';
 import type { QualityDefines } from '../quality';
 
@@ -29,6 +29,9 @@ varying vec3 vWorldNormal;
 varying vec3 vLocalPos;
 varying vec4 vData;
 varying float vAO;
+#ifdef MOON
+varying vec3 vMoonOffset;
+#endif
 
 void main() {
   vec3 pos = position;
@@ -40,6 +43,9 @@ void main() {
   }
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
+#ifdef MOON
+  vMoonOffset = mat3(modelMatrix) * pos;
+#endif
   vWorldNormal = normalize(mat3(modelMatrix) * nrm);
   vLocalPos = position;
   vData = aData;
@@ -49,7 +55,7 @@ void main() {
 `;
 
 const FRAG = /* glsl */ `
-${NOISE_GLSL}
+${VOLUME_NOISE_GLSL}
 ${COMMON_GLSL}
 ${HEIGHT_FIELD_GLSL}
 
@@ -62,12 +68,12 @@ uniform highp sampler2DArray uMicroTerrain;
 float materialGrain(vec3 dir, float layer, float boost) {
   vec3 w = pow(abs(dir), vec3(4.0));
   w /= dot(w, vec3(1.0));
-  vec3 p1 = dir * 34.0;
+  vec3 p1 = dir * 15.2;
   float g1 = dot(w, vec3(texture(uMicroTerrain, vec3(p1.yz, layer)).r,
                          texture(uMicroTerrain, vec3(p1.xz, layer)).r,
                          texture(uMicroTerrain, vec3(p1.xy, layer)).r)) - 0.5;
   if (boost <= 0.32) return g1;
-  vec3 p2 = dir * 112.0;
+  vec3 p2 = dir.zxy * 51.4;
   float g2 = dot(w, vec3(texture(uMicroTerrain, vec3(p2.yz, layer)).r,
                          texture(uMicroTerrain, vec3(p2.xz, layer)).r,
                          texture(uMicroTerrain, vec3(p2.xy, layer)).r)) - 0.5;
@@ -77,6 +83,7 @@ float materialGrain(vec3 dir, float layer, float boost) {
 #endif
 uniform float uLapse;
 uniform float uMareBasins;
+uniform float uImpacts;
 uniform float uGlacialRelief;
 #ifdef SPECIMEN_SURFACE
 uniform int uSpecimenSurface;
@@ -92,6 +99,7 @@ uniform float uCityLights;
 uniform vec3 uCityColor;
 uniform float uLava;
 uniform vec3 uLavaColor;
+uniform vec3 uMagmaBase;
 uniform vec3 uMoonColor;
 uniform vec4 uVillages[16];
 uniform int uVillageCount;
@@ -119,6 +127,10 @@ varying vec3 vWorldNormal;
 varying vec3 vLocalPos;
 varying vec4 vData;
 varying float vAO;
+#ifdef MOON
+varying vec3 vMoonOffset;
+uniform mat4 modelMatrix;
+#endif
 
 // Incandescence: dark red → orange → yellow-white (h in 0..1), linear HDR-ready.
 vec3 heatColor(float h) {
@@ -129,7 +141,7 @@ vec3 heatColor(float h) {
 
 // Combine orthogonal projections with smooth weights: roads never jump to a
 // new coordinate system at a cube edge, and grazing projections vanish.
-vec3 cityPattern(vec2 g, vec2 seed) {
+vec4 cityPattern(vec2 g, vec2 seed) {
   vec2 cell = floor(g);
   vec2 f = fract(g);
   float hb = hash12(cell + seed);
@@ -140,7 +152,20 @@ vec3 cityPattern(vec2 g, vec2 seed) {
   float street = 1.0 - smoothstep(0.06, 0.09 + min(0.08, pixel), blockEdge);
   float arterial = 1.0 - smoothstep(0.012, 0.022 + min(0.01, pixel * 0.125), districtEdge);
   float detail = clamp(1.6 - pixel * 2.2, 0.0, 1.0);
-  return vec3(mix(0.5, hb, detail), max(street, arterial) * detail, arterial * detail);
+  // Break the large luminous grid into districts, narrow lanes and
+  // moving pinpoints. Merge into amber transit lines below pixel scale.
+  vec2 offset = min(district, 1. - district);
+  bool roadX = offset.y < offset.x;
+  vec2 lane = roadX ? g.xy : g.yx;
+  float track = abs(fract(lane.y * 0.125 + 0.5) - 0.5) * 8.;
+  float flow = lane.x + uTime * (roadX ? 1.17 : -0.93) + 42. * hash12(floor(g / 8.));
+  float beam = 1. - smoothstep(0.007, 0.076, abs(fract(flow * 0.38) - 0.5));
+  float strip = smoothstep(0.009, 0.042, track) * (1. - smoothstep(0.058, 0.106 + pixel * 0.41, track));
+  float lamp = strip * (0.17 + 0.83 * beam);
+  float quarter = hash12(floor(g * vec2(0.51, 0.33)) + seed);
+  float avenue = arterial * (0.068 + 0.082 * quarter);
+  float traffic = mix(avenue, lamp, 1. - smoothstep(0.076, 0.22, pixel));
+  return vec4(mix(0.5, hb, detail), max(street, arterial) * detail, arterial * detail, traffic * detail);
 }
 
 float hash13(vec3 p) {
@@ -181,10 +206,40 @@ vec2 voronoi3(vec3 x, out vec3 cellId) {
   return vec2(sqrt(d1), sqrt(d2));
 }
 
+// Small secondary impacts stay in the material, below the flight mesh's
+// sampling interval. Keep the entire rim inside a single cell so the
+// projected bowls stay circular at sub-texel distances even in a dive.
+vec2 impactField(vec3 p, float cutoff, out vec3 gradient) {
+  vec3 f = p * 8.;
+  vec3 i = floor(f);
+  vec3 h = hash33(i);
+  float size = 0.126 + 0.113 * fract(h.x * 31. + h.y * 43.);
+  vec3 offset = fract(f) - (0.343 + 0.314 * h);
+  float d = length(offset) / size;
+  float site = smoothstep(cutoff - 0.09, cutoff + 0.02, fract(h.y * 29. + h.z * 51.));
+  float bowl = 1. - smoothstep(0.24, 0.98, d);
+  float lip = 1. - smoothstep(0., 0.28, abs(d - 1.));
+  float ejecta = 1. - smoothstep(1.03, 1.42, d);
+  // Differentiate the cubic bowl and crest in the local frame. Screen
+  // derivatives of narrow rims leave paired pixels along the terminator.
+  float t = clamp((d - .24) / .74, 0., 1.);
+  float k = clamp(abs(d - 1.) / .28, 0., 1.);
+  float slope = t*(1.-t)/.74 - .35*sign(d-1.)*k*(1.-k)/.28;
+  gradient = offset * (48. * site * slope / max(.00001,d * size));
+  return vec2((0.35 * lip - bowl) * size, -0.51 * bowl + 0.11 * ejecta + 0.23 * lip) * site;
+}
+
 #ifndef MOON
+vec2 impact(vec3 p, float cutoff) {
+  vec3 unused;
+  return impactField(p, cutoff, unused);
+}
+
 // Village squares (packed earth) and the patchwork of fields around them.
 // Returns the blend weight; ground receives the colour.
-float villageGround(vec3 dir, vec3 grass, float nd, out vec3 ground) {
+float villageGround(vec3 dir, vec3 grass, float nd, out vec3 ground, out float streetLights) {
+  float footprint = length(fwidth(dir));
+  streetLights = 0.;
   float best = 0.0;
   ground = vec3(0.0);
   for (int i = 0; i < 16; i++) {
@@ -218,10 +273,38 @@ float villageGround(vec3 dir, vec3 grass, float nd, out vec3 ground) {
     float hedge = (1.0 - smoothstep(0.025, 0.055, edgeDist)) * clamp(1.0 - px * 8.0, 0.0, 1.0);
     crop = mix(crop * (1.0 + furrow), grass * 0.55, hedge * 0.75);
     vec3 earth = vec3(0.42, 0.33, 0.22) * (0.92 + 0.16 * nd);
+    vec3 district = mix(crop, earth, plaza);
     float w = max(field, plaza);
+    if (uCivLights > 0.) {
+      // Houses face the centre. A ring road and tree-lined avenues follow
+      // that same local frame. Both the paving and its lamps use these UVs.
+      float radius = d / R;
+      float grid = max(0.0005, footprint / R);
+      float lane = min(abs(uv.x), abs(uv.y));
+      lane = min(lane, abs(abs(uv.x) - abs(uv.y)) * 0.707);
+      float loop = min(abs(radius - 0.72), abs(radius - 0.285));
+      float dist = min(loop, lane);
+      float city = (1. - smoothstep(0.91, 1.52, radius)) * smoothstep(0.05, 0.42, uCivLights);
+      float resolve = 1. - smoothstep(0.019, 0.075, grid);
+      float road = (1. - smoothstep(0.033, 0.042 + grid * 0.44, dist)) * city;
+      vec3 paving = mix(vec3(0.18, 0.145, 0.101), vec3(0.064, 0.082, 0.108), uCivLights);
+      float path = 1. - smoothstep(0.002, 0.004 + grid * 0.5, dist);
+      float dash = smoothstep(0.04, 0.22 + grid, abs(fract(radius * 14.) - 0.5)) * resolve;
+      paving *= 0.8 + 0.21 * r + nd * 0.19;
+      paving += vec3(0.43, 0.41, 0.31) * path * dash;
+      district = mix(district, paving, road * (0.36 + 0.64 * resolve));
+      w = max(w, road);
+      float pitch = loop < lane ? dot(uv, vec2(5.6, 8.3)) : radius * 8.;
+      float point = length(vec2(abs(dist - 0.044), abs(fract(pitch + 0.21) - 0.5) * 0.118));
+      float lamp = exp(-point * 44.) * 0.29 + (1. - smoothstep(0.004, 0.012 + grid * 0.4, point)) * 0.91;
+      float glow = exp(-dist * 11.) * 0.054;
+      float far = (0.038 + 0.042 * r + 0.085 * glow) * (0.41 + 0.59 * plaza);
+      float spill = mix(far, lamp + glow, resolve);
+      streetLights = max(streetLights, city * spill * uCivLights);
+    }
     if (w > best) {
       best = w;
-      ground = mix(crop, earth, plaza);
+      ground = district;
     }
   }
   return best;
@@ -252,7 +335,13 @@ float lightsOn(vec3 dir) {
 void main() {
   vec3 P = toPlanetUnits(vWorldPos);
   vec3 camP = toPlanetUnits(cameraPosition);
+#ifdef MOON
+  // Use the satellite's own horizon for the terminator. Its orbit only
+  // determines when the primary eclipses it, never which face is lit.
+  vec3 up = normalize(vMoonOffset);
+#else
   vec3 up = normalize(vWorldPos - uPlanetCenter);
+#endif
   vec3 dir = normalize(vLocalPos);
 
 #ifdef FLAT_SHADED
@@ -280,11 +369,23 @@ void main() {
   vec2 relief = vData.xw;
 #ifdef HEIGHT_FIELD
   relief = sampleHeightField(dir);
-  // Correct only the residual from the coarse mesh, and attenuate its screen-space derivative when
-  // flying very close so bilinear 512^2 cubemap texels never staircase into square facets.
-  float reliefError = clamp(relief.x - vData.x, -0.16, 0.16);
-  float texelSmooth = smoothstep(0.00055, 0.0024, length(fwidth(dir)));
-  N = perturbNormal(P, N, reliefError * uHeightFieldRelief * uRise * texelSmooth);
+  // Recover the radial surface gradient in a camera-independent frame.
+  // Differentiating a residual against interpolated triangle heights would
+  // leave the coarse triangle edges visible across smoothly lit slopes.
+  float footprint = length(fwidth(dir));
+  float correction = 1. - smoothstep(0.0025, 0.009, footprint);
+  if (correction > 0.) {
+    float stepSize = 1.23 * (1. - uHeightFieldInset);
+    vec3 e = vec3(stepSize, 0., 0.);
+    vec3 slope3 = vec3(
+      sampleHeightField(dir + e.xyy).x - sampleHeightField(dir - e.xyy).x,
+      sampleHeightField(dir + e.yxy).x - sampleHeightField(dir - e.yxy).x,
+      sampleHeightField(dir + e.yyx).x - sampleHeightField(dir - e.yyx).x
+    ) * (uHeightFieldRelief * uRise / (2. * stepSize));
+    vec3 tangent = slope3 - dir * dot(dir, slope3);
+    vec3 refined = normalize(uSurfaceFrame * (dir - tangent));
+    N = normalize(mix(N, refined, 0.81 * correction));
+  }
 #endif
   float slope = 1.0 - max(dot(N, up), 0.0);
 
@@ -302,6 +403,7 @@ void main() {
   float crystalAmt = 0.0;
   vec3 facetTilt = vec3(0.0);
   float cityMask = 0.0;
+  float streetLights = 0.;
   vec3 cityLight = vec3(0.0);
   vec3 featEmit = vec3(0.0);
 
@@ -309,6 +411,29 @@ void main() {
   float mare = vData.z;
   albedo = uMoonColor * 0.60 * mix(1.04, 0.36, mare) * (0.80 + 0.38 * (n1 * 0.5 + 0.5));
   albedo *= 0.92 + vData.w * 0.55;
+#ifndef FLAT_SHADED
+  float pixel = length(fwidth(dir));
+  float detail = 1. - smoothstep(.013, .063, pixel);
+  if (detail > .001) {
+    vec3 p = dir + uSeedOffset*.019 + .042*vData.z;
+    vec3 stones = textureLod(uWeatherNoise, p * 3.57, 0.).rgb - .5;
+    vec3 grad;
+    vec2 craters = impactField(p*.66, .21, grad);
+    grad *= .66;
+    float near = 1. - smoothstep(.004,.018,pixel);
+    if (near > 0.) {
+      vec3 extra;
+      craters += impactField(p.zxy * 1.91 + .046*stones, .24, extra) * vec2(.33, .92) * near;
+      grad += extra.yzx * (.33 * 1.91 * near);
+      stones += (textureLod(uWeatherNoise, p.yzx * 9.4, 0.).zxy - .5) * near * .62;
+    }
+    albedo *= 1. + detail * (craters.y + .36 * stones.x + .57 * stones.z + .12*n2);
+    grad -= dir * dot(grad,dir);
+    vec3 worldSlope = mat3(modelMatrix) * grad / max(length(modelMatrix[0].xyz),1.e-6);
+    N = normalize(N - .031 * detail * worldSlope);
+    featBump = detail * (.00054 * stones.y + .00065 * n2);
+  }
+#endif
 #else
   float h = relief.x;
   // Climate follows the final sea level; shores, seabed and caustics follow the water line
@@ -324,7 +449,8 @@ void main() {
     float eyeTemp = clamp(0.62 + sub * 0.66, -0.28, 1.22) + uTempOffset - max(landElev, 0.0) * uLapse;
     temp = mix(temp, eyeTemp, uTidalLock);
     // Moisture concentrates along the temperate twilight ring; substellar centre dries into an arid/scorched eye.
-    float twilightWet = exp(-pow((sub - 0.20) / 0.34, 2.0)) * 0.54 - smoothstep(0.62, 0.94, sub) * 0.48;
+    float temperate = (sub - 0.20) / 0.34;
+    float twilightWet = exp(-temperate * temperate) * 0.54 - smoothstep(0.62, 0.94, sub) * 0.48;
     moist = clamp(moist + twilightWet * uTidalLock, 0.0, 1.0);
   }
 
@@ -339,7 +465,7 @@ void main() {
 
     if (uVillageCount > 0 && elev > 0.0 && uCivOn > 0.0) {
       vec3 ground;
-      float vg = villageGround(dir, albedo, nd, ground);
+      float vg = villageGround(dir, albedo, nd, ground, streetLights);
       // Fields need farmland: not too dry, cold or steep.
       vg *= smoothstep(0.08, 0.16, moist) * smoothstep(0.2, 0.3, temp) * (1.0 - smoothstep(0.12, 0.22, slope));
       albedo = mix(albedo, ground, vg * (1.0 - rockAmt) * uCivOn);
@@ -355,6 +481,24 @@ void main() {
       albedo = mix(albedo, regolith * (0.90 + 0.18 * n2), uMareBasins);
     }
 
+#ifndef FLAT_SHADED
+    if (uImpacts > 0.02) {
+      vec3 p = dir + uSeedOffset * 0.018;
+      float px = length(fwidth(dir));
+      float close = 1. - smoothstep(0.0012, 0.0043, px);
+      vec2 craters = impact(p * 3.46, 0.61);
+      vec3 debris = textureLod(uWeatherNoise, p * 9.13, 0.).rgb - 0.5;
+      if (close > 0.) {
+        vec2 small = impact(p.yzx * 11.83 + 0.097 * debris, 0.46);
+        craters += small * vec2(0.38, 0.81) * close;
+        float grit = 1. - smoothstep(0.0003, 0.0014, px);
+        if (grit > 0.) craters += impact(p.zxy * 36.4, 0.57) * vec2(0.098, 0.53) * grit;
+      }
+      float fresh = uImpacts * (0.75 + 0.36 * debris.g) * (1. - 0.71 * rockAmt);
+      albedo *= 1. + fresh * (craters.y + 0.33 * debris.r + 0.27 * debris.g);
+      featBump += (craters.x * 0.0091 + 0.00063 * debris.b) * fresh;
+    }
+#endif
     if (uHasOcean > 0.5) {
 #ifdef FLAT_SHADED
       float beach = 1.0 - smoothstep(0.0, 0.02, elev);
@@ -394,8 +538,22 @@ void main() {
         float phase = bed * 230.0 * (uDetailFreq / 21.0);
         float ripple = sin(phase) * (1.0 - smoothstep(0.85, 2.2, fwidth(phase)));
         albedo *= 1.0 + sandy * (0.22 * big - 0.08 + 0.05 * ripple);
-        featBump += sandy * (big * 0.0045 + ripple * 0.0005);
+        // Leeward slopes are darker. Wind combs ripples through the
+        // windward face, following rather than crossing the dune crest.
+        float windfall = smoothstep(-0.62, 0.34, cos(phase * 0.27 + crest * 1.73));
+        float fine = phase * 5.14 + 1.28 * ripple + 0.85 * n2;
+        float line = sin(fine) * (1. - smoothstep(0.59, 2.07, fwidth(fine)));
+        float trough = sin(phase * 0.27 + crest * 1.73) * 0.5 + 0.5;
+        albedo *= mix(vec3(1.), vec3(0.77, 0.61, 0.55), sandy * trough * (1. - windfall) * 0.89);
+        albedo += uSandColor * (0.12 * windfall + line * 0.061) * sandy;
+        featBump += sandy * (big * 0.0045 + ripple * 0.00042 + trough * 0.0058 + line * 0.000117);
       }
+    }
+    if (uDunes > 0.04 && rockAmt > 0.04) {
+      float saw = sin(h * 63. + 2.71 * n1 + 0.67 * n2);
+      float bedding = smoothstep(0.38, 0.87, saw) * rockAmt * uDunes;
+      albedo *= mix(vec3(1.), vec3(0.95, 0.71, 0.58), bedding);
+      featBump += 0.00048 * bedding;
     }
     if (uCrystal > 0.0) {
 #ifdef SPECIMEN_SURFACE
@@ -434,7 +592,7 @@ void main() {
       if (cityMask > 0.01) {
         vec3 w = pow(abs(dir), vec3(6.0));
         w /= dot(w, vec3(1.0));
-        vec3 cityGrid = cityPattern(dir.yz * uCityFreq, uSeedOffset.xy) * w.x
+        vec4 cityGrid = cityPattern(dir.yz * uCityFreq, uSeedOffset.xy) * w.x
                     + cityPattern(dir.zx * uCityFreq, uSeedOffset.yz) * w.y
                     + cityPattern(dir.xy * uCityFreq, uSeedOffset.zx) * w.z;
         float hb = cityGrid.x;
@@ -453,7 +611,11 @@ void main() {
         featBump += cityMask * (1.0 - street) * (1.0 - park) * (0.00045 + 0.00095 * hb * density);
         float lit = (0.24 + 0.76 * hb * hb) * (1.0 - park) * density;
         vec3 warmHub = mix(uCityColor, vec3(1.0, 0.90, 0.72), 0.35 * metro);
-        cityLight = (warmHub * lit * (1.0 - street * 0.82) + mix(vec3(1.0, 0.84, 0.58), uCityColor, 0.32) * arterial * (0.85 + 1.05 * density)) * cityMask;
+        float close = 1. - smoothstep(0.045, 0.28, length(fwidth(dir)) * uCityFreq);
+        float roofGlow = mix(0.32, 0.050, close) * lit * (1. - street * 0.91);
+        float spine = (0.065 * arterial + cityGrid.a * 1.49) * (0.42 + 0.74 * density);
+        vec3 traffic = mix(vec3(1., 0.76, 0.51), uCityColor, 0.41);
+        cityLight = (warmHub * (roofGlow + street * 0.038) + traffic * spine) * cityMask;
       }
     }
     if (uAlienFlora > 0.0) {
@@ -477,13 +639,30 @@ void main() {
       featEmit += bioCol * filaments * canopy * (0.04 + shade * 0.36) * breathe;
       featBump += filaments * canopy * 0.0012;
     }
-    if (uVolcanism > 0.0) {
-      float region = smoothstep(-0.15, 0.4, snoise(dir * 2.2 + uSeedOffset.yzx * 0.15));
-      float f1 = 1.0 - abs(snoise(dir * 15.0 + uSeedOffset * 0.6));
-      float f2 = 1.0 - abs(snoise(dir * 39.0 - uSeedOffset * 0.3));
-      float vg = (smoothstep(0.935, 0.995, f1) + 0.5 * smoothstep(0.95, 0.995, f2)) * region * uVolcanism * (1.0 - snow);
-      albedo *= 1.0 - 0.5 * region * uVolcanism;
-      featEmit += vec3(1.0, 0.3, 0.05) * vg * (1.9 + 0.6 * sin(uTime * 1.2 + f1 * 9.0));
+    if (uVolcanism + uLava > 0.0) {
+      // Old faults stay fixed in the basalt. Hot branches light up in
+      // succession from the coast, with a cool vitreous border.
+      vec3 p = dir + uSeedOffset * 0.028;
+      vec3 warp = textureLod(uWeatherNoise, p * 0.84, 0.).rgb - 0.5;
+      vec3 q = p + 0.052 * warp;
+      vec3 grit = textureLod(uWeatherNoise, q * 7.7, 0.).rgb - 0.5;
+      q += 0.0042 * grit;
+      vec4 slab = textureLod(uCells, q * 1.27, 0.);
+      vec4 chips = textureLod(uCells, q.zxy * 5.8 + 0.1 * warp, 0.);
+      float coast = uLava * (1. - smoothstep(0., 0.23, elev));
+      float activeZone = smoothstep(-0.04, 0.20, warp.r + 0.084 * coast + 0.72 * warp.b);
+      float activity = min(1., uVolcanism + coast) * (0.17 + 0.83 * activeZone);
+      float phase = sin(uTime * 0.88 - elev * 38. + warp.y * 15. + slab.a * 1.2);
+      float gap = slab.g + 0.044 * grit.g - 0.021 * phase;
+      float split = (1. - smoothstep(0.016, 0.068, gap)) * (0.41 + 0.74 * chips.a);
+      float branch = (1. - smoothstep(0.017, 0.077, chips.g)) * smoothstep(0.31, 0.82, slab.z + 0.34 * n2);
+      float heat = clamp((split + 0.46 * branch) * activity * (1. - snow), 0., 1.);
+      albedo *= 1. - 0.51 * activity + 0.32 * (slab.a - 0.5) * uLava;
+      vec3 hot = mix(vec3(1., 0.17, 0.015), uMagmaBase, uLava);
+      vec3 core = mix(vec3(1., 0.64, 0.14), uLavaColor, uLava);
+      featEmit += mix(hot, core, smoothstep(0.40, 0.98, heat)) * (heat * 1.63 + heat * heat * 0.84);
+      featEmit += hot * (0.04 * activity + 0.12 * coast * coast) * (0.81 + 0.32 * n1);
+      featBump += 0.00155 * (slab.g + 0.34 * chips.g - 0.32 * heat) * activity;
     }
   } else {
     albedo = mix(uSandColor * 0.9, uSeabedColor, smoothstep(0.0, 0.3, -elev));
@@ -563,8 +742,7 @@ void main() {
 
 #ifndef FLAT_SHADED
 #ifdef MOON
-  // Moons are small on screen: low-frequency bump only, to avoid aliasing.
-  float bump = n1 * uDetailBump;
+  float bump = (n1 * uDetailBump + featBump) * length(vMoonOffset) / uBodyScale;
 #else
   float bump = (n1 * 0.6 + n2 * 0.4) * uDetailBump * (underwater ? 0.3 : 1.0) * (1.0 - snow * 0.5) + featBump;
 #ifdef HEIGHT_FIELD
@@ -580,8 +758,8 @@ void main() {
     else strength = smoothstep(0.27, 0.34, moist) * (1.0 - smoothstep(0.32, 0.5, rockAmt));
     strength *= (snow > 0.5) ? 1.0 : 1.0 - smoothstep(0.32, 0.5, snow);
     float micro = materialGrain(dir, layer, boost) * strength * boost * uRise;
-    bump += micro * 0.00036;
-    albedo *= 1.0 + micro * 0.22;
+    bump += micro * 0.00021;
+    albedo *= 1.0 + micro * 0.27;
   }
 #endif
 #endif
@@ -610,18 +788,23 @@ void main() {
 #endif
 #endif
     sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
+#ifndef MOON
     // Subtle golden-amber twilight scatter along the planetary terminator when an atmosphere is present.
     float twilight = dayMask * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
     sunLight *= mix(vec3(1.0), vec3(1.16, 0.88, 0.66), twilight * 0.45);
+#endif
   }
   float diff = max(dot(N, L), 0.0);
   vec3 ambient = uAmbient * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunDot));
+  ambient += vec3(0.009, 0.017, 0.042) * (1. - dayMask) * uAtmoOn;
 #ifdef MOON
-  // Planetshine: faint light reflected from the planet onto the moon's night side.
-  vec3 toPlanet = normalize(uPlanetCenter - P);
-  ambient = uAmbient * 0.25 + vec3(0.03, 0.045, 0.07) * max(dot(N, toPlanet), 0.0);
-#endif
-#ifdef MOON
+  vec3 toPlanet = uPlanetCenter - P;
+  float area = clamp(uPlanetRadius*uPlanetRadius / max(dot(toPlanet,toPlanet),1.e-4),0.,1.);
+  toPlanet = normalize(toPlanet);
+  float phase = .5 - .5 * dot(toPlanet,L);
+  vec3 bounce = mix(vec3(.08,.15,.31), uSkyLight * 1.4, .34);
+  ambient = vec3(.022,.036,.069) + bounce * area * (.29 + 1.82*phase)
+            * max(0., .18 + .82*dot(N,toPlanet));
   vec3 sky = vec3(0.0);
 #else
   vec3 sky = skyLight(N, up, sunDot);
@@ -686,40 +869,24 @@ void main() {
       float suburbs = pow(max(snoise(dir * 175.0 + 5.0), 0.0), 2.8) * 0.48;
       float hw = (1.0 - smoothstep(0.0, 0.055, abs(snoise(dir * 24.0 - uSeedOffset * 0.2)))) * smoothstep(0.02, 0.45, macro + coast) * 0.16;
       vec3 cCol = mix(uCityColor * vec3(1.0, 0.76, 0.52), mix(uCityColor, vec3(1.0, 0.95, 0.86), 0.4), clamp(cores * 2.2, 0.0, 1.0));
-      col += cCol * habit * (cluster * (cores * 1.35 + suburbs) + hw) * night * uCityLights * 8.2 * lightsOn(dir);
+      // Distant clusters merge into city glow. At street scale the
+      // buildings, road grid and lamps take over instead of giant dots.
+      float scale = smoothstep(0.00055, 0.0038, length(fwidth(dir)));
+      float light = (cluster * (cores * 1.12 + suburbs) + hw) * (0.26 + 3.46 * scale);
+      col += cCol * habit * light * night * uCityLights * lightsOn(dir);
     }
   }
-  if (uCivLights > 0.0 && uVillageCount > 0 && night > 0.001 && !underwater) {
-    // Towns and cities spill light into their surroundings.
-    float near = 0.0;
-    for (int i = 0; i < 16; i++) {
-      if (i >= uVillageCount) break;
-      float d = length(dir - uVillages[i].xyz) / uVillages[i].w;
-      near = max(near, 1.0 - smoothstep(0.15, 2.6, d));
-    }
-    if (near > 0.0) {
-      float dots = pow(max(snoise(dir * 120.0 + uSeedOffset), 0.0), 1.5) + 0.5 * pow(max(snoise(dir * 310.0), 0.0), 2.0);
-      col += uCityColor * near * near * dots * night * uCivLights * 7.0 * (1.0 - snow * 0.8) * lightsOn(dir);
-    }
+  if (streetLights > 0. && night > 0.001) {
+    col += mix(uCityColor, vec3(1., 0.66, 0.29), 0.36) * streetLights * night * (1. - snow * 0.48) * lightsOn(dir);
   }
   if (cityMask > 0.0) {
     float cPeak = max(cityLight.r, max(cityLight.g, cityLight.b));
     vec3 softCity = cityLight / (1.0 + cPeak * 0.42);
     // Keep subtle arterial/beacon shimmer even in twilight shadows so ecumenopolis skylines read alive.
-    float cityGlow = max(night * 2.15, (1.0 - smoothstep(-0.08, 0.42, sunDot)) * 0.28);
+    float cityGlow = max(night * 1.53, (1.0 - smoothstep(-0.08, 0.42, sunDot)) * 0.28);
     col += softCity * cityGlow * lightsOn(dir);
   }
   col += featEmit;
-  if (uLava > 0.001) {
-    float nearLava = 1.0 - smoothstep(0.0, 0.24, elev);
-    float plateW = snoise(dir * 6.5 + uSeedOffset * 0.19) * 0.35;
-    float crack = 1.0 - abs(snoise(dir * 22.0 + uSeedOffset * 0.37 + plateW + vec3(0.0, uTime * 0.008, 0.0)));
-    float glow = smoothstep(0.88, 0.992, crack) * nearLava;
-    vec3 magma = mix(uLavaColor, vec3(1.0, 0.86, 0.45), smoothstep(0.95, 0.996, crack));
-    col += magma * glow * uLava * 1.65;
-    float bounce = nearLava * nearLava * max(dot(N, up) * 0.45 + 0.55, 0.0);
-    col += albedo * uLavaColor * bounce * uLava * 1.08;
-  }
   col += formGlow;
 #endif
 
@@ -740,6 +907,7 @@ export function createTerrainMaterial(
     uMicroTerrain: { value: null },
     uLapse: { value: 0.45 },
     uMareBasins: { value: 0 },
+    uImpacts: { value: 0 },
     uGlacialRelief: { value: 0 },
     uSpecimenSurface: { value: 0 },
     uAlienFlora: { value: 0 },
@@ -753,6 +921,7 @@ export function createTerrainMaterial(
     uCityColor: { value: new THREE.Color() },
     uLava: { value: 0 },
     uLavaColor: { value: new THREE.Color() },
+    uMagmaBase: { value: new THREE.Color() },
     uMoonColor: { value: new THREE.Color() },
     uVillages: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
     uVillageCount: { value: 0 },

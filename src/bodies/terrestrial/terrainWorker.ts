@@ -5,7 +5,7 @@
  * concurrently and deterministically. Props and landmarks are placed here too, so the main thread
  * never stalls on placement during a birth sequence.
  */
-import { bakeHeightField, generateMoons, generateTerrain, type HeightFieldSize, type MeshData, type MoonResult, type TerrainResult } from '../../planet/generator';
+import { bakeHeightFace, bakeHeightField, generateMoons, generateTerrain, type HeightFieldSize, type MeshData, type MoonResult, type TerrainResult } from '../../planet/generator';
 import { findLandmarks, type Landmarks } from '../../planet/landmarks';
 import { effectiveHeightScale, type PlanetParams, type ShapeParams } from '../../planet/params';
 import { placeProps, surfaceIndex, type PropPlacement, type SurfaceIndex } from '../../planet/props';
@@ -16,6 +16,8 @@ export interface TerrainJob {
   terrain: boolean;
   moons: boolean;
   preview: boolean;
+  /** A single independent face of a hero's high-resolution relief map. */
+  heightFace?: { index: number; size: HeightFieldSize };
   /** Fixed icosphere frequency (ignores detail/quality), e.g. for appraisal measurements. */
   frequency?: number;
   /** Place surface props on the new mesh with these parameters and instance budget. */
@@ -28,6 +30,7 @@ export interface TerrainJobResult {
   ms: number;
   error?: string;
   terrain?: TerrainResult;
+  heightFace?: { index: number; data: Uint16Array };
   moons?: MoonResult[];
   props?: PropPlacement;
   landmarks?: Landmarks;
@@ -43,6 +46,12 @@ interface WorkerScope {
 export function runTerrainJob(job: TerrainJob, transfer: Transferable[] | null): TerrainJobResult {
   const t0 = performance.now();
   const res: TerrainJobResult = { id: job.id, ok: true, ms: 0 };
+  if (job.heightFace) {
+    const { index, size } = job.heightFace;
+    const data = bakeHeightFace(job.shape, size, index);
+    res.heightFace = { index, data };
+    if (transfer) transfer.push(data.buffer);
+  }
   if (job.terrain) {
     res.terrain = generateTerrain(job.shape, job.preview, job.frequency);
     if (job.props?.heightFieldSize && !job.shape.lowPoly) {

@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { acquireNoise3D } from '../../render/noise3d';
+import { MagneticField, CRUST_FRAG } from './MagneticField';
+import { Chromosphere } from './Chromosphere';
+import { acquireCellular } from '../../render/cellular';
 import { Rng, mixSeed } from '../../core/rng';
 import type { ViewOptions } from '../../cosmos/archetypes';
 import type { QualityLevel } from '../../render/quality';
@@ -44,8 +48,10 @@ const softCap = (x: number, m: number, knee = 0.15) => {
   const a = m - k;
   return x <= a ? x : m - k * Math.exp(-(x - a) / k);
 };
+const TORUS_STEPS = { low: 7, medium: 14, high: 23 };
+const WIND_BOUNDS = new THREE.Vector3(1.25, 0.32, 1.25);
 const DUST_COLOR = new THREE.Color('#ffb27a');
-const EMISSION: Record<StarRender['kind'], number> = { reddwarf: 6, yellowdwarf: 8, bluegiant: 10, whitedwarf: 7, pulsar: 9, binary: 9.5 };
+const EMISSION: Record<StarRender['kind'], number> = { reddwarf: 6, yellowdwarf: 8, bluegiant: 10, whitedwarf: 7, pulsar: 9, binary: 9.5, magnetar: 8.4 };
 const easeOutBack = (t: number) => {
   const c1 = 1.4;
   return 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
@@ -94,7 +100,7 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
   const hot = new THREE.Color();
   const mid = new THREE.Color();
   const cool = new THREE.Color();
-  if (kind === 'bluegiant' || (kind === 'binary' && colorTemp >= 10000)) {
+  if (kind === 'bluegiant' || (kind === 'binary' && colorTemp >= 10000) || (kind === 'companion' && colorTemp > 5450)) {
     const k = clamp01((colorTemp - 15000) / 17000);
     cool.setRGB(0.023, 0.034, 0.38);
     mid.setRGB(0.072 + 0.06 * k, 0.38 + 0.08 * k, 1.0);
@@ -102,9 +108,9 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
   } else if (kind === 'reddwarf' || (kind === 'binary' && colorTemp <= 3600)) {
     // Deep brooding crimson-ember palette calibrated for ACES so red dwarfs stay ruby-red, not orange.
     const k = clamp01((colorTemp - 2000) / 1200);
-    cool.setRGB(0.19, 0.002, 0.013);
-    mid.setRGB(0.88, 0.039 + 0.042 * k, 0.012);
-    hot.setRGB(1.0, 0.56 + 0.14 * k, 0.18 + 0.08 * k);
+    cool.setRGB(0.118, 0.0026, 0.021);
+    mid.setRGB(0.96, 0.045 + 0.068 * k, 0.021);
+    hot.setRGB(1.0, 0.41 + 0.16 * k, 0.116 + 0.06 * k);
   } else if (kind === 'yellowdwarf' || kind === 'binary') {
     const k = clamp01((colorTemp - 3300) / 900);
     cool.setRGB(0.41, 0.024, 0.004);
@@ -116,6 +122,11 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
     tinted(colorTemp * 1.12, sat * 0.85, hot).lerp(WHITE, 0.14);
   }
   return {
+    uWeatherNoise: { value: acquireNoise3D() },
+    uCells: { value: acquireCellular() },
+    uTide: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uImpact: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uReflection: { value: new THREE.Color() },
     uFlow: { value: new THREE.Vector2(kind === 'reddwarf' ? 1 : 0, kind === 'bluegiant' || (kind === 'binary' && colorTemp >= 10000) ? 1 : 0) },
     uRoots: { value: Array.from({ length: FAN_COUNT }, () => new THREE.Vector4()) },
     uFanCount: { value: 0 },
@@ -124,11 +135,11 @@ function photoRamp(kind: StarRender['kind'] | 'companion', colorTemp: number, sa
 }
 
 /** Photosphere exposure per kind (blue giants & red dwarfs sit lower so hue survives ACES tone mapping). */
-const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 0.74, yellowdwarf: 0.88, bluegiant: 0.66, whitedwarf: 1, pulsar: 1, binary: 0.76 };
+const PHOTO_EXPOSURE: Record<StarRender['kind'], number> = { reddwarf: 0.74, yellowdwarf: 0.88, bluegiant: 0.66, whitedwarf: 1, pulsar: 1, magnetar: 1, binary: 0.76 };
 /** Convection contrast per kind (on top of the stored granulation amount). */
-const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1.24, yellowdwarf: 1.24, bluegiant: 1.5, whitedwarf: 1, pulsar: 1, binary: 1.35 };
+const GRAN_CONTRAST: Record<StarRender['kind'], number> = { reddwarf: 1.24, yellowdwarf: 1.24, bluegiant: 1.5, whitedwarf: 1, pulsar: 1, magnetar: 1, binary: 1.35 };
 /** Granule size per kind (red dwarfs' stored scales read as cobblestones at hero size). */
-const GRAN_SCALE: Record<StarRender['kind'], number> = { reddwarf: 1.55, yellowdwarf: 1.1, bluegiant: 1, whitedwarf: 1, pulsar: 1, binary: 1.05 };
+const GRAN_SCALE: Record<StarRender['kind'], number> = { reddwarf: 1.55, yellowdwarf: 1.1, bluegiant: 1, whitedwarf: 1, pulsar: 1, magnetar: 1, binary: 1.05 };
 
 /** Lift desaturated ochre/rust nebula shell colours into luminous ionized OIII / H-alpha luminescence. */
 function vividNebulaColor(hex: string, scale: number): THREE.Color {
@@ -192,6 +203,8 @@ export class StarView implements BodyView {
   private readonly birthMat: THREE.ShaderMaterial;
   private readonly quad = new THREE.PlaneGeometry(2, 2);
   private readonly arcs: THREE.Mesh | null = null;
+  private readonly field: MagneticField | null = null;
+  private readonly chromosphere: Chromosphere | null = null;
   private readonly arcMat: THREE.ShaderMaterial | null = null;
   private readonly compGroup = new THREE.Group();
   private readonly comp: THREE.Mesh | null = null;
@@ -269,6 +282,7 @@ export class StarView implements BodyView {
     this.tilt.rotation.set(tiltDeg * DEG, 0, 0);
     const seedOff = new THREE.Vector3(((render.seed % 997) / 997) * 50, ((render.seed % 389) / 389) * 50, ((render.seed % 151) / 151) * 50);
     const ordinary = render.granAmt > 0;
+    const weather = { value: acquireNoise3D() };
 
     // Photosphere.
     const spots = Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(0, 1, 0, 0.1));
@@ -293,23 +307,31 @@ export class StarView implements BodyView {
         uSpotCount: { value: Math.min(render.spots.length, MAX_SPOTS) },
         uFlare: { value: new THREE.Vector4(1, 0, 0, 0) },
         uSeedOff: { value: seedOff },
+        uCompact: { value: new THREE.Vector4(0,0,0,0) },
         uHot: { value: 0 },
       },
       vertexShader: PHOTO_VERT,
-      fragmentShader: PHOTO_FRAG,
+      fragmentShader: render.magnetar ? CRUST_FRAG : PHOTO_FRAG,
     });
-    const seg = this.hero && ordinary ? [128, 80] : [48, 32];
+    const seg = this.hero ? (ordinary || render.magnetar ? [176, 112] : [80, 52]) : [48, 32];
     this.photo = new THREE.Mesh(new THREE.SphereGeometry(1, seg[0], seg[1]), this.photoMat);
     this.photo.name = 'StarPhotosphere';
     this.spin.add(this.photo);
+    if (render.magnetar) {
+      this.field = new MagneticField(render.magnetar,render.seed,this.photoMat,this.hero);
+      this.spin.add(this.field.lines);
+      if (this.field.wave) this.spin.add(this.field.wave);
+      this.field.setQuality(opts.quality);
+    }
 
     // Corona / glow.
     const coronaCol = new THREE.Color(render.coronaColor);
-    this.coronaBase = render.corona * (ordinary ? 1 : 1.0);
+    this.coronaBase = render.corona * (ordinary ? 1 : 0.78);
     this.coronaMat = new THREE.ShaderMaterial({
       name: 'StarCorona',
       uniforms: {
         uTime: this.uTime,
+        uWeatherNoise: weather,
         uSize: { value: render.coronaSize * this.R * 1.05 },
         uStarR: { value: this.R },
         uColor: { value: coronaCol },
@@ -317,7 +339,7 @@ export class StarView implements BodyView {
         uStreamers: { value: render.streamers },
         uSeed: { value: (render.seed % 1000) * 0.137 },
         uMaxR: { value: render.coronaSize },
-        uSpread: { value: ordinary ? 1 : 3.5 },
+        uSpread: { value: ordinary ? 1 : render.magnetar ? 1.63 : 3.5 },
         uStreamerBend: { value: render.streamerBend ?? 0 },
         uWindShells: { value: render.windShells ?? 0 },
       },
@@ -401,6 +423,7 @@ export class StarView implements BodyView {
         name: 'StarArcs',
         uniforms: {
           uTime: this.uTime,
+          uWeatherNoise: weather,
           uArcA: { value: arcA },
           uArcB: { value: arcB },
           uArcC: { value: arcC },
@@ -412,15 +435,20 @@ export class StarView implements BodyView {
         vertexShader: ARC_VERT,
         fragmentShader: ARC_FRAG,
         transparent: true,
+        forceSinglePass: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
       });
-      this.arcs = new THREE.Mesh(arcGeometry(strands, render.seed, this.hero ? 32 : 16), this.arcMat);
+      this.arcs = new THREE.Mesh(arcGeometry(strands, render.seed, this.hero ? 52 : 16), this.arcMat);
       this.arcs.name = 'StarArcs';
       this.arcs.frustumCulled = false;
       this.arcs.renderOrder = 4;
       this.spin.add(this.arcs);
+      if (this.hero) {
+        this.chromosphere = new Chromosphere(render.seed, opts.quality, render.flares > 0, this.photoMat, this.arcMat);
+        this.spin.add(this.chromosphere.mesh);
+      }
     }
 
     // Companion star.
@@ -490,6 +518,9 @@ export class StarView implements BodyView {
           uniforms: {
             uTime: this.uTime,
             uR: { value: s.R * neb.radius },
+            uWeatherNoise: weather,
+            uRadialSeed: { value: neb.seed * 0.021 },
+            uCells: { value: acquireCellular() },
             uLobe: { value: s.lobe },
             uWaist: { value: s.waist },
             uAxis: { value: new THREE.Vector3(0, 1, 0) },
@@ -504,11 +535,12 @@ export class StarView implements BodyView {
             uFil: { value: s.fil },
             uKnots: { value: s.knots },
             uFade: { value: 1 },
-            uOctaves: { value: this.hero ? 3 : 2 },
+            uOctaves: { value: this.hero && opts.quality !== 'low' ? 3 : 2 },
             uRimBase: { value: s.rim },
           },
           vertexShader: SHELL_VERT,
           fragmentShader: SHELL_FRAG,
+          forceSinglePass: true,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
@@ -555,7 +587,7 @@ export class StarView implements BodyView {
       this.beamGeo = new THREE.CylinderGeometry((w0 + len * spread) * 2.6, w0 * 2.6, len, 20, 1, false);
       this.beamGeo.translate(0, len / 2, 0);
       this.beamMat = beamMaterial(this.uTime, len, spread, w0, new THREE.Color(ps.beamColor).multiplyScalar(1.4), 3.5, ps.packetPeriod ?? 0);
-      this.fieldAmt = ps.fieldLines * 1.25;
+      this.fieldAmt = ps.fieldLines * 0.94;
       for (const sgn of [1, -1]) {
         const m = new THREE.Mesh(this.beamGeo, this.beamMat);
         m.name = 'PulsarBeam';
@@ -567,15 +599,16 @@ export class StarView implements BodyView {
       }
       this.lineMat = new THREE.ShaderMaterial({
         name: 'PulsarFieldLines',
-        uniforms: { uTime: this.uTime, uWidth: { value: 0.02 }, uColor: { value: new THREE.Color(ps.fieldColor).multiplyScalar(1.3) }, uAmt: { value: this.fieldAmt } },
+        uniforms: { uTime: this.uTime, uWidth: { value: 0.031 }, uColor: { value: new THREE.Color(ps.fieldColor).multiplyScalar(1.3) }, uAmt: { value: this.fieldAmt } },
         vertexShader: LINE_VERT,
         fragmentShader: LINE_FRAG,
+        forceSinglePass: true,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
       });
-      this.lines = new THREE.Mesh(fieldLineGeometry(render.seed, ps.fieldLines > 0.5 ? 18 : 10, this.R, this.hero ? 64 : 32), this.lineMat);
+      this.lines = new THREE.Mesh(fieldLineGeometry(render.seed, ps.fieldLines > 0.5 ? 32 : 17, this.R, this.hero ? 88 : 32), this.lineMat);
       this.lines.name = 'PulsarFieldLines';
       this.lines.frustumCulled = false;
       this.lines.renderOrder = 4;
@@ -585,22 +618,23 @@ export class StarView implements BodyView {
           name: 'PulsarWindTorus',
           uniforms: {
             uTime: this.uTime,
-            uInner: { value: 0.02 },
-            uOuter: { value: 1.25 },
-            uR1: { value: 0.42 },
-            uR2: { value: 0.85 },
+            uWeatherNoise: weather,
+            uSteps: { value: this.hero ? TORUS_STEPS[opts.quality] : 6 },
+            uSeed: { value: (render.seed % 1000) * 0.157 },
+            uBounds: { value: WIND_BOUNDS },
             uColor: { value: new THREE.Color(ps.torusColor).multiplyScalar(0.9) },
             uAmt: { value: ps.torus },
             uMaxR: { value: 1e3 },
           },
-          vertexShader: DISC_VERT,
+          vertexShader: BEAM_VERT,
           fragmentShader: TORUS_FRAG,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide,
+          side: THREE.BackSide,
         });
-        this.torus = new THREE.Mesh(discGeometry(this.hero ? 128 : 64), this.torusMat);
+        const b = WIND_BOUNDS;
+        this.torus = new THREE.Mesh(new THREE.BoxGeometry(2 * b.x, 2 * b.y, 2 * b.z), this.torusMat);
         this.torus.name = 'PulsarWindTorus';
         this.torus.frustumCulled = false;
         this.torus.renderOrder = 1;
@@ -630,7 +664,8 @@ export class StarView implements BodyView {
     const bin = render.binary;
     if (bin) {
       this.tilt.add(this.binOrbit);
-      this.binOrbit.rotation.z = bin.incl * DEG;
+      // Apply orbital phase in the inclined plane, keeping its normal fixed.
+      this.binOrbit.rotation.set(0, bin.phase, bin.incl * DEG, 'XZY');
       const m1 = Math.pow(this.R, 2.5);
       const m2 = Math.pow(bin.r2, 2.5);
       const d1 = bin.sep * (m2 / (m1 + m2));
@@ -639,7 +674,7 @@ export class StarView implements BodyView {
       this.binSecondary.position.set(-d2, 0, 0);
       this.binOrbit.add(this.binPrimary, this.binSecondary);
       // Reparent primary photosphere, arcs and corona onto the primary barycentric node.
-      this.binPrimary.add(this.spin);
+      this.binPrimary.add(this.spin, ...this.jets);
       this.binReach = Math.max(d1 + this.R * 1.25, d2 + bin.r2 * 1.25, bin.haloRing > 0 ? bin.sep * 1.18 : 0);
 
       // Secondary star photosphere & corona.
@@ -670,11 +705,17 @@ export class StarView implements BodyView {
       this.binPhoto = new THREE.Mesh(new THREE.SphereGeometry(1, seg2[0], seg2[1]), this.binPhotoMat);
       this.binPhoto.name = 'BinarySecondaryPhoto';
       this.binSecondary.add(this.binPhoto);
+      const contact = bin.variant === 'contact_twins';
+      this.photoMat.uniforms.uReflection.value.set(bin.coronaColor2);
+      this.binPhotoMat.uniforms.uReflection.value.set(render.coronaColor);
+      this.photoMat.uniforms.uTide.value.w = contact ? 0.135 : 0.012 + 0.033 * bin.stream;
+      this.binPhotoMat.uniforms.uTide.value.w = contact ? 0.146 : 0.023 + 0.127 * bin.stream;
 
       this.binCoronaMat = new THREE.ShaderMaterial({
         name: 'BinarySecondaryCorona',
         uniforms: {
           uTime: this.uTime,
+          uWeatherNoise: weather,
           uSize: { value: bin.r2 * 2.15 },
           uStarR: { value: bin.r2 },
           uColor: { value: new THREE.Color(bin.coronaColor2) },
@@ -709,16 +750,18 @@ export class StarView implements BodyView {
           uniforms: {
             uTime: this.uTime,
             uP0: { value: p0 },
+            uWeatherNoise: weather,
             uP1: { value: p1 },
             uP2: { value: p2 },
             uWidth: { value: bin.variant === 'contact_twins' ? 0.15 : 0.095 },
             uGrow: { value: 1 },
-            uColA: { value: new THREE.Color(bin.streamColor).multiplyScalar(1.35) },
-            uColB: { value: new THREE.Color(render.coronaColor).lerp(WHITE, 0.45).multiplyScalar(1.85) },
+            uColA: { value: new THREE.Color(bin.streamColor).multiplyScalar(1.23) },
+            uColB: { value: new THREE.Color(render.coronaColor).lerp(WHITE, 0.15).multiplyScalar(1.52) },
             uAmt: { value: bin.stream * 1.15 },
           },
           vertexShader: STREAM_VERT,
           fragmentShader: STREAM_FRAG,
+          forceSinglePass: true,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
@@ -733,10 +776,10 @@ export class StarView implements BodyView {
         this.binHotspotMat = new THREE.ShaderMaterial({
           name: 'BinaryHotspot',
           uniforms: {
-            uSize: { value: this.R * 0.48 },
+            uSize: { value: this.R * 0.36 },
             uStarR: { value: this.R * 0.35 },
             uColor: { value: new THREE.Color('#fff0d8') },
-            uIntensity: { value: bin.stream * 1.4 },
+            uIntensity: { value: bin.stream * 0.72 },
             uProfile: { value: new THREE.Vector4(4.8, 0.72, 6.4, 0.4) },
             uMaxR: { value: 2.5 },
           },
@@ -747,7 +790,21 @@ export class StarView implements BodyView {
           blending: THREE.AdditiveBlending,
         });
         this.binHotspot = new THREE.Mesh(this.quad, this.binHotspotMat);
-        this.binHotspot.position.copy(p2);
+        // p2 is deliberately submerged to avoid a gap in the stream. The
+        // luminous shock sits at the final intersection with the photosphere.
+        this.binHotspot.name = 'BinaryShock';
+        const hit = this.binHotspot.position;
+        let lo = 0.5, hi = 1;
+        for (let i = 0; i < 12; i++) {
+          const t = (lo + hi) * 0.5;
+          hit.copy(p0).multiplyScalar((1 - t) ** 2).addScaledVector(p1, 2 * t * (1 - t)).addScaledVector(p2, t * t);
+          const length = hit.distanceTo(this.binPrimary.position);
+          const facing = Math.max(0, (d1 - hit.x) / Math.max(0.001, length));
+          const radius = this.R * (1 + this.photoMat.uniforms.uTide.value.w * facing ** 3);
+          if (length > radius) lo = t;
+          else hi = t;
+        }
+        hit.sub(this.binPrimary.position).multiplyScalar(1.016).add(this.binPrimary.position);
         this.binHotspot.frustumCulled = false;
         this.binHotspot.renderOrder = 5;
         this.binOrbit.add(this.binHotspot);
@@ -760,6 +817,7 @@ export class StarView implements BodyView {
             uTime: this.uTime,
             uInner: { value: bin.sep * 0.62 },
             uOuter: { value: bin.sep * 1.24 },
+            uWeatherNoise: weather,
             uOrbit: { value: new THREE.Vector3(d1 / bin.sep, bin.speed, bin.phase) },
             uCompanion: { value: new THREE.Color(bin.coronaColor2) },
             uColor: { value: new THREE.Color(bin.haloColor).multiplyScalar(0.82) },
@@ -768,6 +826,7 @@ export class StarView implements BodyView {
           },
           vertexShader: DISC_VERT,
           fragmentShader: BINARY_RING_FRAG,
+          forceSinglePass: true,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
@@ -823,7 +882,9 @@ export class StarView implements BodyView {
     if (this.arcMat) {
       this.arcMat.uniforms.uGrow.value = smooth(0.7, 1.0, r);
       this.arcs!.visible = r > 0.7;
+      if (this.chromosphere) this.chromosphere.mesh.visible = r > 0.7;
     }
+    this.field?.setReveal(smooth(.48,.94,r));
     this.flareK = smooth(0.9, 1.0, r);
     this.compGrow = smooth(0.7, 0.92, r);
     if (this.comp) this.compGroup.visible = this.compGrow > 0.001;
@@ -854,7 +915,7 @@ export class StarView implements BodyView {
         this.binStream!.visible = sg > 0.001;
       }
       if (this.binHotspotMat) {
-        this.binHotspotMat.uniforms.uIntensity.value = bin.stream * 1.4 * smooth(0.76, 0.96, r);
+        this.binHotspotMat.uniforms.uIntensity.value = bin.stream * 0.72 * smooth(0.76, 0.96, r);
         this.binHotspot!.visible = r > 0.74;
       }
       if (this.binHaloMat) {
@@ -877,6 +938,7 @@ export class StarView implements BodyView {
     const r = this.render;
     this.coronaMat.uniforms.uMaxR.value = softCap(r.coronaSize, lim / R, 0.2);
     // Arcs and flare loops: apex heights (in star radii above the photosphere) ease under the glass.
+    this.field?.setLimit(lim*.925);
     if (this.arcMat) this.arcMat.uniforms.uMaxH.value = Math.max((lim * 0.9) / R - 1, 0.02);
     if (r.nebula) {
       this.nebScale = softCap(this.nebMaxR, lim * 0.95, 0.1) / this.nebMaxR;
@@ -912,18 +974,32 @@ export class StarView implements BodyView {
     // Stars are their own light.
   }
 
-  setQuality(_level: QualityLevel): void {
-    // Detail is chosen per role at creation; nothing changes with the global level.
+  setQuality(level: QualityLevel): void {
+    this.chromosphere?.setQuality(level);
+    this.field?.setQuality(level);
+    for (const { mat } of this.shells) mat.uniforms.uOctaves.value = this.hero && level !== 'low' ? 3 : 2;
+    if (this.torusMat && this.hero) this.torusMat.uniforms.uSteps.value = TORUS_STEPS[level];
   }
 
   update(time: number, _dt: number, camera: THREE.PerspectiveCamera): void {
     const r = this.render;
     this.uTime.value = time;
+    this.field?.update(time);
     this.spin.rotation.y = (r.seed % 628) / 100 + time * r.spin;
     if (r.binary) {
       this.binOrbit.rotation.y = r.binary.phase + time * r.binary.speed;
       if (this.binPhoto && this.binCorona) {
         this.binPhoto.rotation.y = this.binCorona.rotation.y = -time * r.binary.speed * 1.4;
+        const spin = this.spin.rotation.y;
+        const a = this.photoMat.uniforms.uTide.value as THREE.Vector4;
+        const b = this.binPhotoMat!.uniforms.uTide.value as THREE.Vector4;
+        a.set(-Math.cos(spin), 0, -Math.sin(spin), a.w);
+        b.set(Math.cos(this.binPhoto.rotation.y), 0, Math.sin(this.binPhoto.rotation.y), b.w);
+        if (this.binHotspot) {
+          const v = this.tmpV.copy(this.binHotspot.position).sub(this.binPrimary.position).normalize();
+          v.applyQuaternion(this.tmpQ.copy(this.spin.quaternion).invert());
+          this.photoMat.uniforms.uImpact.value.set(v.x, v.y, v.z, r.binary.stream * this.flareK);
+        }
       }
     }
     this.root.updateMatrixWorld(true);
@@ -945,6 +1021,14 @@ export class StarView implements BodyView {
       this.compGlowMat.uniforms.uIntensity.value = 0.55 * this.compGrow + 2.5 * this.compGrow * (1 - this.compGrow);
     }
 
+    if (r.pulsar || r.kind === 'whitedwarf') {
+      const compact = this.photoMat.uniforms.uCompact.value as THREE.Vector4;
+      const angular = this.R * this.tmpV.setFromMatrixScale(this.body.matrixWorld).x /
+        Math.max(1e-4, camera.position.distanceTo(this.center));
+      compact.w = smooth(.032,.13,angular);
+      this.coronaMat.uniforms.uIntensity.value *= 1-.76*compact.w;
+    }
+
     if (r.pulsar && this.beamMat) {
       const ps = r.pulsar;
       this.mag.rotation.y = (time / ps.period) * Math.PI * 2;
@@ -952,6 +1036,8 @@ export class StarView implements BodyView {
       // Lighthouse: a flash whenever a beam sweeps across the camera.
       this.tmpV.set(0, 1, 0).transformDirection(this.magAxis.matrixWorld);
       this.tmpV2.copy(camera.position).sub(this.center).normalize();
+      const compact = this.photoMat.uniforms.uCompact.value as THREE.Vector4;
+      compact.set(this.tmpV.x,this.tmpV.y,this.tmpV.z,compact.w);
       const c = this.tmpV.dot(this.tmpV2);
       const pulse = Math.pow(Math.abs(c), 60);
       this.beamMat.uniforms.uAmt.value = 1.1 * this.beamK;
@@ -971,12 +1057,13 @@ export class StarView implements BodyView {
     let env = 0;
     if (age < dur) env = smooth(0, 0.25, age) * Math.exp(-Math.max(age - 0.25, 0) / 1.3);
     env *= this.flareK;
+    this.chromosphere?.setEruption(this.flareK > 0.05 ? age / dur : -1);
     if (cycle !== this.flareCycle) {
       this.flareCycle = cycle;
       const base = mixSeed(r.seed, cycle + 0x71a);
       // Camera direction in the rotating surface frame, swung towards the limb.
       this.spin.getWorldQuaternion(this.tmpQ).invert();
-      this.tmpV.copy(camera.position).sub(this.center).applyQuaternion(this.tmpQ).normalize();
+      this.tmpV.copy(camera.position).sub(this.tmpV2.setFromMatrixPosition(this.spin.matrixWorld)).applyQuaternion(this.tmpQ).normalize();
       this.camLocal.copy(this.tmpV);
       const lon = Math.atan2(this.tmpV.z, this.tmpV.x) + (hash01(base, 1) < 0.5 ? 1 : -1) * (1.0 + 0.25 * hash01(base, 2));
       const lat = (-35 + 70 * hash01(base, 3)) * DEG;
@@ -999,7 +1086,7 @@ export class StarView implements BodyView {
     }
     const u = this.arcMat!.uniforms;
     (u.uArcA.value as THREE.Vector4[])[FLARE_ARC].w = 0.05 + 0.5 * smooth(0, dur, age);
-    (u.uArcC.value as THREE.Vector4[])[FLARE_ARC].set(1.4 * env, 2, 0, 0);
+    (u.uArcC.value as THREE.Vector4[])[FLARE_ARC].set(0.98 * env, 2, 0, 0);
     const fl = this.photoMat.uniforms.uFlare.value as THREE.Vector4;
     fl.set(this.flareDir.x, this.flareDir.y, this.flareDir.z, env);
     return env;
@@ -1027,7 +1114,17 @@ export class StarView implements BodyView {
       const a = r.arcs.find((x) => x.kind === 0) ?? r.arcs[0];
       add('trait', 'spin', dirOf(a.lat, a.lon, new THREE.Vector3()).multiplyScalar(R * (1 + a.height)), 'prominence');
     }
-    if (has('magstorm')) add('trait', r.pulsar ? 'tilt' : 'spin', r.pulsar ? new THREE.Vector3(0.35, 0.3, 0.2) : dirOf(r.arcs[r.arcs.length - 1]?.lat ?? 20, r.arcs[r.arcs.length - 1]?.lon ?? 0, new THREE.Vector3()).multiplyScalar(R * 1.08), 'magstorm');
+    if (this.field && r.magnetar) {
+      const axis = this.field.axis, line = new THREE.Vector3(axis.y,-axis.x,0);
+      const phi = r.magnetar.phase, h = r.magnetar.height;
+      const apex = line.multiplyScalar(Math.cos(phi)*h);
+      apex.z = Math.sin(phi)*h;
+      add('trait','spin',apex,'flux_rope');
+      if (has('multipole')) add('trait','spin',this.field.cross.clone().multiplyScalar(R),'multipole');
+      if (has('starquake')) add('trait','spin',axis.clone().multiplyScalar(R),'starquake');
+      if (has('twisted_field')) add('trait','spin',apex.clone().multiplyScalar(-.83),'twisted_field');
+      if (has('magstorm')) add('trait','spin',axis.clone().multiplyScalar(-R),'magstorm');
+    } else if (has('magstorm')) add('trait', r.pulsar ? 'tilt' : 'spin', r.pulsar ? new THREE.Vector3(0.35, 0.3, 0.2) : dirOf(r.arcs[r.arcs.length - 1]?.lat ?? 20, r.arcs[r.arcs.length - 1]?.lon ?? 0, new THREE.Vector3()).multiplyScalar(R * 1.08), 'magstorm');
     if (has('flare')) add('trait', 'flare', new THREE.Vector3(), 'flare');
     if (has('streamers')) add('trait', 'body', new THREE.Vector3(0.9, 0.95, 0.2).multiplyScalar(R), 'streamers');
     if (has('companion')) add('trait', 'companion', new THREE.Vector3(), 'companion');
@@ -1074,6 +1171,8 @@ export class StarView implements BodyView {
     this.birthMat.dispose();
     this.arcs?.geometry.dispose();
     this.arcMat?.dispose();
+    this.chromosphere?.dispose();
+    this.field?.dispose();
     this.comp?.geometry.dispose();
     this.compMat?.dispose();
     this.compGlowMat?.dispose();
@@ -1135,6 +1234,7 @@ function beamMaterial(time: { value: number }, len: number, spread: number, w0: 
     name: 'StarBeam',
     uniforms: {
       uTime: time,
+      uWeatherNoise: { value: acquireNoise3D() },
       uLen: { value: len },
       uSpread: { value: spread },
       uW0: { value: w0 },

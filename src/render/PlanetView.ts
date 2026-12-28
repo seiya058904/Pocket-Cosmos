@@ -5,21 +5,28 @@
  * patterns that upstream left unseeded. See NOTICE.md and docs/research/upstream-rendering.md.
  */
 import * as THREE from 'three';
+import { RingSwarm } from './RingSwarm';
+import { createSurfaceMotes } from './SurfaceMotes';
+import { WeatherMap } from './WeatherMap';
+import { acquireCellular } from './cellular';
+import { acquireNoise3D } from './noise3d';
+import { MIE_HEIGHT, RAYLEIGH_HEIGHT } from './opticalDepth';
 import { Rng, mixSeed } from '../core/rng';
 import { buildBiomeLut, biomeLutKey, LUT_SIZE } from '../planet/biomes';
 import type { HeightField, MeshData, MoonResult, TerrainResult } from '../planet/generator';
 import { buildIcosphere } from '../planet/icosphere';
 import { propScale, type PlanetParams } from '../planet/params';
-import { placePuffs, PROP_VARIANTS, type PropKind, type PropPlacement, type PropSet } from '../planet/props';
+import { placePuffs, type PropKind, type PropPlacement, type PropSet } from '../planet/props';
 import { buildRingProfile, RING_TEX_SIZE } from '../planet/rings';
 import { createAuroraGeometry, createAuroraMaterial } from './materials/aurora';
+import { createCumulusMaterial } from './materials/cumulus';
 import { createCloudMaterial } from './materials/clouds';
 import { acquireTerrainMicroTexture } from './materials/microTexture';
 import { createOceanMaterial } from './materials/ocean';
 import { createPropMaterial, createPropShadowMaterial } from './materials/props';
 import { createRingGeometry, createRingMaterial } from './materials/rings';
 import { createTerrainMaterial, SPECIMEN_SURFACES } from './materials/terrain';
-import { cloudPuffGeometry, orbitalSegmentGeometry, propGeometry, propMatrix, satelliteGeometry, shadowGeometry } from './propGeometry';
+import { cloudPuffGeometry, modelCount, modelIndex, orbitalSegmentGeometry, propGeometry, propMatrix, satelliteGeometry, shadowGeometry } from './propGeometry';
 import type { QualityDefines } from './quality';
 import { SHADOW_LAYER, SunShadow } from './SunShadow';
 
@@ -44,6 +51,7 @@ export interface SharedUniforms {
   uHeightField: THREE.IUniform<THREE.CubeTexture | null>;
   uHeightFieldInset: THREE.IUniform<number>;
   uHeightFieldRelief: THREE.IUniform<number>;
+  uSurfaceFrame: THREE.IUniform<THREE.Matrix3>;
   uSunDir: THREE.IUniform<THREE.Vector3>;
   uSunColor: THREE.IUniform<THREE.Color>;
   uAmbient: THREE.IUniform<THREE.Color>;
@@ -67,6 +75,10 @@ export interface SharedUniforms {
   uSeedOffset: THREE.IUniform<THREE.Vector3>;
   uLightsOn: THREE.IUniform<number>;
   uTidalLock: THREE.IUniform<number>;
+  uWeatherNoise: THREE.IUniform<THREE.Data3DTexture>;
+  uWeatherMap: THREE.IUniform<THREE.Texture | null>;
+  uWeatherMapped: THREE.IUniform<boolean>;
+  uCells: THREE.IUniform<THREE.Data3DTexture>;
   uCloudRadius: THREE.IUniform<number>;
   uCloudInvMatrix: THREE.IUniform<THREE.Matrix4>;
   uCloudCoverage: THREE.IUniform<number>;
@@ -125,6 +137,11 @@ function createSharedUniforms(): SharedUniforms {
     uCloudInvMatrix: { value: new THREE.Matrix4() },
     uCloudCoverage: { value: 0.5 },
     uCloudScale: { value: 1.6 },
+    uSurfaceFrame: { value: new THREE.Matrix3() },
+    uWeatherNoise: { value: acquireNoise3D() },
+    uWeatherMap: { value: null },
+    uWeatherMapped: { value: false },
+    uCells: { value: acquireCellular() },
     uCloudTime: { value: 0 },
     uCloudOpacity: { value: 1 },
     uCloudShadow: { value: 0.5 },
@@ -160,6 +177,7 @@ interface SharedPropGeometry {
 }
 const sharedProps = new Map<string, SharedPropGeometry>();
 let sharedPuff: THREE.BufferGeometry | null = null;
+let sharedEnvelope: THREE.BufferGeometry | null = null;
 let sharedRing: THREE.BufferGeometry | null = null;
 let sharedOrbital: { segment: THREE.BufferGeometry; satellite: THREE.BufferGeometry } | null = null;
 const ORBITAL_SEGMENTS = 44;
@@ -300,6 +318,8 @@ export class PlanetView {
 
   private readonly terrainMat: THREE.ShaderMaterial;
   private readonly oceanMat: THREE.ShaderMaterial;
+  private detailedOcean: THREE.BufferGeometry | null = null;
+  private rubble: RingSwarm | null = null;
   private readonly moonMat: THREE.ShaderMaterial;
   private readonly cloudMat: THREE.ShaderMaterial;
   private readonly cirrusMat: THREE.ShaderMaterial;
@@ -308,9 +328,11 @@ export class PlanetView {
   private readonly auroraMat: THREE.ShaderMaterial;
   private readonly propMat: THREE.ShaderMaterial;
   private readonly puffMat: THREE.ShaderMaterial;
+  private readonly cumulusMat: THREE.ShaderMaterial;
   private readonly shadowMat: THREE.ShaderMaterial;
   private readonly orbitalMat: THREE.ShaderMaterial;
   private sunShadow: SunShadow | null = null;
+  private weather: WeatherMap | null = null;
   /** Civilisation stage 5: an orbital ring and a few satellites (created on demand). */
   readonly orbitalPivot = new THREE.Group();
   private readonly satellitePivot = new THREE.Group();
@@ -323,6 +345,7 @@ export class PlanetView {
   private readonly propMeshes = new Map<string, THREE.InstancedMesh>();
   private readonly shadowMeshes = new Map<string, THREE.InstancedMesh>();
   private puffs: THREE.InstancedMesh | null = null;
+  private cumulus: THREE.InstancedMesh | null = null;
   private puffKey = '';
   /** Latest prop placement (kept for export and anchors). */
   propSets: PropSet[] = [];
@@ -330,6 +353,7 @@ export class PlanetView {
   private readonly propSlots = new Map<PropKind, Int32Array>();
   /** Tallest placed prop (model units × scale), for the shadow-map bounds. */
   private propTop = 0;
+  private motes: ReturnType<typeof createSurfaceMotes> = null;
   /**
    * Sun shadows cover everything within this distance of the planet centre, even when it is
    * further out than the terrain, props and clouds (e.g. a game's ship flying high).
@@ -410,6 +434,7 @@ export class PlanetView {
     this.auroraMat = createAuroraMaterial(u);
     this.propMat = createPropMaterial(u, quality, { puff: false });
     this.puffMat = createPropMaterial(u, quality, { puff: true });
+    this.cumulusMat = createCumulusMaterial(this.puffMat.uniforms, quality);
     this.shadowMat = createPropShadowMaterial(u);
     this.propMat.uniforms.uGrow = this.growUniform;
     this.shadowMat.uniforms.uGrow = this.growUniform;
@@ -484,6 +509,38 @@ export class PlanetView {
     else if (this.params) this.applyParams(this.params);
   }
 
+  /** The worker's requested layout is known before any of its vertices arrive. */
+  planSurface(lowPoly: boolean, hasField: boolean): void {
+    this.setFlat(lowPoly);
+    setDefine(this.moonMat, 'FLAT_SHADED', lowPoly);
+    setDefine(this.terrainMat, 'HEIGHT_FIELD', hasField);
+    setDefine(this.oceanMat, 'HEIGHT_FIELD', hasField);
+    setDefine(this.oceanMat, 'OCEAN_SPHERE', hasField);
+  }
+
+  /**
+   * Link the real hero materials while the worker builds terrain. These
+   * compile-only meshes need the same attribute flags as the final geometry.
+   * They share materials with the specimen, so no temporary program can
+   * disappear between this stage and the final shadow/instance warm-up.
+   */
+  surfaceProbes(): THREE.Mesh[] {
+    this.applyDefines(this.quality);
+    const surface = new THREE.BufferGeometry();
+    const attr = new THREE.BufferAttribute(new Float32Array(0), 3);
+    surface.setAttribute('position', attr);
+    surface.setAttribute('normal', attr);
+    const sphere = this.clouds.geometry;
+    // Weather is rendered by a fullscreen triangle without normals or lights.
+    // A sphere would compile an unrelated program that is never drawn.
+    return [
+      new THREE.Mesh(surface, this.terrainMat),
+      new THREE.Mesh(this.oceanMat.defines.OCEAN_SPHERE === undefined ? surface : sphere, this.oceanMat),
+      new THREE.Mesh(sphere, this.cloudMat),
+      new THREE.Mesh(this.cirrus.geometry, this.cirrusMat),
+    ];
+  }
+
   /** Swap in a freshly generated terrain mesh. */
   setTerrain(result: TerrainResult, heightScale: number, lowPoly: boolean): void {
     const old = this.terrain.geometry;
@@ -494,21 +551,19 @@ export class PlanetView {
     // Ocean projects onto a sphere of radius uOceanRadius; when the heightfield cubemap is available,
     // a shared medium icosphere (~26k tris) replaces the 300k-512k terrain mesh with pixel-identical shores.
     this.ocean.geometry = useOceanSphere ? sharedSphere(36) : g;
+    this.detailedOcean = field && field.size > 128 && this.wants.ocean ? sharedSphere(76) : null;
     old.dispose();
     this.uniforms.uHeightField.value?.dispose();
     this.uniforms.uHeightField.value = field ? createHeightCube(field) : null;
     this.uniforms.uHeightFieldInset.value = field ? (field.size - 1) / field.size : 1;
     this.uniforms.uHeightFieldRelief.value = heightScale;
-    setDefine(this.terrainMat, 'HEIGHT_FIELD', !!field);
-    setDefine(this.oceanMat, 'HEIGHT_FIELD', !!field);
-    setDefine(this.oceanMat, 'OCEAN_SPHERE', useOceanSphere);
+    this.planSurface(lowPoly, useOceanSphere);
     this.terrainInfo = result;
     this.meshHeightScale = heightScale;
-    this.setFlat(lowPoly);
     if (this.params) this.applyParams(this.params);
   }
 
-  setMoons(results: MoonResult[], lowPoly: boolean): void {
+  setMoons(results: MoonResult[]): void {
     for (const m of this.moons) {
       this.tilt.remove(m.mesh);
       m.mesh.geometry.dispose();
@@ -520,7 +575,6 @@ export class PlanetView {
       // The first moon starts front-right of the planet (sunlit and in view); others are random.
       return { mesh, info, angle: i === 0 ? 1.25 : info.phase };
     });
-    setDefine(this.moonMat, 'FLAT_SHADED', lowPoly);
     if (this.params) this.applyParams(this.params);
   }
 
@@ -538,7 +592,7 @@ export class PlanetView {
   }
 
   /** Show trees, rocks and villages (positions in planet-local space). */
-  setProps(placement: PropPlacement): void {
+  setProps(placement: PropPlacement, hero = false): void {
     const sets = placement.sets;
     this.propSets = sets;
     // Village squares and fields are painted by the terrain shader.
@@ -548,11 +602,11 @@ export class PlanetView {
     tu.uVillageCount.value = sites.length;
     let top = 0;
     for (const set of sets) {
-      const byVariant: number[][] = Array.from({ length: PROP_VARIANTS[set.kind] }, () => []);
+      const byVariant: number[][] = Array.from({ length: modelCount(set.kind) }, () => []);
       const slots = new Int32Array(set.count);
       const heights = byVariant.map((_, v) => propMaxHeight(set.kind, v));
       for (let i = 0; i < set.count; i++) {
-        const v = Math.min(byVariant.length - 1, set.variants[i]);
+        const v = modelIndex(set, i);
         slots[i] = byVariant[v].length;
         byVariant[v].push(i);
         top = Math.max(top, set.scales[i] * heights[v]);
@@ -561,7 +615,28 @@ export class PlanetView {
       byVariant.forEach((indices, v) => this.updatePropMesh(set, v, indices));
     }
     this.propTop = top;
+    this.releaseMotes();
+    this.rubble?.dispose();
+    this.rubble = null;
+    if (hero && this.params) {
+      const p = this.params;
+      if (this.wants.rings) {
+        this.rubble = new RingSwarm(p.seed, p.ringInner, p.ringOuter, this.ringTex.image.data as Uint8Array,
+          this.uniforms, this.ringSpread);
+        this.tilt.add(this.rubble.root);
+      }
+      this.motes = createSurfaceMotes(this.params, sets, this.uniforms, this.growUniform);
+      if (this.motes) this.spin.add(this.motes);
+    }
     this.applyReveal();
+  }
+
+  private releaseMotes(): void {
+    if (!this.motes) return;
+    this.motes.removeFromParent();
+    this.motes.geometry.dispose();
+    this.motes.material.dispose();
+    this.motes = null;
   }
 
   /**
@@ -572,7 +647,7 @@ export class PlanetView {
     const set = this.propSets.find((s) => s.kind === kind);
     const slots = this.propSlots.get(kind);
     if (!set || !slots || index < 0 || index >= set.count) return;
-    const variant = Math.min(PROP_VARIANTS[kind] - 1, set.variants[index]);
+    const variant = modelIndex(set, index);
     const mesh = this.propMeshes.get(`${kind}:${variant}`);
     if (!mesh) return;
     propMatrix(set, index, tmpM);
@@ -647,6 +722,17 @@ export class PlanetView {
     return this.puffs && this.puffs.visible && this.puffs.count > 0 ? this.puffs : null;
   }
 
+  private showPuffs(show: boolean): void {
+    if (!this.puffs || !this.cumulus) return;
+    const useVolume = !this.flat && this.quality.CLOUD_OCTAVES >= 4;
+    // The sculpted lobes stay on the shadow layer in either mode. The
+    // volume's convex bounds are never drawn into a depth map.
+    if (useVolume) this.puffs.layers.disable(0);
+    else this.puffs.layers.enable(0);
+    this.puffs.visible = show;
+    this.cumulus.visible = show && useVolume;
+  }
+
   private updatePuffs(p: PlanetParams, cloudRadius: number): void {
     const show = p.cloudStyle === 'puffs' && p.cloudCoverage > 0.001 && p.cloudOpacity > 0.001;
     this.wants.puffs = show;
@@ -661,13 +747,22 @@ export class PlanetView {
           disposeView(this.puffs.geometry);
           this.puffs.dispose();
         }
+        if (this.cumulus) {
+          this.cloudPivot.remove(this.cumulus);
+          this.cumulus.dispose();
+        }
         sharedPuff ??= cloudPuffGeometry();
         this.puffs = new THREE.InstancedMesh(viewGeometry(sharedPuff), this.puffMat, Math.max(64, set.count));
         this.puffs.name = 'CloudPuffs';
         this.puffs.layers.enable(SHADOW_LAYER);
-        this.cloudPivot.add(this.puffs);
+        sharedEnvelope ??= new THREE.SphereGeometry(1.055, 14, 10);
+        this.cumulus = new THREE.InstancedMesh(sharedEnvelope, this.cumulusMat, Math.max(64, set.count));
+        this.cumulus.name = 'Cumulus';
+        this.cumulus.renderOrder = 3;
+        this.cloudPivot.add(this.puffs, this.cumulus);
       }
       writeInstances(this.puffs, set);
+      if (this.cumulus) writeInstances(this.cumulus, set);
     }
     (this.puffMat.uniforms.uPuffColor.value as THREE.Color).set(p.cCloud);
   }
@@ -675,14 +770,16 @@ export class PlanetView {
   setQuality(quality: QualityDefines): void {
     this.quality = { ...quality };
     if (!quality.SUN_SHADOWS) this.shadowLive = false;
+    this.showPuffs(this.puffs?.visible ?? false);
     this.applyDefines();
     this.configureShadows();
   }
 
   /** Temporary proxy meshes for async offscreen compilation of the next quality tier's shaders. */
-  createQualityProbe(next: QualityDefines): { objects: THREE.Object3D[]; dispose(): void } | null {
+  createQualityProbe(next: QualityDefines, extras: readonly SurfaceProbe[] = []): { objects: THREE.Object3D[]; dispose(): void } | null {
     const nextDefines: QualityDefines = { ...next, SUN_SHADOWS: next.SUN_SHADOWS > 0 ? next.SUN_SHADOWS : 0 };
-    const entries: Array<{ mesh: THREE.Mesh | THREE.InstancedMesh | null; mat: THREE.ShaderMaterial }> = [
+    const entries: SurfaceProbe[] = [
+      ...extras,
       { mesh: this.terrain, mat: this.terrainMat },
       { mesh: this.wants.ocean ? this.ocean : null, mat: this.oceanMat },
       { mesh: this.moons[0]?.mesh ?? null, mat: this.moonMat },
@@ -692,27 +789,29 @@ export class PlanetView {
       { mesh: this.wants.rings ? this.ringFront : null, mat: this.ringFrontMat },
       { mesh: this.propMeshes.values().next().value ?? null, mat: this.propMat },
       { mesh: this.wants.puffs ? this.puffs : null, mat: this.puffMat },
+      { mesh: this.wants.puffs && next.CLOUD_OCTAVES >= 4 && !this.flat ? this.cumulus : null, mat: this.cumulusMat },
       { mesh: this.orbitalRing, mat: this.orbitalMat },
     ];
     const objects: THREE.Object3D[] = [];
     const mats: THREE.ShaderMaterial[] = [];
     const instanced: THREE.InstancedMesh[] = [];
-    for (const { mesh, mat } of entries) {
+    for (const { mesh, mat, variant } of entries) {
       if (!mesh) continue;
-      let changed = false;
-      for (const [k, v] of Object.entries(nextDefines)) {
-        if (mat.defines[k] !== v) {
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) continue;
-      const clone = mat.clone();
-      clone.defines = { ...mat.defines, ...nextDefines };
-      clone.needsUpdate = true;
+      if (!variant && Object.entries(nextDefines).every(([key, value]) => mat.defines[key] === value)) continue;
+      // A compile probe never draws or owns textures. Cloning uniforms
+      // would also try to duplicate the live weather and shadow targets.
+      const clone = new THREE.ShaderMaterial({
+        name: mat.name, vertexShader: mat.vertexShader, fragmentShader: mat.fragmentShader,
+        defines: variant ?? { ...mat.defines, ...nextDefines }, uniforms: mat.uniforms,
+        side: mat.side, transparent: mat.transparent, vertexColors: mat.vertexColors,
+        toneMapped: mat.toneMapped, blending: mat.blending, glslVersion: mat.glslVersion,
+      });
       mats.push(clone);
-      if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+      if (mesh instanceof THREE.InstancedMesh) {
         const im = new THREE.InstancedMesh(mesh.geometry, clone, 1);
+        // USE_INSTANCING_COLOR is part of the program key. A one-slot mesh
+        // without colour silently misses the cache for every tree and cloud.
+        if (mesh.instanceColor) im.setColorAt(0, tmpC);
         instanced.push(im);
         objects.push(im);
       } else {
@@ -730,11 +829,10 @@ export class PlanetView {
   }
 
   private get allMaterials(): THREE.ShaderMaterial[] {
-    return [this.terrainMat, this.oceanMat, this.moonMat, this.cloudMat, this.cirrusMat, this.ringBackMat, this.ringFrontMat, this.propMat, this.puffMat, this.orbitalMat];
+    return [this.terrainMat, this.oceanMat, this.moonMat, this.cloudMat, this.cirrusMat, this.ringBackMat, this.ringFrontMat, this.propMat, this.puffMat, this.cumulusMat, this.orbitalMat];
   }
 
-  private applyDefines(): void {
-    const d = this.effectiveDefines();
+  private applyDefines(d = this.effectiveDefines()): void {
     for (const m of this.allMaterials) {
       let changed = false;
       for (const [k, v] of Object.entries(d)) {
@@ -759,6 +857,20 @@ export class PlanetView {
     this.shadowMat.uniforms.uStrength.value = 0.75 - 0.35 * k;
   }
 
+  private weatherMap(): WeatherMap | null {
+    if (!this.wants.clouds || this.flat || this.quality.CLOUD_OCTAVES < 4) {
+      this.weather?.dispose();
+      this.weather = null;
+    } else {
+      this.weather ??= new WeatherMap(this.uniforms, this.weatherSize());
+    }
+    return this.weather;
+  }
+
+  private weatherSize(): number {
+    return this.quality.CLOUD_OCTAVES >= 5 ? 768 : 512;
+  }
+
   private configureShadows(): void {
     // The map itself is created on the first renderShadows() call (only the stage's hero draws one).
     if (this.quality.SUN_SHADOWS <= 0) {
@@ -776,7 +888,10 @@ export class PlanetView {
    */
   renderShadows(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
     const p = this.params;
-    if (this.quality.SUN_SHADOWS <= 0 || !p) return;
+    if (!p) return;
+    const weather = this.weatherMap();
+    if (weather && (this.clouds.visible || !this.uniforms.uWeatherMapped.value)) weather.render(renderer, this.weatherSize());
+    if (this.quality.SUN_SHADOWS <= 0) return;
     // Mid-formation the geometry is still moving; skip the map (it is drawn once early so the
     // shadow-sampling shaders are compiled before the climax, not during it).
     if (this.shadowFade <= 0 && this.shadowLive) return;
@@ -841,6 +956,7 @@ export class PlanetView {
   applyParams(p: PlanetParams): void {
     this.params = p;
     const u = this.uniforms;
+    u.uWeatherMapped.value = false;
     const oceanR = 1 + p.seaLevel * this.meshHeightScale;
     const hasOcean = p.liquid !== 'none';
     const lava = p.liquid === 'lava';
@@ -858,8 +974,8 @@ export class PlanetView {
     // Atmosphere: scattering coefficients derived from the chosen sky colour.
     const sky = new THREE.Color(p.cSky);
     const mx = Math.max(sky.r, sky.g, sky.b, 1e-4);
-    const scaleR = p.atmoHeight * 0.26;
-    const scaleM = p.atmoHeight * 0.11;
+    const scaleR = p.atmoHeight * RAYLEIGH_HEIGHT;
+    const scaleM = p.atmoHeight * MIE_HEIGHT;
     const kR = (0.2 * p.atmoDensity) / scaleR;
     u.uBetaR.value.set(Math.pow(sky.r / mx, 0.6) * kR, Math.pow(sky.g / mx, 0.6) * kR, Math.pow(sky.b / mx, 0.6) * kR);
     const haze = new THREE.Color(p.cHaze);
@@ -909,6 +1025,7 @@ export class PlanetView {
     tu.uSpecimenSurface.value = surface;
     setDefine(this.terrainMat, 'SPECIMEN_SURFACE', surface > 0);
     tu.uMareBasins.value = p.mareBasins ?? 0;
+    tu.uImpacts.value = p.preset === 'barren' || p.atmoDensity < 0.03 ? Math.min(1., p.craters * 1.65) : 0;
     tu.uGlacialRelief.value = p.glacialRelief ?? 0;
     tu.uAlienFlora.value = p.preset === 'xeno' ? p.alienFlora : 0;
     tu.uSnowColor.value.set(p.cSnow);
@@ -921,6 +1038,8 @@ export class PlanetView {
     tu.uCityColor.value.set(p.cCity);
     tu.uLava.value = lava ? 1 : 0;
     tu.uLavaColor.value.set(p.cShallow);
+    tu.uMagmaBase.value.set(p.cDeep);
+    this.propMat.uniforms.uVolcanoHeat.value.set(lava ? p.cDeep : '#ff4709');
     tu.uFormDir.value.copy(this.formDir);
     tu.uRiseBase.value = oceanR;
     // Pocket Cosmos surface features.
@@ -935,15 +1054,15 @@ export class PlanetView {
     tu.uReefs.value = hasOcean && !lava ? p.reefs : 0;
 
     this.moonMat.uniforms.uMoonColor.value.set(p.cMoon);
-    // Moons are small on screen; derivative-based bump mapping only adds aliasing there.
-    this.moonMat.uniforms.uDetailBump.value = 0;
+    this.moonMat.uniforms.uDetailBump.value = .0024;
+    this.moonMat.uniforms.uMareBasins.value = .84;
 
     // Ocean
     this.wants.ocean = hasOcean;
     const ou = this.oceanMat.uniforms;
     const oceanWorld = p.preset === 'ocean';
     const iceWorld = p.preset === 'glacier';
-    ou.uOpenOceanFlow.value = p.preset === 'ocean' && p.seaLevel > 0.5 ? 0.8 : 0;
+    ou.uOpenOceanFlow.value = oceanWorld ? (p.seaLevel > 0.5 ? 0.86 : 0.48) : p.preset === 'verdant' ? 0.19 : 0;
     ou.uSeaIceBias.value = iceWorld ? -0.26 : oceanWorld ? 0.18 : 0;
     ou.uOceanRadius.value = oceanR;
     ou.uShallow.value.set(p.cShallow);
@@ -1164,11 +1283,11 @@ export class PlanetView {
     // Clouds gather.
     const cl = done ? 1 : phase('clouds', t);
     u.uCloudCoverage.value = done ? p.cloudCoverage : p.cloudCoverage - 0.55 * (1 - cl);
-    u.uCloudOpacity.value = p.cloudOpacity * cl;
+    u.uCloudOpacity.value = p.cloudOpacity * (p.preset === 'ocean' ? 0.72 : 1) * cl;
     this.clouds.visible = this.wants.clouds && cl > 0;
     this.cirrus.visible = this.wants.cirrus && cl > 0;
     this.puffMat.uniforms.uGrow.value = cl;
-    if (this.puffs) this.puffs.visible = this.wants.puffs && cl > 0;
+    this.showPuffs(this.wants.puffs && cl > 0);
 
     // Rings spread out of a dust band; moons condense (see update()); aurora at the very end.
     const rg = done ? 1 : phase('rings', t);
@@ -1183,6 +1302,7 @@ export class PlanetView {
     // Props sprout, staggered per instance (aBirth); the shadow map fades in at the end.
     const grow = done ? 1 : Math.min(1, Math.max(0, (t - FORMATION.props[0]) / (FORMATION.props[1] - FORMATION.props[0])));
     this.growUniform.value = grow;
+    if (this.motes) this.motes.visible = grow > 0.32;
     for (const [key, m] of this.propMeshes) {
       m.visible = !!m.userData.has && grow > 0;
       const s = this.shadowMeshes.get(key);
@@ -1217,7 +1337,7 @@ export class PlanetView {
   private readonly tmpAxis = new THREE.Vector3();
 
   /** Advance animation. `time` in seconds. */
-  update(time: number, dt: number): void {
+  update(time: number, dt: number, cameraDistance = Infinity): void {
     const p = this.params;
     if (!p) return;
     const u = this.uniforms;
@@ -1234,6 +1354,9 @@ export class PlanetView {
     // The shadow map is only valid in frames where renderShadows() draws it.
     this.setShadowMapUse(0);
     this.root.updateMatrixWorld(true);
+    u.uSurfaceFrame.value.setFromMatrix4(this.spin.matrixWorld);
+    this.rubble?.update(cameraDistance, p.ringOuter, this.ringSpread.value, this.quality.CLOUD_OCTAVES);
+    if (this.detailedOcean) this.ocean.geometry = u.uDetailBoost.value > 0.34 ? this.detailedOcean : sharedSphere(36);
     // Cloud-local directions from planet-unit points: invert the pivot's transform without its scale.
     this.cloudPivot.matrixWorld.decompose(this.tmpVec, this.tmpQuat, this.tmpAxis);
     u.uCloudInvMatrix.value.compose(this.tmpVec, this.tmpQuat, UNIT_SCALE).invert();
@@ -1296,6 +1419,8 @@ export class PlanetView {
   }
 
   dispose(): void {
+    this.releaseMotes();
+    this.rubble?.dispose();
     this.terrain.geometry.dispose();
     this.aurora.geometry.dispose();
     for (const m of this.moons) m.mesh.geometry.dispose();
@@ -1308,6 +1433,7 @@ export class PlanetView {
       disposeView(m.geometry);
       m.dispose();
     }
+    this.cumulus?.dispose();
     if (this.puffs) {
       disposeView(this.puffs.geometry);
       this.puffs.dispose();
@@ -1318,10 +1444,18 @@ export class PlanetView {
       m.dispose();
     }
     this.sunShadow?.dispose();
+    this.weather?.dispose();
     this.uniforms.uHeightField.value?.dispose();
     this.biomeTex.dispose();
     this.ringTex.dispose();
   }
+}
+
+/** Extra material variants can share the same probe and disposal path. */
+export interface SurfaceProbe {
+  mesh: THREE.Mesh | null;
+  mat: THREE.ShaderMaterial;
+  variant?: Record<string, number>;
 }
 
 const tmpM = new THREE.Matrix4();

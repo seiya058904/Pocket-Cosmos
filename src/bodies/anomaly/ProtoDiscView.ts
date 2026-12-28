@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { QualityLevel } from '../../render/quality';
 import type { AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../BodyView';
 import { COMMON_GLSL } from './glsl';
-import { acquireNoise3D, releaseNoise3D } from './noise3d';
+import { acquireNoise3D, releaseNoise3D } from '../../render/noise3d';
 import type { ProtoDiscParams } from './params';
 import { band, ease, smooth } from './reveal';
 
@@ -62,41 +62,59 @@ void main() {
   if (h.y <= 0.0) discard;
   float t0 = max(h.x, 0.0);
   float t1 = h.y;
-  float dt = (t1 - t0) / float(STEPS);
   // Depth of the thin settled layer through the flared envelope.
   float pitch = abs(rd.y);
   float mid = -ro.y / (rd.y < 0.0 ? -max(pitch, 0.001) : max(pitch, 0.001));
-  float t = t0 + dt * 0.5;
+  float flareScale = mix(uFlare * 2.4, uFlare, uFlatten);
+  float contLim = min(uMaxR, uR);
+  // Clip the gas integral to the disc's outer cylinder and vertical support.
+  // Leave analytic star / jets intact, even for rays entirely clear of the gas.
+  float outerR = min(uDiscOut * 1.04, contLim);
+  float A = dot(rd.xz, rd.xz);
+  if (A > .00001) {
+    float B = dot(ro.xz, rd.xz);
+    float C = dot(ro.xz, ro.xz) - outerR * outerR;
+    float center = -B / A;
+    float halfChord = sqrt(max(0., B * B - A * C)) / A;
+    t0 = max(t0, center - halfChord);
+    t1 = min(t1, center + halfChord);
+  }
+  if (pitch > .001) {
+    float span = (0.022 + flareScale * pow(outerR, 1.32)) * 2.7 / pitch;
+    t0 = max(t0, mid - span);
+    t1 = min(t1, mid + span);
+  }
+  // Keep thin chords from oversampling the same voxel at grazing edges.
+  float dt = max(min(1.84, h.y - max(h.x, 0.)), t1 - t0) / float(STEPS);
+  float t = t0 + dt * .5;
 
   vec3 col = vec3(0.0);
   float T = 1.0;
-  float transmission = 1.0;
+  float midDepth = 0.;
+  vec4 opticalDepth = vec4(0.);
 
   // Star ray intersection parameter along view ray (for proper front-disc occlusion).
   float tStar = dot(-ro, rd);
-  float TStar = tStar < t0 ? 1.0 : -1.0;
 
   // Precompute current protoplanet positions in disc-local space.
   vec3 plPos[${MAX_GAPS}];
   float tPl[${MAX_GAPS}];
-  float TPl[${MAX_GAPS}];
   for (int k = 0; k < ${MAX_GAPS}; k++) {
     if (k < uGapCount) {
       float a = uGaps[k].z + uTime * uGaps[k].w;
       plPos[k] = vec3(cos(a) * uGaps[k].x, 0.0, sin(a) * uGaps[k].x);
       tPl[k] = dot(plPos[k] - ro, rd);
-      TPl[k] = tPl[k] < t0 ? 1.0 : -1.0;
     } else {
       plPos[k] = vec3(9.0);
       tPl[k] = -1.0;
-      TPl[k] = 1.0;
     }
   }
 
-  float flareScale = mix(uFlare * 2.4, uFlare, uFlatten);
-  float contLim = min(uMaxR, uR);
-
+  // Four coplanar emitters. Their exact optical thickness at a partial
+  // integration step can be accumulated together, without per-source branches.
+  vec4 depths = vec4(tStar, tPl[0], tPl[1], tPl[2]);
   for (int i = 0; i < STEPS; i++) {
+    if (t >= t1) break;
     vec3 p = ro + rd * t;
     float r = length(p.xz);
     float thick = 0.022 + flareScale * pow(max(r, 0.05), 1.32);
@@ -112,11 +130,13 @@ void main() {
       float spinA = ang - uTime * 0.14 - 1.9 * lr;
       vec3 q = vec3(cos(spinA) * r * 0.9, p.y * 3.2, sin(spinA) * r * 0.9) + uNoiseOff;
       vec4 nz = textureLod(uNoise, q * 1.45, 0.0);
-      float fineRings = 0.68 + 0.32 * sin(r * 24.0 + (nz.x - 0.5) * 2.6);
+      float plume = smoothstep(.2, .75, nz.z + (nz.w - .5) * .44);
+      float fineRings = (0.68 + 0.32 * sin(r * 24.0 + (nz.x - 0.5) * 2.6))
+        * (0.27 + 1.37 * plume);
       float spiral = 1.0;
       if (uSpiralArms > 0.5) {
         float sp = 0.5 + 0.5 * cos(uSpiralArms * (ang - uTime * 0.14) + 7.2 * lr + (nz.y - 0.5) * 1.8);
-        spiral = 0.46 + 0.92 * pow(sp, 1.8);
+        spiral = 0.18 + 1.74 * sp * sp;
       }
 
       // Carved planetary clearing gaps + bright dusty pressure-bump rims + trailing wake arcs.
@@ -128,7 +148,8 @@ void main() {
         float gw = uGaps[k].y;
         float clear = 1.0 - smoothstep(gw * 0.35, gw * 1.12, dr);
         gapMul *= 1.0 - clear * 0.92 * uGapsOn;
-        float edgeBump = exp(-pow((dr - gw * 1.25) / (gw * 0.55), 2.0));
+        float edgeDist = (dr - gw * 1.25) / (gw * 0.55);
+        float edgeBump = exp(-edgeDist * edgeDist);
         rimBoost += edgeBump * 0.85 * uGapsOn;
         // Faint hot gas wake trailing behind each accreting protoplanet.
         float pAng = uGaps[k].z + uTime * uGaps[k].w;
@@ -146,26 +167,25 @@ void main() {
         vec3 dustCol = mix(uDustB, uDustA, smoothstep(0.05, 0.68, temp));
         dustCol = mix(dustCol, mix(uStarCol, vec3(1.0, 0.96, 0.88), 0.4), smoothstep(0.68, 1.0, temp) * 0.62);
         // Dark midplane absorption core vs glowing flared surface skin.
-        float litSkin = mix(0.28, 1.42, skin) * (0.60 + 1.02 * radialHeat) + rimBoost * 0.92;
+        dustCol = mix(dustCol, uJetCol, .41 * skin * (1.-radialHeat) * (1.-plume));
+        float litSkin = mix(0.14, 1.53, skin) * (0.60 + 1.02 * radialHeat) + rimBoost * 0.81;
         vec3 em = dustCol * rho * litSkin * uBright * (0.35 + 1.35 * uIgnite);
         float midExt = mix(5.8, 1.6, skin);
         float sig = rho * midExt * 2.1;
         float a = exp(-sig * dt);
         col += T * em * (sig > 1e-4 ? (1.0 - a) / sig : dt);
-        transmission *= exp(-sig * clamp(mid - t + 0.5 * dt, 0.0, dt));
+        opticalDepth += sig * clamp(depths - (t - .5 * dt), 0., dt);
+        midDepth += sig * clamp(mid - (t - .5 * dt), 0., dt);
         T *= a;
       }
     }
 
-    // Record transmittance at protostar and protoplanet depths.
-    if (TStar < 0.0 && tStar < t + dt * 0.5) TStar = T;
-    for (int k = 0; k < ${MAX_GAPS}; k++) {
-      if (k < uGapCount && TPl[k] < 0.0 && tPl[k] < t + dt * 0.5) TPl[k] = T;
-    }
     t += dt;
     if (T < 0.015) break;
   }
 
+  float transmission = exp(-midDepth);
+  vec4 sourceT = exp(-opticalDepth);
   // Settled dust in the mid-plane. Integrate the narrow pressure ridges
   // analytically at the crossing, behind the nearer half of the diffuse gas.
   vec3 plane = ro + rd * mid;
@@ -180,12 +200,17 @@ void main() {
     vec4 cloud = tnoise4(uv * vec3(0.32, 0.32, 1.0));
     float grain = tnoise(uv * vec3(1.54, 1.54, 2.68));
     float arm = uSpiralArms > 0.5 ? cos(uSpiralArms * turn + 7.2 * lr + (cloud.r - 0.5)) : 0.0;
-    float lanes = 0.5 + 0.5 * cos(radius * 64.0 + 2.0 * cloud.r + arm);
+    vec4 wave = tnoise4(vec3(cos(turn + lr * 3.), sin(turn + lr * 3.), 2. * radius) + uNoiseOff);
+    vec4 floc = tnoise4(uv * vec3(2.7, 2.7, 2.14) + .36 * wave.rgb);
+    float lanes = 0.5 + 0.5 * cos(radius * 64.0 + 2.5 * cloud.r + arm + (wave.a - .5) * 2.56);
     float fine = mix(0.5, grain, 1.0 - smoothstep(0.004, 0.014, px));
     float dust = mix(0.5, 0.06 + lanes * 0.36 + cloud.b * fine, resolve);
     float thread = 0.5 + 0.5 * cos(200.0 * radius + 8.0 * sin(radius * 11.0 + 0.5 * arm) + 3.7 * cloud.g + 2.5 * arm + 1.2 * fine);
     float silk = 1.0 - smoothstep(0.003, 0.014, px);
     dust *= 1.0 + silk * (thread * thread - 0.375) * (0.26 + 1.42 * cloud.a);
+    // Clumpy accretion streams. Break narrow combs at embedded vortices.
+    float drift = smoothstep(.22, .76, wave.y + .69 * (cloud.r - .5) + silk * .63 * (floc.b - .5));
+    dust *= (.24 + 1.64 * drift) * (1. + silk * 1.22 * (floc.g - .5));
     float wakeLight = 0.0;
     float clear = 1.0;
     float rim = 0.0;
@@ -195,9 +220,9 @@ void main() {
       float angle = uGaps[k].z + uTime * uGaps[k].w - a;
       float wake = cos(angle + 0.68 * dr);
       // A leading and a trailing shock curl out of the gap at the planet.
-      float wakePhase = angle + dr * (0.26 + 0.42 * abs(dr)) + 0.08 * (fine - 0.5);
+      float wakePhase = angle - dr * (0.26 + 0.42 * abs(dr)) + 0.08 * (fine - 0.5);
       float shock = (1.0 - cos(wakePhase)) / (0.002 + px * 1.65);
-      wakeLight += exp(-shock - 0.7 * dr * dr) * resolve;
+      wakeLight += exp(-shock - 0.24 * dr * dr) * resolve;
       float d = abs(dr + 0.12 * wake + 0.28 * (cloud.r - 0.5));
       float w = 0.18 + min(0.7, px / uGaps[k].y);
       clear *= smoothstep(0.74 - w, 0.74 + w, d);
@@ -206,16 +231,16 @@ void main() {
     }
     float fade = smoothstep(0.06, 0.36, pitch) * smoothstep(0.8 * uDiscIn, 1.14 * uDiscIn, radius)
       * (1.0 - smoothstep(0.8 * uDiscOut, min(uDiscOut, contLim), radius)) * uFlatten;
-    vec3 ice = mix(uDustB, uStarCol, 0.32);
+    vec3 ice = mix(uDustB, uJetCol, 0.24);
     vec3 tint = mix(ice, uDustA, clamp(1.16 - radius + 0.42 * arm + 0.45 * rim, 0.0, 1.0));
-    float grains = dust * clear * (0.52 + arm * 0.46) + rim * (0.24 + 0.6 * cloud.g);
+    float grains = dust * clear * (0.53 + arm * 0.475) + rim * (0.09 + 0.71 * cloud.g) * (.5 + drift);
     col *= 1.0 - fade * uGapsOn * (1.0 - clear) * 0.6;
     col += (tint * grains + mix(uDustA, uStarCol, 0.48) * wakeLight * 0.78) * transmission * uBright * fade * uGapsOn;
   }
 
   // Central T-Tauri protostar with warm dusty glow & crisp diffraction glints.
   if (tStar > 0.0) {
-    float trS = TStar < 0.0 ? T : TStar;
+    float trS = sourceT.x;
     vec3 off = ro + rd * tStar;
     float d2 = dot(off, off);
     float px = tStar * uFootprint;
@@ -225,23 +250,46 @@ void main() {
     float u = dot(off, uRight);
     float v = dot(off, uUp);
     float sw = max(px * 0.9, 0.0022);
-    float spikes = (exp(-abs(u) / 0.24) * exp(-v * v / (sw * sw)) + exp(-abs(v) / 0.24) * exp(-u * u / (sw * sw))) * 0.55;
+    float spikes = (exp(-abs(u) / 0.135) * exp(-v * v / (sw * sw)) + exp(-abs(v) / 0.135) * exp(-u * u / (sw * sw))) * 0.47;
     vec3 sCol = mix(uStarCol, vec3(1.0), 0.55) * core + uStarCol * (halo + spikes);
-    col += sCol * (0.35 + 1.55 * uIgnite) * mix(trS, 1.0, 0.18);
+    col += sCol * (0.35 + 1.55 * uIgnite) * mix(trS, 1.0, 0.055) * smoothstep(0., .28 * length(ro), tStar);
   }
 
   // Incandescent accreting protoplanets orbiting inside their carved lanes.
   if (uGapsOn > 0.01) {
     for (int k = 0; k < ${MAX_GAPS}; k++) {
       if (k >= uGapCount || tPl[k] <= 0.0) continue;
-      float trP = TPl[k] < 0.0 ? T : TPl[k];
+      float trP = sourceT[k + 1];
       vec3 off = ro + rd * tPl[k] - plPos[k];
       float d2 = dot(off, off);
-      float rad = max(uPlanetSize[k] * 0.55, tPl[k] * uFootprint * 1.1);
-      float discP = exp(-d2 / (rad * rad)) * 2.6;
-      float auraP = exp(-d2 / (rad * rad * 8.5)) * 0.55;
-      vec3 pCol = mix(vec3(1.0, 0.52, 0.18), vec3(1.0, 0.94, 0.78), clamp(discP * 0.5, 0.0, 1.0));
-      col += pCol * (discP + auraP) * uGapsOn * uBright * mix(trP, 1.0, 0.22);
+      float px = tPl[k] * uFootprint;
+      float rad = max(uPlanetSize[k] * .52, px * 1.25);
+      if (d2 > rad * rad * 58.) continue;
+      float d = sqrt(d2) / rad;
+      float aa = .64 * px / rad;
+      float discP = 1. - smoothstep(1. - aa, 1. + aa, d);
+      float auraP = exp(-d * d / 7.) * .32;
+      vec3 normal = off / rad - rd * sqrt(max(0., 1. - d * d));
+      float sun = max(0., dot(-normalize(plPos[k]), normal));
+      vec3 q = normal * vec3(.28, .57, .28) + uNoiseOff + vec3(0., 0., .07 * uTime);
+      vec4 hot = tnoise4(q);
+      vec4 plume = tnoise4(q * 3.62 + .21 * hot.bga);
+      vec4 bank = tnoise4(q * 8.3 + .46 * plume.rgb);
+      float grain = tnoise(q * 26.3 + .25 * bank.agr);
+      float close = 1. - smoothstep(.02, .14, px / rad);
+      float detail = (plume.g - .5) * .37 + (bank.b - .5) * .19 + .12 * (grain - .5);
+      hot.r += detail * close;
+      float band = sin(24. * normal.y + 3.8 * hot.b);
+      float lava = 1. - smoothstep(.01, .17, abs(hot.r + .067 * band - .48));
+      vec3 surface = mix(vec3(.15, .023, .018), vec3(1.53, .43, .038), lava);
+      surface *= 1. + close * (2.5 * detail + .4 * (grain - .5));
+      surface += uStarCol * sun * (.31 + 1.12 * hot.a) * (1. + close * detail * 1.92)
+        + vec3(1., .38, .12) * pow(min(1., d), 9.);
+      vec3 haze = vec3(1., .44, .085) * auraP;
+      float farMix = smoothstep(.07, .36, px / rad);
+      surface = mix(surface, vec3(2.13, 1.46, .78), .72 * farMix);
+      float amount = uGapsOn * mix(trP, 1., .1) * smoothstep(.0, rad * .76, tPl[k]);
+      col = col * (1. - discP * amount) + (max(vec3(0.), surface) * discP + haze) * amount * uBright;
     }
   }
 
@@ -263,8 +311,11 @@ void main() {
       float spine = exp(-dist * dist / (wCore * wCore));
       float sheath = exp(-dist * dist / (w * w)) * 0.45;
       float along = smoothstep(0.06, 0.18, ay) * (1.0 - smoothstep(jLim * 0.45, jLim, ay)) / (1.0 + ay * 0.7);
-      float flow = 0.65 + 0.55 * sin(ay * 18.0 - uTime * 3.4);
-      float trJ = TStar < 0.0 ? T : TStar;
+      vec4 knots = tnoise4(closest * vec3(5., .83, 5.) - vec3(0., sign(tc) * .11 * uTime, 0.));
+      float bow = (ay + dist * dist * 8. - .083 * uTime) * 21.;
+      float flow = (.4 + .43 * knots.r) * (.37 + 1.55 * pow(.5 + .5 * cos(bow), 3.));
+      sheath *= .22 + 1.9 * knots.g;
+      float trJ = sourceT.x;
       vec3 jCol = mix(uJetCol, vec3(0.95, 0.98, 1.0), 0.55) * spine + uJetCol * sheath;
       col += jCol * along * flow * uJetStr * 1.45 * uIgnite * mix(trJ, 1.0, 0.45);
     }
@@ -425,7 +476,10 @@ export class ProtoDiscView implements BodyView {
   qualityProbeObjects(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null {
     const steps = stepsOf(level, this.museum);
     if (this.mat.defines.STEPS === steps) return null;
-    const mat = this.mat.clone();
+    const mat = new THREE.ShaderMaterial({
+      name: this.mat.name, vertexShader: VERT, fragmentShader: FRAG, uniforms: this.mat.uniforms,
+      transparent: true, premultipliedAlpha: true, side: THREE.BackSide,
+    });
     mat.defines = { ...this.mat.defines, STEPS: steps };
     mat.needsUpdate = true;
     return {

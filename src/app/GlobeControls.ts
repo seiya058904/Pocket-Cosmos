@@ -96,6 +96,7 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
 
   /** Drop any pending movement and momentum (e.g. before a cinematic takes the camera). */
   stop(): void {
+    this.idleTime = 0;
     this.pendYaw = this.pendPitch = this.pendZoom = 0;
     this.velYaw = this.velPitch = 0;
     this.spin = 0;

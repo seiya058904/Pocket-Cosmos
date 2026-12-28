@@ -9,7 +9,7 @@ import type { BodyFeatures } from '../../cosmos/features';
 import { emptyFeatures } from '../../cosmos/features';
 import type { Grade } from '../../cosmos/spec';
 
-export type GiantKind = 'jovian' | 'icegiant' | 'exoticgiant' | 'hotjupiter' | 'roguegiant';
+export type GiantKind = 'jovian' | 'icegiant' | 'exoticgiant' | 'hotjupiter' | 'roguegiant' | 'tempest';
 
 export interface GiantStorm {
   /** Latitude / longitude of the centre, degrees. */
@@ -129,7 +129,10 @@ export interface GiantRender {
   cloudRelief?: number;
   /** Rogue giants: self-luminous interstellar wanderer mode (0..1) and structural variant. */
   rogue?: number;
-  variant?: 'ember_drift' | 'aurora_crown' | 'brown_dwarf';
+  variant?: 'ember_drift' | 'aurora_crown' | 'brown_dwarf' | 'maelstrom' | 'couplet' | 'storm_train' | 'sprites';
+  /** Number of organised thunderheads, and maximum red sprite height in radii. */
+  cells?: number;
+  sprites?: number;
 }
 
 interface Palette {
@@ -197,6 +200,13 @@ const ROGUE_RARE: Palette[] = [
   { light: ['#3e2234', '#502840', '#321c2c'], dark: ['#140912', '#220e1b', '#2c1120', '#10070e'], polar: '#1e0e1e', haze: '#ff96c8', spot: '#ffd070', festoon: '#ffc0dc', ring: ['#e4b8d0', '#603850'], aurora: ['#76ffe8', '#ff9268'], night: '#ff6420' },
 ];
 
+const TEMPEST: Palette[] = [
+  { light: ['#5e7196','#847da2','#899ec7'], dark: ['#1b264e','#291b42','#442e5d'], polar: '#291b52', haze: '#8ea8fb', spot: '#ec7a36', festoon: '#ffab4b', ring: ['#bec8ef','#534a76'], aurora: ['#787bff','#ff354d'] },
+  { light: ['#927783','#bf8c61','#cdac85'], dark: ['#2c1e37','#25182a','#582846'], polar: '#341435', haze: '#eb8e64', spot: '#ad487d', festoon: '#64f4ff', ring: ['#d0b396','#885452'], aurora: ['#58ffdc','#f55f96'] },
+  { light: ['#517e8c','#729590','#717c9f'], dark: ['#14273e','#17204d','#153149'], polar: '#102758', haze: '#64b0eb', spot: '#3ad2cc', festoon: '#f9dc6c', ring: ['#88cced','#636fac'], aurora: ['#67fff8','#c87efc'] },
+  { light: ['#99455c','#bd7b56','#996d89'], dark: ['#2d1128','#290e28','#562428'], polar: '#461343', haze: '#ffe694', spot: '#f48b48', festoon: '#fed160', ring: ['#eecccd','#513847'], aurora: ['#faa642','#ff6589'] },
+];
+
 const ROCKY_MOONS = ['#9a8f86', '#b5a58f', '#8a7d70', '#c8b89a', '#d8c070', '#a89888'];
 const ICY_MOONS = ['#d8e4ec', '#c8d8e0', '#e8eef2', '#d0dce8'];
 
@@ -216,6 +226,10 @@ export const GIANT_TRAIT_IDS = [
   'tilted',
   'escape',
   'hotspot',
+  'cloud_arc',
+  'redsprites',
+  'cyclone_pair',
+  'storm_train',
 ] as const;
 export type GiantTrait = (typeof GIANT_TRAIT_IDS)[number];
 
@@ -225,6 +239,7 @@ const CANDIDATES: Record<GiantKind, [GiantTrait, number, Grade][]> = {
   icegiant: [['rings', 2.5, 0], ['darkspot', 3, 0], ['moons', 2, 0], ['tilted', 2, 0], ['cirrus', 2.2, 0], ['aurora', 1.2, 2], ['grandrings', 0.8, 3]],
   exoticgiant: [['aurora', 3, 0], ['lightning', 2.6, 0], ['rings', 2.2, 0], ['grandrings', 1.6, 2], ['stormeye', 2.4, 0], ['hexagon', 1.6, 2], ['moons', 1.4, 0], ['ovals', 1, 0]],
   hotjupiter: [['escape', 4, 0], ['hotspot', 3, 0], ['greatspot', 1.2, 1], ['lightning', 1, 1], ['aurora', 1, 2]],
+  tempest: [['aurora', 2.5, 0], ['moons', 2, 0], ['hexagon', 1.3, 2], ['rings', 0.51, 2], ['cirrus', .75, 1]],
   roguegiant: [['aurora', 3.4, 0], ['lightning', 3, 0], ['stormeye', 2.2, 0], ['rings', 2.0, 0], ['moons', 1.8, 0], ['hexagon', 1.4, 2], ['grandrings', 1.2, 3]],
 };
 
@@ -257,7 +272,7 @@ function pickTraits(rng: Rng, kind: GiantKind, grade: Grade): GiantTrait[] {
   return out;
 }
 
-const SALT: Record<GiantKind, number> = { jovian: 0x10a1, icegiant: 0x1ce6, exoticgiant: 0xe707, hotjupiter: 0x4077, roguegiant: 0x706e };
+const SALT: Record<GiantKind, number> = { jovian: 0x10a1, icegiant: 0x1ce6, exoticgiant: 0xe707, hotjupiter: 0x4077, roguegiant: 0x706e, tempest: 0xd262 };
 
 function logRange(rng: Rng, a: number, b: number): number {
   return Math.exp(rng.range(Math.log(a), Math.log(b)));
@@ -274,6 +289,7 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     icegiant: [ICE, ICE_RARE],
     exoticgiant: [EXOTIC, EXOTIC_RARE],
     hotjupiter: [HOT, HOT],
+    tempest: [TEMPEST, TEMPEST],
     roguegiant: [ROGUE, ROGUE_RARE],
   };
   const [common, special] = pools[kind];
@@ -344,6 +360,10 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     r.radiusKm = Math.round(rng.range(21500, 29000));
     r.massEarths = Math.round(rng.range(11, 24) * 10) / 10;
     r.tempK = Math.round(rng.range(48, 76));
+  } else if (kind === 'tempest') {
+    r.radiusKm = rng.int(43000,97000);
+    r.massEarths = Math.round(logRange(rng,130,1700));
+    r.tempK = rng.int(207,663);
   } else if (exotic) {
     r.radiusKm = Math.round(rng.range(45000, 96000));
     r.massEarths = Math.round(logRange(rng, 120, 2600));
@@ -442,7 +462,51 @@ export function buildGiant(kind: GiantKind, seed: number, grade: Grade): { rende
     orbit += size;
   }
   addStructure(r, kind, seed, pal, has);
+  if (kind === 'tempest') buildThunderheads(r,pal,traits);
   return { render: r, traits };
+}
+
+function buildThunderheads(r: GiantRender, pal: Palette, traits: GiantTrait[]): void {
+  const rng = new Rng(mixSeed(r.seed,0x96ce));
+  r.variant = rng.pick(['maelstrom','couplet','storm_train','sprites'] as const);
+  const pair = r.variant === 'couplet';
+  const line = r.variant === 'storm_train';
+  const sprites = r.variant === 'sprites';
+  r.cells = pair ? 2 : line ? 7 : sprites ? 3 : 1;
+  r.sprites = sprites ? rng.range(.094,.132) : 0;
+  r.lightning = rng.range(.79,1.07);
+  r.lightningColor = pal.festoon;
+  r.glow = pal.festoon;
+  r.terminator = pal.haze;
+  r.hazeAmt = .62;
+  // A thunderhead's crown sits above the equatorial horizon. Give
+  // the double and single eyes unobstructed space above the pole.
+  r.tilt = Math.min(r.tilt, pair ? 13.5 : 19.7);
+  r.wind *= 1.92;
+  r.stretch = line ? 4.47 : rng.range(1.4,2.34);
+  r.turbulence *= line ? .84 : 1.63;
+  r.cloudRelief = sprites ? 1.44 : 1.19;
+  r.warp = pair ? 1.28 : 1.05;
+  r.scale = rng.range(2.13,3.51);
+  r.eqWidth = line ? 12 : 5;
+  r.contrast = .99;
+  r.spin *= .79;
+  r.cirrus *= .47;
+  traits.unshift('cloud_arc',sprites ? 'redsprites' : pair ? 'cyclone_pair' : line ? 'storm_train' : 'stormeye');
+
+  const lon0 = rng.range(0,360);
+  const drift = rng.range(-.009,.009);
+  const lat0 = rng.range(12,21);
+  const storms: GiantStorm[] = [];
+  for (let i = 0; i < r.cells; i++) {
+    const sign = i%2 ? -1 : 1;
+    const lat = line ? 2.1 + sign*4 : pair ? lat0*sign : (i>0 ? rng.range(-29,-5) : lat0*.57);
+    const lon = lon0 + (line ? i*360/r.cells : pair ? (i-.5)*28 : i*117);
+    const size = line ? rng.range(.163,.236) : pair ? rng.range(.263,.334) : sprites ? rng.range(.256,.346) : rng.range(.403,.467);
+    storms.push({ lat, lon, size, aspect: line ? 1.54 : rng.range(1.04,1.22),
+      twist: -sign*rng.range(3.25,4.6), kind: 1, color: pair && i ? pal.festoon : pal.spot, drift });
+  }
+  r.storms = [...storms,...r.storms].slice(0,8);
 }
 
 const SILICATE = ['#efe0c6', '#f4e8d8', '#e6c9a2', '#e9b9a6', '#d9dde0'];
@@ -527,6 +591,11 @@ export function measureGiant(r: GiantRender): BodyFeatures {
   f.rings = r.rings ? Math.min(1, r.rings.opacity * (0.45 + 0.55 * Math.min(1, (r.rings.outer - r.rings.inner) / 1.1))) : 0;
   f.moons = r.moons.length;
   f.exotic = Math.min(1, (kind === 'exoticgiant' ? 0.42 : kind === 'roguegiant' ? 0.48 : kind === 'hotjupiter' ? 0.18 : 0.06) + r.aurora * 0.12 + r.lightning * 0.08 + r.hexagon * 0.15 + r.escape * 0.1);
+  if (kind === 'tempest') {
+    f.gasReserve = .57+.26*massK;
+    f.exotic = .49+.134*r.lightning+.041*r.aurora+.43*(r.sprites ?? 0);
+    f.extra = { storms: r.cells ?? 1 };
+  }
   f.volcanism = kind === 'hotjupiter' || kind === 'roguegiant' ? 0.25 * r.thermal : 0;
   f.luminosity = kind === 'roguegiant' ? Math.round(r.thermal * (r.massEarths / 1000) * 1e-4 * 1e4) / 1e4 : 0;
   return f;

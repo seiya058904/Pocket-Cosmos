@@ -9,9 +9,10 @@
  *  - large museum (24 mixed-family specimens): entry, rapid browse, filter churn, take-out / put-back
  *  - GPU/renderer stats (draw calls, triangles, geometries, textures, programs, JS heap) & long tasks.
  */
+import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { collectRejections, integer, options, run } from './common.mjs';
-import { collectButton, museumButton, newGame, openButton, putBackButton, sellButton, snapshot, state, summarize, takeOutButton, waitAppraisal } from './flow.mjs';
+import { collectButton, museumButton, newGame, openButton, putBackButton, sellButton, state, summarize, takeOutButton, waitAppraisal } from './flow.mjs';
 
 const opts = options();
 
@@ -111,85 +112,43 @@ async function measureWindow(page, label, fn) {
   };
 }
 
-/** Seed a repeatable 24-specimen mixed-family collection using the real Game model + catalog. */
-async function populateLargeMuseum(page, count = 24) {
-  return page.evaluate(async (target) => {
-    const kit = window.__pc.game;
-    const g = kit.game;
-    // Grant enough stardust & exploration experience to unlock all 4 pod tiers cleanly.
-    const raw = JSON.parse(g.exportSave());
-    raw.balance = 500000;
-    raw.discovered = Math.max(raw.discovered ?? 0, 50);
-    raw.pods = [10, 10, 10, 30];
-    // Re-import via store/model? Simpler: drive the real openPod/appraise/collect loop with tier rotation!
-    // Use importSave? Wait: exportSave is signed PCSAVE. Instead open pods via g directly after topping up via real API or importing a valid save.
-    // Let's check what methods g exposes cleanly without corrupting invariants.
-    const tiers = [0, 1, 2, 3];
-    // Wait: we can unlock tiers by opening and selling near pods first? No, 40 openings is fast in JS (~0.5s)!
-    return { balance: g.balance, discovered: g.discovered, collection: g.museum.length, tiers };
-  }, count);
-}
-
-/** Build a deterministic 24-item mixed-family museum using real Game APIs (fast, <2s). */
-async function buildMixedMuseum(page, targetCount = 24) {
-  return page.evaluate(async (want) => {
-    const kit = window.__pc.game;
-    const g = kit.game;
-    // Fast-forward real openings (appraise without UI animations) to unlock tiers and collect diverse families.
-    const wantPerTier = [6, 6, 6, 6];
-    let safety = 0;
-    while (g.discovered < 42 && safety++ < 60) {
-      if (g.pending) g.sell();
-      const tier = g.isUnlocked(3) ? 3 : g.isUnlocked(2) ? 2 : g.isUnlocked(1) ? 1 : 0;
-      if (!g.canOpen(tier)) {
-        // Claim rewards or sell cheapest museum item if needed.
-        if (g.rewards.length) g.claimRewards();
-        else break;
-      }
-      const p = g.openPod(tier);
-      const a = await kit.appraise(p.spec);
-      if (a) g.sell();
-      if (g.rewards.length) g.claimRewards();
-    }
-    // Now collect across tiers 0..3 until we reach want items covering all 5 families.
-    const families = new Set();
-    let idx = 0;
-    while (g.museum.length < want && safety++ < 220) {
-      const tier = idx % 4;
-      idx++;
-      if (!g.canOpen(tier)) {
-        if (g.rewards.length) g.claimRewards();
-        if (!g.canOpen(tier)) {
-          // Earn stardust by selling a tier 2/3 body.
-          const earnTier = g.canOpen(2) ? 2 : g.canOpen(1) ? 1 : 0;
-          if (!g.canOpen(earnTier)) break;
-          const p = g.openPod(earnTier);
-          await kit.appraise(p.spec);
-          g.sell();
-          continue;
-        }
-      }
-      const p = g.openPod(tier);
-      await kit.appraise(p.spec);
-      g.collect();
-      families.add(p.spec.family);
-      if (g.rewards.length) g.claimRewards();
-    }
-    return { count: g.museum.length, families: [...families], balance: g.balance, discovered: g.discovered };
-  }, targetCount);
+async function buildMixedMuseum(page) {
+  // These 24 types exist in both V4 and V5. Alternate families so fast
+  // navigation tests the expensive path (switching sets of materials).
+  await import('../register-ts.mjs');
+  const { museumFixture } = await import('./museum-fixture.mjs');
+  const types = [
+    'verdant','jovian','yellowdwarf','dyson','shattered','ocean',
+    'icegiant','bluegiant','ringworld','protodisc','barren','hotjupiter',
+    'whitedwarf','alderson','blackhole','xeno','exoticgiant','pulsar',
+    'glacier','roguegiant','nebula','crystal','binary','lava',
+  ];
+  const backup = await museumFixture(types);
+  assert.equal(await page.evaluate(text => window.__pc.game.importSave(text), backup), 'ok');
+  await page.reload();
+  await state(page, 'observatory');
+  await page.locator('#loader').waitFor({ state: 'detached' });
+  const items = await page.evaluate(() => window.__pc.game.game.museum.map(({ spec }) => [spec.archetype, spec.family]));
+  assert.deepEqual(items.map(([id]) => id), types);
+  await installProbes(page);
+  return { count: items.length, families: [...new Set(items.map(([, family]) => family))] };
 }
 
 await run('perf-suite', opts, async ({ browser, url, report }) => {
   const seed = integer(opts.seed, 7, 'seed', 0);
   const rows = [];
 
+  const profiles = (opts.profiles ?? 'desktop,touch').split(',');
+  if (profiles.some(name => !['desktop','touch'].includes(name))) throw new Error('Unknown QA profile');
+  report.result = { rows };
+
   // --- 1. Desktop 1440x900 high quality ---
-  {
+  if (profiles.includes('desktop')) {
     const { page, context, renderer } = await newGame(browser, url, report, {
       viewport: { width: 1440, height: 900 }, seed, quick: false, quality: 'high',
     });
     await installProbes(page);
-    report.result = { desktopRenderer: renderer, rows };
+    report.result.desktopRenderer = renderer;
     try {
       // 1a. Observatory idle (2s)
       await delay(600);
@@ -198,7 +157,6 @@ await run('perf-suite', opts, async ({ browser, url, report }) => {
       // 1b. Rapid pod switching (12 switches) + input-to-paint latency
       const podLatency = [];
       rows.push(await measureWindow(page, 'desktop-rapid-pod-switch', async () => {
-        const nextBtn = page.getByRole('button', { name: '下一个探索舱', exact: true });
         for (let i = 0; i < 12; i++) {
           const lat = await page.evaluate(() => new Promise((res) => {
             const btn = document.querySelector('button[aria-label="下一个探索舱"]');
@@ -241,10 +199,14 @@ await run('perf-suite', opts, async ({ browser, url, report }) => {
       }));
 
       // 1e. Quality switching on hero (high -> medium -> low -> high, waiting for each tier to fully apply)
+      const qualityMs = report.result.qualityMs = {};
       rows.push(await measureWindow(page, 'desktop-quality-switch-hero', async () => {
         for (const q of ['medium', 'low', 'high']) {
+          const start = Date.now();
           await page.evaluate((lvl) => window.__pc.stage.setQuality(lvl), q);
-          await page.waitForFunction((lvl) => window.__pc.stage.quality.level === lvl, q, { timeout: 3000 });
+          // Record compilation latency even on drivers where the first switch exceeds 3 s.
+          await page.waitForFunction((lvl) => window.__pc.stage.quality.level === lvl, q, { timeout: 25_000 });
+          qualityMs[q] = Date.now() - start;
           await delay(250);
         }
       }));
@@ -273,11 +235,7 @@ await run('perf-suite', opts, async ({ browser, url, report }) => {
       }));
 
       // 1h. Populate 24-specimen mixed-family museum and test museum entry, rapid browse, filter churn, take-out/put-back
-      const populated = await buildMixedMuseum(page, 24);
-      report.result.largeMuseum = populated;
-      await page.evaluate(() => {
-        window.__pc.ui.setMuseumCount(window.__pc.game.collection().length);
-      });
+      report.result.largeMuseum = await buildMixedMuseum(page);
       // Enter museum
       rows.push(await measureWindow(page, 'desktop-museum24-enter', async () => {
         await museumButton(page).click();
@@ -321,7 +279,7 @@ await run('perf-suite', opts, async ({ browser, url, report }) => {
   }
 
   // --- 2. Mobile emulation (390x844 DPR 2, medium quality) ---
-  {
+  if (profiles.includes('touch')) {
     const { page, context, renderer } = await newGame(browser, url, report, {
       viewport: { width: 390, height: 844 }, touch: true, seed, quick: true, quality: 'medium',
     });

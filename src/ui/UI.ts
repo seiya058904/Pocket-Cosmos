@@ -1,7 +1,11 @@
+import { formatKm } from '../cosmos/appraisal';
 import type { ExploreTelemetry } from '../explore/types';
 import type { SaveStatus } from '../save/store';
 import { cssEase, DUR, motion } from '../stage/Timeline';
 import { h, icon, ICONS } from './dom';
+import { museumIndex } from './museumIndex';
+import type { MuseumItem } from '../stage/Museum';
+import type { CollectionEntry } from '../stage/kits';
 import { animateIn, exitMs, reducedMotion } from './motion';
 import { countUp, createSeal, Dial, formatNumber, GRADE_NAMES, stardustAmount } from './widgets';
 
@@ -70,6 +74,12 @@ const EMBLEM: Record<string, [string, string]> = {
   shattered: ['#ff9a4a', '#3a2a2a'],
   nebula: ['#ff8ac0', '#2ab0c0'],
   protodisc: ['#ffbc72', '#4a2038'],
+  skyisles: ['#9ce4ca', '#644477'],
+  tempest: ['#f7cc84', '#32205a'],
+  magnetar: ['#73e3ff', '#8b1c86'],
+  cylinder: ['#f5ddb0', '#187088'],
+  comet: ['#a8ffec', '#405de3'],
+  galaxy: ['#fee69b', '#6336a8'],
 };
 
 export interface CodexPageView {
@@ -118,6 +128,7 @@ export interface UIHandlers {
   onMuseum(focusId?: string | null): void;
   onCodex(): void;
   onBack(): void;
+  onFindExhibit(): void;
   onMuseumStep(dir: -1 | 1): void;
   onMuseumTakeOut(): void;
   onMuseumExplore(): void;
@@ -125,7 +136,9 @@ export interface UIHandlers {
   onExploreExit(): void;
   onExploreToggleView(): void;
   onExploreToggleLight(): void;
+  onExploreToggleGuide(): void;
   onTogglePureView(): void;
+  onTour(): void;
   onPhoto(): void;
   onMuseumSell(): void;
   onMuseumPutBack(): void;
@@ -219,10 +232,15 @@ export class UI {
   private readonly museumBar: HTMLElement;
   private readonly museumStats: HTMLElement;
   private readonly museumFocus: HTMLElement;
+  private readonly findExhibit: HTMLButtonElement;
   private museumFilter = 'all';
   private readonly filterBtns = new Map<string, HTMLButtonElement>();
   private readonly plaquesLayer: HTMLElement;
-  private plaques = new Map<string, HTMLElement>();
+  private readonly caption = h('div', { class: 'specimen-title' });
+  private captionId?: string;
+  private readonly plaques = new Map<string, HTMLElement>();
+  private readonly placed = new Set<string>();
+  private exhibitCount = 0;
   private readonly museumActions: HTMLElement;
   private readonly museumExploreBtn: HTMLButtonElement;
   private readonly museumEmpty: HTMLElement;
@@ -243,6 +261,7 @@ export class UI {
   private readonly exploreHeading = h('span', { class: 'num course' });
   private readonly exploreSpeedFill: HTMLElement;
   private readonly exploreViewBtn: HTMLButtonElement;
+  private readonly exploreGuideBtn: HTMLButtonElement;
   private readonly exploreLightBtn: HTMLButtonElement;
   private readonly pureRestoreBtn: HTMLButtonElement;
   private readonly shutterEl: HTMLElement;
@@ -310,15 +329,18 @@ export class UI {
       this.filterBtns.set(key, b);
       filters.append(b);
     }
+    this.findExhibit = h('button', { class: 'text-btn interactive find-exhibit', 'aria-label': '查找藏品',
+      title: '查找藏品 (/)', 'aria-keyshortcuts': '/', onclick: () => handlers.onFindExhibit() }, icon(ICONS.search), h('span', { text: '查找' }));
     this.museumBar = h(
       'header',
       { class: 'museum-bar region slide-up' },
       h('button', { class: 'text-btn back-link interactive', 'aria-label': '返回观星台', onclick: () => handlers.onBack() }, icon(ICONS.back), h('span', { text: '观星台' })),
       h('span', { class: 'title', text: '收藏馆' }),
       this.museumStats,
+      this.findExhibit,
       filters,
     );
-    this.plaquesLayer = h('div', { class: 'plaques', 'aria-hidden': 'true' });
+    this.plaquesLayer = h('div', { class: 'plaques', 'aria-hidden': 'true' }, this.caption);
     this.museumExploreBtn = h(
       'button',
       { class: 'btn explore-btn interactive', onclick: () => handlers.onMuseumExplore() },
@@ -360,6 +382,12 @@ export class UI {
       { class: 'text-btn explore-tool interactive', title: '切换视角 (V)', onclick: () => handlers.onExploreToggleView() },
       icon(ICONS.view, 'btn-ico'),
       h('span', { text: '追尾' }),
+    );
+    this.exploreGuideBtn = h(
+      'button',
+      { class: 'text-btn explore-guide interactive', title: '自动飞往地标，转向即可接管 (G)', 'aria-pressed':'false',
+        hidden:true, onclick: () => handlers.onExploreToggleGuide() },
+      icon(ICONS.guide, 'btn-ico'), h('span',{text:'地标导览'}),
     );
     this.exploreLightBtn = h(
       'button',
@@ -406,7 +434,7 @@ export class UI {
         h('span', { class: 'tele-sep' }),
         h('span', { class: 'tele-item' }, h('span', { class: 'muted', text: '航速' }), h('span', { class: 'explore-speed' }, this.exploreSpeedFill)),
       ),
-      this.exploreLandmark,
+      h('div', { class: 'explore-nav' }, this.exploreLandmark, this.exploreGuideBtn),
     );
     this.exploreHud = h('div', { class: 'explore-hud region' }, exploreTop, this.flightHelp, exploreBottom);
     this.pureRestoreBtn = h(
@@ -566,7 +594,7 @@ export class UI {
   }
 
   updateExploreHud(t: ExploreTelemetry): void {
-    const altLabel = t.kind === 'orbital' ? '轨距' : '高度';
+    const altLabel = t.kind === 'orbital' ? '距心' : '高度';
     if (this.exploreAltLabel.textContent !== altLabel) this.exploreAltLabel.textContent = altLabel;
     const course = String(t.heading).padStart(3, '0') + '°';
     if (this.exploreHeading.textContent !== course) this.exploreHeading.textContent = course;
@@ -577,11 +605,18 @@ export class UI {
         ? `${(km / 1.496e8).toFixed(2)} AU`
         : km >= 1e4
           ? `${(km / 1e4).toFixed(1)} 万 km`
-          : `${formatNumber(km)} km`;
+          : km < 1 ? `${Math.round(km*1000)} m`
+            : km < 100 ? `${km.toFixed(1)} km` : `${formatNumber(Math.round(km))} km`;
     if (this.exploreAlt.textContent !== altText) this.exploreAlt.textContent = altText;
     this.exploreSpeedFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, t.speedNorm)).toFixed(3)})`;
     this.exploreSpeedFill.classList.toggle('is-boost', t.boost > 0.25);
-    const lm = t.nearestLandmark ?? (t.overLava ? '熔岩海面' : t.overWater ? '海域上空' : '');
+    this.exploreGuideBtn.hidden = t.guideTarget === undefined;
+    const guiding = !!t.guideTarget;
+    if (this.exploreGuideBtn.getAttribute('aria-pressed') !== String(guiding)) {
+      this.exploreGuideBtn.setAttribute('aria-pressed',String(guiding));
+      this.exploreGuideBtn.querySelector('span')!.textContent = guiding ? '结束导览' : '地标导览';
+    }
+    const lm = t.guideTarget ? '前往 ' + t.guideTarget : t.nearestLandmark ?? (t.overLava ? '熔岩海面' : t.overWater ? '海域上空' : '');
     if (this.exploreLandmark.textContent !== lm) {
       this.exploreLandmark.textContent = lm;
       this.exploreLandmark.classList.toggle('is-empty', !lm);
@@ -604,8 +639,8 @@ export class UI {
   /** Actions or the empty state, depending on what the ring holds. */
   private syncMuseumChrome(): void {
     const inMuseum = this.mode === 'museum';
-    this.setShown(this.museumActions, inMuseum && this.plaques.size > 0);
-    const empty = inMuseum && this.plaques.size === 0;
+    this.setShown(this.museumActions, inMuseum && this.exhibitCount > 0);
+    const empty = inMuseum && this.exhibitCount === 0;
     this.setShown(this.museumEmpty, empty);
     if (!empty) return;
     const filtered = this.museumFilter !== 'all';
@@ -830,7 +865,7 @@ export class UI {
     const facts = h(
       'dl',
       { class: 'facts' },
-      h('div', { class: 'fact reveal-item' }, h('dt', { text: '规模' }), h('dd', {}, h('span', { text: `${v.scaleClass}　` }), h('span', { class: 'num', text: `${formatNumber(v.radiusKm)} km` }))),
+      h('div', { class: 'fact reveal-item' }, h('dt', { text: '规模' }), h('dd', {}, h('span', { text: `${v.scaleClass}　` }), h('span', { class: 'num', text: formatKm(v.radiusKm) }))),
       h('div', { class: 'fact reveal-item' }, h('dt', { text: '文明' }), h('dd', {}, civScale, h('span', { text: v.civName }), v.civStage > 0 ? h('span', { class: 'num muted', text: `　K ${v.kIndex.toFixed(1)}` }) : null)),
       v.resources.length ? h('div', { class: 'fact reveal-item' }, h('dt', { text: '矿藏' }), h('dd', { text: v.resources.join('、') })) : null,
       v.traits.length
@@ -845,6 +880,7 @@ export class UI {
         'button', { class: 'btn explore-cta interactive', onclick: () => this.handlers.onExplore() },
         icon(ICONS.explore), h('span', { text: opts.exploreLabel }),
       ) : null,
+      h('button', { class: 'icon-btn tour interactive', onclick: () => this.handlers.onTour() }),
       h('button', { class: 'icon-btn interactive', 'aria-label': '留影', title: '留影 (P)', onclick: () => this.handlers.onPhoto() }, icon(ICONS.camera)),
       h('button', { class: 'icon-btn interactive', 'aria-label': '纯净观赏', title: '纯净观赏 (H)', onclick: () => this.handlers.onTogglePureView() }, icon(ICONS.eye)),
     );
@@ -860,6 +896,7 @@ export class UI {
     );
     const details = h('div', { class: 'details interactive', tabindex: '0', 'aria-label': '天体档案' }, head, dials, facts);
     this.exhibit.replaceChildren(details, tools, actions);
+    this.setTourPlaying(false);
     if (scroll) details.scrollTop = scroll;
     const items = [...this.label.querySelectorAll<HTMLElement>('.reveal-item')];
     head.classList.add('reveal-item');
@@ -950,6 +987,18 @@ export class UI {
     this.clearPins();
   }
 
+  setTourPlaying(playing: boolean): void {
+    const button = this.exhibit.querySelector<HTMLButtonElement>('button.tour');
+    if (!button) return;
+    const still = reducedMotion();
+    const label = still ? '切换视角' : '自动运镜';
+    button.setAttribute('aria-label', label);
+    if (still) button.removeAttribute('aria-pressed');
+    else button.setAttribute('aria-pressed', String(playing));
+    button.title = (playing && !still ? '停止运镜' : label) + ' (C)';
+    button.replaceChildren(icon(still ? ICONS.orbit : playing ? ICONS.pauseTour : ICONS.tour));
+  }
+
   /** Lock the label's buttons while a sequence runs. */
   setLabelBusy(busy: boolean): void {
     if (!busy && this.labelParts) {
@@ -1016,7 +1065,17 @@ export class UI {
 
   // ---------------------------------------------------------------- museum
 
+  showMuseumIndex(items: CollectionEntry[], current: string | undefined, choose: (id: string) => void): void {
+    const index = museumIndex(items, current, (id) => {
+      close();
+      choose(id);
+    }, () => close());
+    const close = this.openModal(index.sheet, index.panel);
+    index.query.focus({ preventScroll: true });
+  }
+
   setMuseumStats(count: number, total: number): void {
+    this.findExhibit.hidden = count < 1;
     this.museumStats.replaceChildren(h('span', { text: '共' }), h('span', { class: 'num', text: String(count) }), h('span', { text: '件　馆藏' }), h('span', { class: 'num', text: `✦ ${formatNumber(total)}` }));
     this.setMuseumCount(count);
   }
@@ -1028,43 +1087,55 @@ export class UI {
     this.syncMuseumChrome();
   }
 
-  setMuseumFocus(item: Pick<PlaqueView, 'id' | 'name'> | null, index: number): void {
-    this.museumFocus.textContent = index >= 0 ? `${index + 1} / ${this.plaques.size}` : '';
-    this.museumFocus.setAttribute('aria-label', item ? `${item.name}，第 ${index + 1} 件，共 ${this.plaques.size} 件` : '暂无藏品');
+  setMuseumFocus(item: MuseumItem | null, index: number): void {
+    this.captionId = item?.id;
+    if (item) {
+      this.caption.style.setProperty('--accent', `var(--g${item.grade})`);
+      this.caption.replaceChildren(
+        h('div', { class: 'body-name', text: item.name }),
+        h('div', { class: 'specimen-line' }, h('span', { text: GRADE_NAMES[item.grade] }),
+          item.kind !== item.name ? h('span', { text: item.kind }) : null, h('span', { class: 'num', text: '✦ ' + formatNumber(item.value) })),
+      );
+      animateIn(this.caption, { opacity: 0, translate: '0 5px' }, 'base');
+    } else this.caption.replaceChildren();
+    this.museumFocus.textContent = index >= 0 ? `${index + 1} / ${this.exhibitCount}` : '';
+    this.museumFocus.setAttribute('aria-label', item ? `${item.name}，第 ${index + 1} 件，共 ${this.exhibitCount} 件` : '暂无藏品');
     const [left, right] = this.museumActions.querySelectorAll<HTMLButtonElement>('.icon-btn');
     left.disabled = index <= 0;
-    right.disabled = index >= this.plaques.size - 1;
+    right.disabled = index >= this.exhibitCount - 1;
   }
 
-  /**
-   * The plaques under the ring. Plaques that stay are kept as they are; new ones fade in and
-   * removed ones fade out, so a filter change never pops.
-   */
-  setPlaques(items: PlaqueView[]): void {
-    const keep = new Set(items.map((it) => it.id));
-    for (const [id, el] of this.plaques) {
-      if (keep.has(id)) continue;
-      this.plaques.delete(id);
-      el.classList.add('out');
-      window.setTimeout(() => el.remove(), exitMs('base'));
-    }
-    for (const it of items) {
-      if (this.plaques.has(it.id)) continue;
-      const chip = createSeal(it.grade);
-      chip.classList.add('grade-chip', 'stamped');
-      const card = h('div', { class: 'plaque-card' }, h('span', { class: 'name', text: it.name }), h('span', { class: 'meta' }, chip as unknown as HTMLElement, h('span', { class: 'num', text: it.code })));
-      const el = h('div', { class: 'plaque', style: 'opacity:0' }, card);
-      this.plaquesLayer.append(el);
-      this.plaques.set(it.id, el);
-    }
+  /** The collection size is independent of the live arc of cases. */
+  setPlaques(count: number): void {
+    this.exhibitCount = count;
     this.syncMuseumChrome();
   }
 
-  placePlaque(id: string, x: number, y: number, scale: number, opacity: number): void {
-    const el = this.plaques.get(id);
-    if (!el) return;
+  placePlaque(it: PlaqueView, x: number, y: number, scale: number, opacity: number): void {
+    if (opacity <= 0) return;
+    this.placed.add(it.id);
+    let el = this.plaques.get(it.id);
+    if (!el) {
+      const chip = createSeal(it.grade);
+      chip.classList.add('grade-chip', 'stamped');
+      const card = h('div', { class: 'plaque-card' }, h('span', { class: 'name', text: it.name }), h('span', { class: 'meta' }, chip as unknown as HTMLElement, h('span', { class: 'num', text: it.code })));
+      el = h('div', { class: 'plaque' }, card);
+      this.plaquesLayer.append(el);
+      this.plaques.set(it.id, el);
+    }
+    el.classList.toggle('selected', this.captionId === it.id);
     el.style.opacity = opacity.toFixed(3);
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translateX(-50%) scale(${scale.toFixed(3)})`;
+  }
+
+  /** Also retire labels left behind by a jump that skipped their fade. */
+  finishPlaques(): void {
+    for (const [id, el] of this.plaques) {
+      if (this.placed.has(id)) continue;
+      el.remove();
+      this.plaques.delete(id);
+    }
+    this.placed.clear();
   }
 
   // ---------------------------------------------------------------- feedback
@@ -1115,7 +1186,6 @@ export class UI {
   }
 
   private positionHint(): void {
-    if (this.mode === 'observatory') this.root.style.setProperty('--hint-bottom', `${Math.round(this.observatoryInset() + 10)}px`);
     if (this.mode === 'appraisal' || this.mode === 'inspect') {
       this.hintBounds = this.hint.getBoundingClientRect();
     } else {
@@ -1139,6 +1209,7 @@ export class UI {
     }
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         close();

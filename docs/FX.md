@@ -1,5 +1,7 @@
 # Pocket Cosmos — Effects (`src/fx/`)
 
+In V5, `Astrolabe.ts` adds the moving instrument around the pod. `GlassOrb.ts` batches the brass base and inlay. The track and window of active cases live in `stage/Museum.ts`. See [V5](V5.md) for the current timing study.
+
 Three signature effect objects plus helpers. Every visual is a **pure function of its parameters**
 (and of an explicit clock), so sequences can scrub them forwards and backwards.
 

@@ -5,6 +5,8 @@ import { effectiveHeightScale, sanitizeParams, shapeParamsOf, type PlanetParams 
 import { formationPhase, PlanetView } from '../../render/PlanetView';
 import { qualitySettings, type QualityLevel } from '../../render/quality';
 import type { AnchorTopic, AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../BodyView';
+import type { SkyChart } from './skyChart';
+import { SkyIsles } from './SkyIsles';
 import { terrainService } from './TerrainService';
 
 export interface TerrestrialOptions {
@@ -21,6 +23,7 @@ export interface TerrestrialOptions {
   traits?: readonly string[];
   heightFieldSize?: HeightFieldSize;
   flight?: boolean;
+  sky?: SkyChart;
 }
 
 /** The stage's renderer, once a hero has drawn (lets museum views warm up their shaders too). */
@@ -44,6 +47,7 @@ interface AnchorDef {
 export class TerrestrialView implements BodyView {
   readonly family = 'terrestrial' as const;
   readonly planet: PlanetView;
+  readonly sky?: SkyIsles;
   readonly root: THREE.Object3D;
   readonly ready: Promise<void>;
   readonly params: PlanetParams;
@@ -83,14 +87,17 @@ export class TerrestrialView implements BodyView {
     if (opts.shadows === false) defines.SUN_SHADOWS = 0;
     this.planet = new PlanetView(defines);
     this.root = this.planet.root;
+    this.planet.planSurface(this.params.lowPoly, !!opts.heightFieldSize && !this.params.lowPoly);
     this.planet.applyParams(this.params);
-    this.ready = this.build(quality.maxFrequency, opts.maxProps ?? quality.maxProps, opts.priority ?? 0, opts.frequency, opts.heightFieldSize, opts.flight);
+    const terrain = this.build(quality.maxFrequency, opts.maxProps ?? quality.maxProps, opts.priority ?? 0, opts.frequency, opts.heightFieldSize, opts.flight);
+    if (opts.sky) this.sky = new SkyIsles(opts.sky,this.params,this.planet,!!opts.flight,opts.quality);
+    this.ready = this.sky ? Promise.all([terrain,this.sky.ready]).then(()=>{}) : terrain;
   }
 
   get extent(): number {
     const p = this.params;
     const rings = p.rings > 0.001 ? p.ringOuter : 0;
-    return Math.max(this.planet.atmosphereRadius, 1 + p.cloudAltitude + 0.05, rings, this.planet.orbitalRingRadius + 0.08);
+    return Math.max(this.sky?.radius ?? 0, this.planet.atmosphereRadius, 1 + p.cloudAltitude + 0.05, rings, this.planet.orbitalRingRadius + 0.08);
   }
 
   private async build(maxFrequency: number, maxProps: number, priority: number, frequency?: number, heightFieldSize?: HeightFieldSize, flight?: boolean): Promise<void> {
@@ -105,9 +112,13 @@ export class TerrestrialView implements BodyView {
     });
     if (this.disposed || !res.terrain) return;
     this.planet.setTerrain(res.terrain, effectiveHeightScale(shape), shape.lowPoly);
-    if (res.moons) this.planet.setMoons(res.moons, shape.lowPoly);
-    if (res.props) this.planet.setProps(res.props);
+    if (res.moons) this.planet.setMoons(res.moons);
+    if (res.props) this.planet.setProps(res.props, flight);
     this.landmarks = res.landmarks ?? {};
+    if (this.sky) {
+      const i = this.sky.chart.islands[0];
+      this.landmarks.sky = { dir: [...i.dir], radius: i.base+.02*i.radius, weight: i.radius };
+    }
     this.buildAnchors();
     this.built = true;
   }
@@ -146,6 +157,7 @@ export class TerrestrialView implements BodyView {
   setReveal(t: number): void {
     this.reveal = THREE.MathUtils.clamp(t, 0, 1);
     this.planet.setReveal(this.reveal);
+    this.sky?.setReveal(this.reveal);
   }
 
   /** Keep moons inside a glass orb of this radius (body units); null = free orbits. */
@@ -163,10 +175,13 @@ export class TerrestrialView implements BodyView {
 
   setQuality(level: QualityLevel): void {
     this.planet.setQuality(qualitySettings(level).defines);
+    this.sky?.setQuality(level);
+    this.sky?.bindShadow();
   }
 
   qualityProbeObjects(level: QualityLevel): { objects: THREE.Object3D[]; dispose(): void } | null {
-    return this.planet.createQualityProbe(qualitySettings(level).defines);
+    const next = qualitySettings(level).defines;
+    return this.planet.createQualityProbe(next, this.sky?.shadowProbes(next.SUN_SHADOWS > 0));
   }
 
   setFlightCloudFade(distance: number): void {
@@ -176,11 +191,12 @@ export class TerrestrialView implements BodyView {
   update(time: number, dt: number, camera: THREE.PerspectiveCamera): void {
     this.camera = camera;
     if (sharedRenderer) this.warmUp(sharedRenderer);
-    this.planet.update(time, dt);
     // More cloud/terrain octaves when the camera is close (continuous, so detail fades in).
     this.root.getWorldPosition(this.tmp);
     const dist = camera.position.distanceTo(this.tmp) / Math.max(this.scale, 1e-4);
     this.planet.uniforms.uDetailBoost.value = THREE.MathUtils.clamp((3.9 - dist) / 0.9, 0, 2);
+    this.planet.update(time, dt, dist);
+    this.sky?.update(dist);
     // Dissolve nearby clouds smoothly during low-orbit inspection or surface flight so they never block the lens.
     const cloudR = this.planet.uniforms.uCloudRadius.value;
     const autoFade = dist < cloudR + 0.42 ? THREE.MathUtils.clamp((cloudR + 0.42 - dist) / 0.42, 0, 1) * 0.16 : 0;
@@ -191,6 +207,7 @@ export class TerrestrialView implements BodyView {
     sharedRenderer = renderer;
     // Draw the shadow map once even while hidden, so the shadow-sampling programs exist early.
     if (this.root.visible || this.compiled === 'no') this.planet.renderShadows(renderer, scene);
+    this.sky?.bindShadow();
     this.warmUp(renderer);
   }
 
@@ -248,6 +265,26 @@ export class TerrestrialView implements BodyView {
     return this.anchorList;
   }
 
+  tourFocus(secondsAhead: number): THREE.Vector3 | undefined {
+    if (!this.sky) return;
+    const pv = this.planet;
+    const axis = new THREE.Vector3(0, 1, 0);
+    const sun = pv.uniforms.uSunDir.value;
+    const best = new THREE.Vector3();
+    let score = -Infinity;
+    for (const site of this.sky.chart.islands) {
+      const v = this.tmp.fromArray(site.dir)
+        .applyAxisAngle(axis, secondsAhead * this.params.spinSpeed * .35)
+        .transformDirection(pv.spin.matrixWorld);
+      const weight = v.dot(sun) + 5.8 * site.radius + (site.streams > 0 ? .14 : 0);
+      if (weight > score) {
+        score = weight;
+        best.copy(v);
+      }
+    }
+    return best;
+  }
+
   private buildAnchors(): void {
     const L = this.landmarks;
     const p = this.params;
@@ -276,6 +313,18 @@ export class TerrestrialView implements BodyView {
     }
     for (const id of this.traits) {
       switch (id) {
+        case 'skyfalls':
+        case 'cloud_pines':
+        case 'blossom_rain':
+        case 'prism_roots':
+        case 'sky_temples': {
+          const site = this.sky?.chart.islands[id==='skyfalls' ? 0 : 1] ?? this.sky?.chart.islands[0];
+          if (site) {
+            const r = id==='prism_roots' ? site.base-site.depth*.86 : site.base+site.radius*(id==='skyfalls'? 0 : .44);
+            at('trait',{dir:site.dir,radius:r,weight:site.radius},0,id);
+          }
+          break;
+        }
         case 'rings': {
           const r = (p.ringInner + p.ringOuter) / 2;
           defs.push({ anchor: { topic: 'trait', position: [0, 0, 0], trait: id }, frame: 'tilt', local: new THREE.Vector3(r * 0.7071, 0, r * 0.7071) });
@@ -322,6 +371,7 @@ export class TerrestrialView implements BodyView {
     this.disposed = true;
     this.token.cancelled = true;
     this.root.removeFromParent();
+    this.sky?.dispose();
     this.planet.dispose();
   }
 }

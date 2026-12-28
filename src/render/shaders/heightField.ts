@@ -11,7 +11,7 @@ vec2 sampleHeightField(vec3 dir) {
   if (a.x >= max(a.y, a.z)) lookup.x = dir.x;
   else if (a.y >= a.z) lookup.y = dir.y;
   else lookup.z = dir.z;
-  return textureCube(uHeightField, lookup).rg;
+  return textureLod(uHeightField, lookup, 0.).rg;
 }
 #endif
 `;

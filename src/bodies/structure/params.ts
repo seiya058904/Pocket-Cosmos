@@ -16,7 +16,7 @@ export type DysonVariant = 'swarm' | 'lattice' | 'shell';
 export type RingBiome = 'garden' | 'arid' | 'archipelago' | 'alien';
 export type AldersonVariant = 'astrolabe' | 'tiered' | 'prism_disc';
 
-export const STRUCTURE_TRAIT_IDS = ['construction', 'docks', 'engine', 'beam', 'sails', 'starlift', 'shadowsq', 'biosphere', 'cities'] as const;
+export const STRUCTURE_TRAIT_IDS = ['construction', 'docks', 'engine', 'beam', 'sails', 'starlift', 'shadowsq', 'biosphere', 'cities', 'axial_rail', 'counterspin', 'sun_wings'] as const;
 export type StructureTrait = (typeof STRUCTURE_TRAIT_IDS)[number];
 
 /** Metal/glass colours of a structure (hex strings, linear-ish art colours). */
@@ -217,7 +217,32 @@ export interface AldersonRender {
   surfaceK: number;
 }
 
-export type StructureRender = DysonRender | RingworldRender | AldersonRender;
+export interface CylinderRender {
+  kind: 'cylinder';
+  variant: 'garden' | 'twins' | 'heliostat';
+  seed: number;
+  palette: StructurePalette;
+  radius: number;
+  half: number;
+  offset: number;
+  sectors: number;
+  aperture: number;
+  ribs: number;
+  spin: number;
+  phase: number;
+  roll: number;
+  yaw: number;
+  wing: number;
+  cities: number;
+  life: number;
+  rivers: number;
+  noiseOff: [number,number,number];
+  radiusKm: number;
+  massKg: number;
+  surfaceK: number;
+}
+
+export type StructureRender = DysonRender | RingworldRender | AldersonRender | CylinderRender;
 
 const AU_KM = 1.496e8;
 
@@ -589,8 +614,39 @@ export function buildAlderson(seed: number, grade: Grade): { render: AldersonRen
 
 // --- Shared ----------------------------------------------------------------------------------------
 
+/** A rotating colony illuminated from outside, without a captive star. */
+export function buildCylinder(seed: number, grade: Grade): { render: CylinderRender; traits: StructureTrait[] } {
+  const rng = new Rng(mixSeed(seed, 0xc711));
+  const variant = rng.pick(['garden','twins','heliostat'] as const);
+  const twins = variant === 'twins';
+  const wing = variant === 'heliostat' ? rng.range(.31,.49) : 0;
+  const radius = twins ? .267 : rng.range(.391,.461);
+  const half = rng.range(.74,.886);
+  const radiusKm = rng.int(18,75);
+  const sectors = variant === 'garden' ? 3 : twins ? 3 : 5;
+  const life = variant === 'garden' ? 1 : rng.range(.55,.86);
+  const cities = rng.chance(grade >= 3 ? .63 : .37) ? rng.range(.72,.96) : rng.range(.23,.54);
+  const traits: StructureTrait[] = ['axial_rail'];
+  if (twins) traits.push('counterspin');
+  if (wing) traits.push('sun_wings');
+  if (life > .83) traits.push('biosphere');
+  if (cities > .68) traits.push('cities');
+  const r: CylinderRender = {
+    kind: 'cylinder', variant, seed: seed >>> 0, palette: { ...rng.pick(PALETTES) },
+    radius, half, offset: twins ? .368 : 0, sectors,
+    aperture: rng.range(.42,.51), ribs: rng.int(5,8),
+    spin: rng.range(.093,.184), phase: rng.range(0,Math.PI*2),
+    roll: rng.range(-1.39,-1.03), yaw: rng.range(-.642,-.334), wing,
+    cities, life, rivers: rng.range(.15,.29), noiseOff: [rng.next(),rng.next(),rng.next()],
+    radiusKm, massKg: Math.round(4*Math.PI*(radiusKm*1000)**2*half/radius * rng.range(2.8e4,6.1e4) * (twins ? 2 : 1)),
+    surfaceK: rng.int(284,302),
+  };
+  return { render: r, traits };
+}
+
 /** Body units that frame the whole structure (beams and plumes may reach beyond, faded). */
 export function structureExtent(r: StructureRender): number {
+  if (r.kind === 'cylinder') return Math.hypot(r.half+.18,r.radius+r.offset+r.wing*.48);
   if (r.kind === 'ringworld' || r.kind === 'alderson') return r.radius + (r.docks.length ? 0.17 : 0.08);
   let e = r.variant === 'swarm' ? Math.max(...r.rings.map((x) => x.radius), 1) + 0.06 : r.radius + 0.06;
   if (r.docks.length) e = Math.max(e, 1.24 + r.docks[0].size);
@@ -611,6 +667,24 @@ export function structureCount(r: DysonRender): number {
 
 export function measureStructure(r: StructureRender): BodyFeatures {
   const f = emptyFeatures();
+  if (r.kind === 'cylinder') {
+    const n = r.offset ? 2 : 1;
+    f.radiusKm = r.radiusKm;
+    f.massEarths = r.massKg/5.9722e24;
+    f.temperatureK = r.surfaceK;
+    f.artifice = 1;
+    f.atmosphere = .72;
+    f.landFraction = 1-r.rivers;
+    f.oceanFraction = r.rivers;
+    f.vegetation = (1-r.rivers)*r.life;
+    f.biodiversity = r.life*.81;
+    f.habitability = .79+.21*r.life;
+    f.settlements = Math.round(r.cities * n * r.sectors * r.ribs * 2);
+    f.exotic = r.wing ? .62 : r.offset ? .56 : .41;
+    f.luminosity = r.wing ? .006 : .002;
+    f.extra = { massKg: r.massKg, structures: n*r.sectors*(r.ribs+2), chambers: n };
+    return f;
+  }
   const s = r.star;
   f.radiusKm = r.radiusKm;
   f.massEarths = r.massEarths + s.massEarths;

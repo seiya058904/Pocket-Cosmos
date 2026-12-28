@@ -179,8 +179,18 @@ void main() {
   // A small, crisp point: bright enough to sparkle, never enough to bloom over the body.
   vec3 spec = uKeyColor * (pow(NdH, 4000.0) * 1.5 + pow(NdH, 600.0) * 0.05);
 
+  // Broad, split softbox reflections fade over the curved outer glass.
+  // Keep small highlights away from the body so moons remain legible.
+  vec3 Nv = normalize((viewMatrix * vec4(N, 0.0)).xyz);
+  float phi = atan(Nv.y, Nv.x + 1.e-6);
+  float ribbon = exp(-pow(abs((rim - .446) * 15.), 2.)) + .57*exp(-pow(abs((rim - .565) * 39.), 2.));
+  float box = smoothstep(.43,.89,sin(phi*2. - 2.91)) * (.18 + .82*smoothstep(-.54,.53,Nv.y));
+  if (front) {
+    spec *= .027 + .973 * smoothstep(.26, .71, rim);
+    refl += ribbon * box * vec3(.126,.157,.216);
+  }
   float T = 1.0 - F;
-  vec3 innerGlow = uLightColor * pow(rim, 3.5) * 0.035 * uGlow;
+  vec3 innerGlow = uLightColor * pow(rim, 3.3) * 0.063 * uGlow;
   // Light caught in the glass thickness right at the silhouette: what makes small orbs read as glass.
   vec3 edgeLine = vec3(0.85, 0.9, 1.0) * smoothstep(0.82, 0.97, rim) * (0.16 + 0.5 * F) * uGlow;
 
@@ -190,7 +200,6 @@ void main() {
   float glint = 0.0;
   if (front) {
     // Screen-space refraction: near zero in the middle, strong at the rim, slight dispersion.
-    vec3 Nv = normalize((viewMatrix * vec4(N, 0.0)).xyz);
     float bend = uRefract * vProjR * (0.01 + 0.34 * rim * rim * rim);
     vec2 off = Nv.xy * bend * vec2(uResolution.y / uResolution.x, 1.0);
     float disp = 0.035 * rim * rim;
@@ -209,7 +218,7 @@ void main() {
       glint = exp(-glintOffset * glintOffset) * sin(gT * PI) * cover * 0.35;
     }
   } else {
-    src = refl * 0.5 + spec * 0.15 + innerGlow * 0.6;
+    src = refl * 0.5 + spec * 0.011 + innerGlow * 0.6;
     keep = 1.0 - F * 0.5;
   }
   src = min(src, vec3(4.0)) * cover;
@@ -254,7 +263,7 @@ const sharedOrbGeo: Partial<Record<'hero' | 'museum', THREE.SphereGeometry>> = {
 function getOrbGeometry(detail: 'hero' | 'museum'): THREE.SphereGeometry {
   let g = sharedOrbGeo[detail];
   if (!g) {
-    g = new THREE.SphereGeometry(1, detail === 'museum' ? 48 : 128, detail === 'museum' ? 32 : 96);
+    g = new THREE.SphereGeometry(1, detail === 'museum' ? 72 : 128, detail === 'museum' ? 48 : 96);
     sharedOrbGeo[detail] = g;
   }
   return g;
@@ -417,6 +426,7 @@ function mergeStaticParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   }
   const pos = new Float32Array(totalVerts * 3);
   const norm = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3).fill(1);
   const idx = totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx);
   let vOff = 0;
   let iOff = 0;
@@ -425,6 +435,9 @@ function mergeStaticParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     const na = p.attributes.normal;
     pos.set(pa.array as Float32Array, vOff * 3);
     norm.set(na.array as Float32Array, vOff * 3);
+    if (p.userData.alloy) {
+      for (let i = 0; i < pa.count; i++) colors.set(p.userData.alloy, 3 * (vOff + i));
+    }
     if (p.index) {
       const ia = p.index.array;
       for (let i = 0; i < ia.length; i++) idx[iOff + i] = ia[i] + vOff;
@@ -439,6 +452,7 @@ function mergeStaticParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.setIndex(new THREE.BufferAttribute(idx, 1));
   merged.computeBoundingSphere();
   return merged;
@@ -450,11 +464,61 @@ let sharedMuseumStandMat: THREE.MeshPhysicalMaterial | null = null;
 function createStandBrassMaterial(): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color: '#c9a35e',
+    vertexColors: true,
     metalness: 1,
     roughness: 0.3,
     clearcoat: 0.35,
     clearcoatRoughness: 0.18,
   });
+}
+
+// The graduated meridian sits behind the specimen. The bearings, machined
+// edges, index marks and blue-black enamel share the stand's single draw.
+function addMeridian(parts: THREE.BufferGeometry[]): void {
+  const alloy = [0.064, 0.14, 0.28];
+  const palladium = [.87, 1.23, 2.8];
+  const plate = (g: THREE.BufferGeometry, tint?: number[]) => {
+    if (tint) g.userData.alloy = tint;
+    parts.push(g);
+  };
+  const z = -.186;
+  const turn = Math.PI * 2;
+  plate(new THREE.RingGeometry(1.085, 1.157, 160).translate(0,0,z), alloy);
+  plate(new THREE.TorusGeometry(1.084, .008, 6, 160).translate(0,0,z));
+  plate(new THREE.TorusGeometry(1.157, .010, 7, 160).translate(0,0,z));
+  // A fine interrupted scale. Long hour marks resolve even on small screens.
+  for (let i = 0; i < 96; i++) {
+    const a = i * turn / 96;
+    const major = i % 8 === 0, half = i % 4 === 0;
+    const width = major ? .016 : half ? .009 : .0052;
+    const mark = new THREE.RingGeometry(major ? 1.096 : half ? 1.112 : 1.126, 1.146, 3, 1, a - width/2, width);
+    plate(mark.translate(0, 0, z + .002), major ? palladium : undefined);
+    if (!major) continue;
+    const x = 1.185*Math.cos(a), y = 1.185*Math.sin(a);
+    const diamond = new THREE.OctahedronGeometry(1).scale(.046,.023,.017).rotateZ(a);
+    plate(diamond.translate(x,y,z));
+    if (i % 24) continue;
+    // Settings for the polar stones, with a pair of slender bowed braces.
+    plate(new THREE.TorusGeometry(.047,.008,6,20).translate(x,y,z+.014));
+    plate(new THREE.IcosahedronGeometry(.037,0).translate(x,y,z+.013),palladium);
+    for (const sign of [-1,1]) {
+      const path = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(1.188,sign*.042,z),new THREE.Vector3(1.203,sign*.177,z+.035),
+        new THREE.Vector3(1.101,sign*.35,z));
+      plate(new THREE.TubeGeometry(path,13,.0065,5).rotateZ(a));
+    }
+  }
+  // A bearing at the glass equator and a brass collar above the plinth.
+  for (const sign of [-1,1]) {
+    plate(new THREE.CylinderGeometry(.039,.039,.103,12).rotateZ(Math.PI/2).translate(1.041*sign,0,z));
+    plate(new THREE.SphereGeometry(.036,12,8).translate(sign*.991,0,z),palladium);
+  }
+  plate(new THREE.CylinderGeometry(.07,.107,.087,24).translate(0,-1.166,-.123),alloy);
+  plate(new THREE.CylinderGeometry(.104,.118,.093,24).translate(0,-1.147,0));
+  for (const y of [-1.112,-1.164,-1.202,-1.247,-1.294]) {
+    plate(new THREE.TorusGeometry(y < -1.28 ? .262 : y < -1.24 ? .181 : .122,.009,5,44)
+      .rotateX(Math.PI/2).translate(0,y,0), y < -1.24 ? palladium : undefined);
+  }
 }
 
 function getStandGeometry(detail: 'hero' | 'museum'): THREE.BufferGeometry {
@@ -465,11 +529,12 @@ function getStandGeometry(detail: 'hero' | 'museum'): THREE.BufferGeometry {
   const radial = museum ? 5 : 8;
   const ringSeg = museum ? 64 : 160;
   const parts: THREE.BufferGeometry[] = [];
-  // Cradle ring just outside the glass at latitude −38°.
+  if (museum) addMeridian(parts);
+  // Cradle ring just outside the glass at latitude −52°.
   const ringLat = (-52 * Math.PI) / 180;
   const ringR = Math.cos(ringLat) * 1.018;
   const ringY = Math.sin(ringLat) * 1.018;
-  const ring = new THREE.TorusGeometry(ringR, 0.011, radial, ringSeg);
+  const ring = new THREE.TorusGeometry(ringR, 0.014, radial, ringSeg);
   ring.rotateX(Math.PI / 2);
   ring.translate(0, ringY, 0);
   parts.push(ring);
@@ -478,9 +543,10 @@ function getStandGeometry(detail: 'hero' | 'museum'): THREE.BufferGeometry {
   ring2.rotateX(Math.PI / 2);
   ring2.translate(0, ringY - 0.035, 0);
   parts.push(ring2);
+  // The museum ring provides the rear support. Keep the glass clear.
   // Three prongs: from the plinth, out and up through the ring, curling in to touch the glass.
-  for (let i = 0; i < 3; i++) {
-    const a = Math.PI * 0.5 + (i / 3) * Math.PI * 2 + Math.PI / 3;
+  for (let i = 0; i < (museum ? 2 : 3); i++) {
+    const a = museum ? (i === 0 ? .31 : Math.PI - .31) : Math.PI * 0.5 + (i / 3) * Math.PI * 2 + Math.PI / 3;
     const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
     const at = (r: number, y: number) => dir.clone().multiplyScalar(r).setY(y);
     const tipLat = (-26 * Math.PI) / 180;
@@ -493,7 +559,7 @@ function getStandGeometry(detail: 'hero' | 'museum'): THREE.BufferGeometry {
       ringPos,
       tipPos,
     ]);
-    parts.push(new THREE.TubeGeometry(curve, tubeSeg, 0.0085, radial, false));
+    parts.push(new THREE.TubeGeometry(curve, tubeSeg, 0.0105, radial, false));
     const bead = new THREE.SphereGeometry(0.02, museum ? 10 : 16, museum ? 8 : 12);
     bead.translate(tipPos.x, tipPos.y, tipPos.z);
     parts.push(bead);
@@ -516,6 +582,7 @@ function getStandGeometry(detail: 'hero' | 'museum'): THREE.BufferGeometry {
     [0, -1.178],
   ];
   parts.push(new THREE.LatheGeometry(plinth.map(([r, y]) => new THREE.Vector2(r, y)), museum ? 32 : 72));
+  if (museum) parts[parts.length - 1].userData.alloy = [.18,.286,.41];
   const merged = mergeStaticParts(parts);
   sharedStandGeo[detail] = merged;
   return merged;
@@ -538,7 +605,7 @@ export class OrbStand {
       this.sharedMat = false;
     }
     this.group.name = 'OrbStand';
-    // All 12 static brass elements are merged into a single shared BufferGeometry (1 draw call per stand).
+    // All static parts are merged into one shared draw per stand.
     this.group.add(new THREE.Mesh(getStandGeometry(detail), this.material));
     this.group.add(this.anchor);
     this.setAnchorGap(opts.anchorGap ?? 0.06);

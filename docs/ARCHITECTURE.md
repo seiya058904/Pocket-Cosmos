@@ -46,7 +46,7 @@ chrome) and the `Flow` (the controller), and plugs three kits into the flow
 |---|---|---|
 | `GameKit` | `src/cosmos/gameKit.ts` (`GameSystemsKit`) | wallet, pods, rolls, appraisal, museum, codex, save |
 | `FxKit` | `src/stage/fxKit.ts` | pod, stardust, glass orbs and stands (`src/fx/`) |
-| `AudioKit` | `src/audio/` (until then `SilentAudio` in `src/stage/interim.ts`) | synthesized music and sound |
+| `AudioKit` | `src/audio/audioKit.ts` (silent fallback in `src/stage/interim.ts`) | synthesized music and sound |
 
 `Flow` (`src/stage/Flow.ts`) owns the states (observatory → birth → appraisal → seal/sell →
 museum → inspect → explore) and builds every transition as a scrubbable `Timeline`
@@ -99,9 +99,9 @@ Each family exports a default `FamilyModule` from `src/bodies/<family>/family.ts
 
 Families are loaded with dynamic `import()` so one broken family can't take down the others.
 
-No first-frame stalls: anything drawn for the first time mid-sequence is compiled off screen
-first with `stage.precompile(objects)` (hero bodies before ignition, museum specimens before they
-appear, and the dust, pod, glass orbs and scanner while the loader is up).
+Use `stage.precompile` before a reveal or a case reaches the camera. The loader prepares the pod, glass, scanner, dust, scout and post passes. The reveal compiles its actual specimen while the terrain workers generate geometry. A returning visitor may also have the first two cases in flight. Driver compilation, resource uploads and the browser compositor can still stall a frame. See [V5 measurements](V5.md).
+
+`Museum` maps IDs to a sliding window along a fixed-radius arc. Keep at most nine ordinary cases active or five warm while away. Detached cases need a stable slot until the handover. Limit concurrent loads to two and discard cancelled results. `museumIndex.ts` sorts a transient search result and jumps by identity. Never reorder the saved collection for display.
 
 ## Rendering pipeline (`src/render/PostFX.ts`, lead)
 
@@ -110,7 +110,7 @@ appear, and the dust, pod, glass orbs and scanner while the loader is up).
 3. Glass pass (only when glass is visible): the scene is copied, then `GLASS_LAYER` objects are
    drawn on top. Glass materials get `postFX.glassUniforms`: `tScene` (HDR scene behind the
    glass), `tDepth` (scene depth for manual occlusion), `uResolution`.
-4. Bloom, then grade + tone mapping + transitions (`postFX.transition`: fade, flash, zoomBlur,
+4. Multi-resolution bloom (`Bloom.ts`), then grade + tone mapping + transitions (`postFX.transition`: fade, flash, zoomBlur,
    aberration) to the screen.
 
 Scene materials output linear HDR (bloom picks up values > ~1). Materials that include
@@ -127,7 +127,7 @@ Scene materials output linear HDR (bloom picks up values > ~1). Materials that i
 
 ## Exploration flight (`src/explore/`)
 
-Exploration adapts across all 28 archetypes / 5 families using two flight controllers sharing
+Exploration adapts across all 34 archetypes and five families using three flight controllers sharing
 `ScoutCraft.ts` (ivory-ceramic & brushed-brass skiff with pooled, distance-interpolated HDR ion
 contrails) and `ExploreInput.ts` (keyboard, mouse, floating touch thumbstick, and gamepad):
 
@@ -136,8 +136,10 @@ contrails) and `ExploreInput.ts` (keyboard, mouse, floating touch thumbstick, an
   grid, landmark spawn/proximity callouts, chase/cockpit cameras, log-space orbital dive, and
   `昼光/晨昏` lighting toggle. `Flow` tracks `exploreDiveProgress` so mid-dive `Esc` cancellation
   reverses cleanly back to orbit.
-- **Non-terrestrial orbital recon (`OrbitalFlight.ts`)**: bespoke `orbitalEnvelopeFor()` safety
-  envelopes for all 18 giants, stars, megastructures, and anomalies, equatorial ring/disc plane
+  `SurfaceGuide` can choose a path to a landmark. Manual steering disengages guidance.
+- **Habitat interior (`HabitatFlight.ts`)** follows a rotating reference frame. Split the transfer at the aft collar so the return path also clears the spokes after an interrupted approach.
+- **Orbital recon (`OrbitalFlight.ts`)** uses bespoke `orbitalEnvelopeFor()` safety
+  envelopes for the other 22 giants, stars, megastructures and anomalies, equatorial ring/disc plane
   guards, geometrically invariant `limbDip` chase/cockpit framing, `BodyView.anchors()` proximity
   callouts, astronomical distance units (`km` / `万 km` / `AU` / `ly`), and a `lightSupported`
   guard that disables key-light toggling on self-luminous bodies.

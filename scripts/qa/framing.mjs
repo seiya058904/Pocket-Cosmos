@@ -6,10 +6,13 @@ import { collectButton, newGame, openButton, state, waitAppraisal } from './flow
 
 // Rotate the *same* browser between shots. A fresh load at each size misses
 // stale camera distances and cached element metrics from the previous layout.
-await run('framing', options(), async ({ browser, url, report, out }) => {
+await run('framing', options(), async ({ browser, url, report, out, opts }) => {
   const rows = [];
   report.result = { rows };
-  for (const touch of [false, true]) {
+  for (const touch of (opts.profiles ?? 'desktop,touch').split(',').map(s => {
+    assert.ok(['desktop', 'touch'].includes(s));
+    return s === 'touch';
+  })) {
     const sizes = touch
       ? [[844, 390, 2], [568, 320, 2], [320, 568, 2], [390, 844, 2]]
       : [[800, 600], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160], [2194, 1234, 1.75], [1366, 768]];

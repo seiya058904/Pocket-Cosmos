@@ -5,8 +5,10 @@
  */
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { Bloom } from './Bloom';
+import { weatherMaterial } from './WeatherMap';
 import type { AtmosphereSource } from '../bodies/BodyView';
+import { makeOpticalDepth, OPTICAL_DEPTH_GLSL } from './opticalDepth';
 import type { QualitySettings } from './quality';
 
 /** Objects on this layer are drawn after the atmosphere pass and may sample the scene behind them. */
@@ -29,6 +31,7 @@ void main() {
  */
 const ATMO_FRAG = /* glsl */ `
 #define PI 3.14159265359
+${OPTICAL_DEPTH_GLSL}
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform mat4 uInvProj;
@@ -73,37 +76,27 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
   vec3 sumM = vec3(0.0);
   float odR = 0.0;
   float odM = 0.0;
-  float shadowR = inner * 0.99;
-  float soft = 0.025 * inner;
+  float shadowR = inner * 0.998;
+  float thickness = outer - inner;
+  float layer = shellLayer(thickness / inner);
+  float soft = min(0.018 * inner, 0.14 * thickness);
   for (int i = 0; i < ATMO_STEPS; i++) {
-    vec3 p = ro + rd * (t0 + segLen * (float(i) + 0.5));
-    float h = max(length(p - C) - inner, 0.0);
+    vec3 p = (ro - C) + rd * (t0 + segLen * (float(i) + 0.5));
+    float r = length(p);
+    float h = max(r - inner, 0.0);
     float dR = exp(-h / scaleR) * segLen;
     float dM = exp(-h / scaleM) * segLen;
     odR += dR;
     odM += dM;
-
-    // Planet shadow on the atmosphere (soft terminator).
-    vec3 oc = C - p;
-    float tca = dot(oc, uSunDir);
-    float lit = 1.0;
-    if (tca > 0.0) {
-      float d = sqrt(max(dot(oc, oc) - tca * tca, 0.0));
-      lit = smoothstep(shadowR - soft, shadowR + soft, d);
-    }
+    float sun = dot(p, uSunDir);
+    float shadow = sqrt(max(0.0, dot(p, p) - min(0.0, sun) * min(0.0, sun)));
+    float lit = sun < 0.0 ? smoothstep(shadowR - soft, shadowR + soft, shadow) : 1.0;
     if (lit <= 0.0) continue;
 
-    vec2 tl = raySphere(p, uSunDir, C, outer);
-    float lseg = max(tl.y, 0.0) / float(ATMO_LIGHT_STEPS);
-    float lR = 0.0;
-    float lM = 0.0;
-    for (int j = 0; j < ATMO_LIGHT_STEPS; j++) {
-      vec3 q = p + uSunDir * (lseg * (float(j) + 0.5));
-      float hq = max(length(q - C) - inner, 0.0);
-      lR += exp(-hq / scaleR);
-      lM += exp(-hq / scaleM);
-    }
-    vec3 tau = betaR * (odR + lR * lseg) + betaM * 1.1 * (odM + lM * lseg);
+    // Optical length to the sun is independent of extinction colour. Integrate
+    // the eye path at midpoints to avoid dimming the dense bottom of each limb.
+    vec2 path = solarDepth(max(r, inner), inner, thickness, layer, sun / max(r, 1e-6));
+    vec3 tau = betaR * (odR - 0.5 * dR + path.x) + betaM * 1.1 * (odM - 0.5 * dM + path.y);
     vec3 attn = exp(-tau) * lit;
     sumR += dR * attn;
     sumM += dM * attn;
@@ -118,7 +111,13 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
   vec3 oc0 = C - ro;
   float closest = sqrt(max(dot(oc0, oc0) - pow(max(dot(oc0, rd), 0.0), 2.0), 0.0));
   float hazeK = mix(uSurfaceHaze, 1.0, smoothstep(inner * 0.55, inner * 1.02, closest)) * strength;
-  vec3 inscatter = uSunColor * uIntensity * hazeK * (sumR * betaR * phaseR + sumM * betaM * phaseM);
+  // Cool skylight fills the upper limb. Warm aerosols gather on the lit
+  // horizon without tinting the sun-facing centre of the specimen.
+  float rim = smoothstep(inner * 0.9, inner + thickness * 0.12, closest);
+  float limbDay = dot(normalize(ro - C + rd * max(dot(oc0, rd), 0.0) + uSunDir * 1e-6), uSunDir);
+  float dusk = (1.0 - smoothstep(0.0, 0.48, abs(limbDay))) * rim;
+  vec3 light = uSunColor * mix(vec3(1.0), vec3(1.68, 0.92, 0.68), dusk);
+  vec3 inscatter = light * uIntensity * hazeK * (sumR * betaR * phaseR + sumM * betaM * phaseM);
   vec3 trans = exp(-(betaR * odR + betaM * 1.1 * odM) * hazeK);
   return col * trans + inscatter;
 }
@@ -142,7 +141,8 @@ void main() {
     if (i >= uAtmoCount) break;
     col = applyAtmosphere(col, ro, rd, sceneDist, uAtmoCenter[i], uAtmoShape[i], uBetaR[i], uBetaM[i], uAtmoStrength[i]);
   }
-  gl_FragColor = vec4(col, 1.0);
+  // Foreground ring coverage is independent of the opaque scene depth.
+  gl_FragColor = vec4(mix(scene.rgb, col, clamp(scene.a, 0., 1.)), 1.0);
 }
 `;
 
@@ -156,6 +156,8 @@ void main() {
 
 const FINAL_FRAG = /* glsl */ `
 uniform sampler2D tDiffuse;
+uniform sampler2D tBloom;
+uniform float uBloom;
 uniform float uVignette;
 uniform float uSaturation;
 uniform float uContrast;
@@ -202,6 +204,7 @@ void main() {
   } else {
     col = sampleScene(vUv);
   }
+  if (uBloom > 0.0) col += texture2D(tBloom, vUv).rgb * uBloom;
   vec2 q = vUv - 0.5;
   q.x *= uResolution.x / max(uResolution.y, 1.0);
   col *= 1.0 - uVignette * smoothstep(0.45, 1.25, length(q));
@@ -219,9 +222,8 @@ void main() {
       float fd = sqrt(fd2);
       float rr = 0.14 + 0.42 * (1.0 - uFlashPrism);
       vec3 ring = vec3(
-        exp(-pow((fd - rr - 0.024) / 0.05, 2.0)),
-        exp(-pow((fd - rr) / 0.05, 2.0)),
-        exp(-pow((fd - rr + 0.024) / 0.05, 2.0)));
+        fd - rr - 0.024, fd - rr, fd - rr + 0.024) / 0.05;
+      ring = exp(-ring * ring);
       burst += ring * 1.1 * uFlashPrism * uFlashPrism;
     }
     col += burst * uFlash;
@@ -270,13 +272,16 @@ export class PostFX {
   private sceneRT: THREE.WebGLRenderTarget;
   private hdrA: THREE.WebGLRenderTarget;
   private hdrB: THREE.WebGLRenderTarget;
-  private readonly atmoMat: THREE.ShaderMaterial;
+  private readonly opticalDepth = makeOpticalDepth();
+  private atmoMat: THREE.ShaderMaterial;
+  private readonly atmospheres = new Map<number, THREE.ShaderMaterial>();
   private readonly atmoQuad: FullScreenQuad;
+  private weatherProbe?: THREE.ShaderMaterial;
   private readonly copyMat: THREE.ShaderMaterial;
   private readonly copyQuad: FullScreenQuad;
   private readonly finalMat: THREE.ShaderMaterial;
   private readonly finalQuad: FullScreenQuad;
-  readonly bloom: UnrealBloomPass;
+  readonly bloom = new Bloom();
   readonly glassUniforms: GlassUniforms = {
     tScene: { value: null },
     tDepth: { value: null },
@@ -317,6 +322,7 @@ export class PostFX {
     this.atmoMat = new THREE.ShaderMaterial({
       name: 'AtmospherePass',
       uniforms: {
+        tOpticalDepth: { value: this.opticalDepth },
         tColor: { value: null },
         tDepth: { value: null },
         uInvProj: { value: new THREE.Matrix4() },
@@ -334,12 +340,13 @@ export class PostFX {
         uIntensity: { value: 3.4 },
         uSurfaceHaze: { value: 0.6 },
       },
-      defines: { ATMO_STEPS: quality.atmoSteps, ATMO_LIGHT_STEPS: quality.atmoLightSteps },
+      defines: { ATMO_STEPS: quality.atmoSteps },
       vertexShader: FULLSCREEN_VERT,
       fragmentShader: ATMO_FRAG,
       depthTest: false,
       depthWrite: false,
     });
+    this.atmospheres.set(quality.atmoSteps, this.atmoMat);
     this.atmoQuad = new FullScreenQuad(this.atmoMat);
 
     this.copyMat = new THREE.ShaderMaterial({
@@ -357,6 +364,8 @@ export class PostFX {
       name: 'FinalPass',
       uniforms: {
         tDiffuse: { value: null },
+        tBloom: { value: null },
+        uBloom: { value: 0 },
         uVignette: { value: 0.35 },
         uSaturation: { value: 1.12 },
         uContrast: { value: 0.12 },
@@ -377,8 +386,6 @@ export class PostFX {
       depthWrite: false,
     });
     this.finalQuad = new FullScreenQuad(this.finalMat);
-
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.4, 2.2);
   }
 
   private createSceneTarget(w: number, h: number, samples: number): THREE.WebGLRenderTarget {
@@ -403,12 +410,11 @@ export class PostFX {
 
   setQuality(q: QualitySettings): void {
     const msaaChanged = q.msaa !== this.quality.msaa;
-    const atmoChanged = this.atmoMat.defines.ATMO_STEPS !== q.atmoSteps || this.atmoMat.defines.ATMO_LIGHT_STEPS !== q.atmoLightSteps;
+    const atmoChanged = this.atmoMat.defines.ATMO_STEPS !== q.atmoSteps;
     this.quality = q;
     if (atmoChanged) {
-      this.atmoMat.defines.ATMO_STEPS = q.atmoSteps;
-      this.atmoMat.defines.ATMO_LIGHT_STEPS = q.atmoLightSteps;
-      this.atmoMat.needsUpdate = true;
+      this.atmoMat = this.atmosphereProgram(q.atmoSteps);
+      this.atmoQuad.material = this.atmoMat;
     }
     if (msaaChanged) {
       this.sceneRT.depthTexture?.dispose();
@@ -418,21 +424,51 @@ export class PostFX {
     this.setSize(this.width, this.height);
   }
 
-  /** Temporary fullscreen quad with cloned atmosphere shader for async quality precompilation. */
-  createQualityProbe(q: QualitySettings): { objects: THREE.Object3D[]; dispose(): void } | null {
-    if (this.atmoMat.defines.ATMO_STEPS === q.atmoSteps && this.atmoMat.defines.ATMO_LIGHT_STEPS === q.atmoLightSteps) return null;
-    const mat = this.atmoMat.clone();
-    mat.defines = { ...this.atmoMat.defines, ATMO_STEPS: q.atmoSteps, ATMO_LIGHT_STEPS: q.atmoLightSteps };
-    mat.needsUpdate = true;
+  private atmosphereProgram(steps: number): THREE.ShaderMaterial {
+    const cached = this.atmospheres.get(steps);
+    if (cached) return cached;
+    // The three programs share their uniform cells, including the LUT
+    // and render targets. Cloning these textures would lose their contents.
+    const mat = new THREE.ShaderMaterial({
+      name: 'AtmospherePass', uniforms: this.atmoMat.uniforms,
+      vertexShader: FULLSCREEN_VERT, fragmentShader: ATMO_FRAG,
+      defines: { ATMO_STEPS: steps }, depthTest: false, depthWrite: false,
+    });
+    this.atmospheres.set(steps, mat);
+    return mat;
+  }
+
+  /** Fullscreen and glass passes have zero lights. Compiling alongside
+   * the lit scene creates a different program in Three's cache. */
+  async preparePasses(q: QualitySettings = this.quality, glass?: THREE.Object3D): Promise<void> {
+    const scene = new THREE.Scene();
     const geo = new THREE.PlaneGeometry(2, 2);
-    const mesh = new THREE.Mesh(geo, mat);
-    return {
-      objects: [mesh],
-      dispose: () => {
-        geo.dispose();
-        mat.dispose();
-      },
-    };
+    // FullScreenQuad uses a position/uv triangle. The normal attribute
+    // alone changes the WebGL program key, even for an unlit shader.
+    geo.deleteAttribute('normal');
+    scene.add(new THREE.Mesh(geo, this.atmosphereProgram(q.atmoSteps)));
+    if (q.defines.CLOUD_OCTAVES >= 4) {
+      this.weatherProbe ??= weatherMaterial();
+      scene.add(new THREE.Mesh(geo, this.weatherProbe));
+    }
+    if (glass) {
+      scene.add(new THREE.Mesh(geo, this.copyMat));
+      glass.traverse(o => {
+        if (o instanceof THREE.Mesh && o.layers.isEnabled(GLASS_LAYER)) {
+          scene.add(new THREE.Mesh(o.geometry, o.material));
+        }
+      });
+    }
+    const prior = this.renderer.getRenderTarget();
+    let job;
+    try {
+      this.renderer.setRenderTarget(this.hdrA);
+      job = this.renderer.compileAsync(scene, new THREE.OrthographicCamera());
+    } finally {
+      this.renderer.setRenderTarget(prior);
+      geo.dispose();
+    }
+    await job;
   }
 
   setSize(width: number, height: number): void {
@@ -441,15 +477,13 @@ export class PostFX {
     this.sceneRT.setSize(this.width, this.height);
     this.hdrA.setSize(this.width, this.height);
     this.hdrB.setSize(this.width, this.height);
-    const bloomScale = this.quality.level === 'high' ? 0.75 : 0.5;
-    this.bloom.setSize(Math.max(1, Math.round(this.width * bloomScale)), Math.max(1, Math.round(this.height * bloomScale)));
+    this.bloom.setSize(this.width, this.height, this.quality.level);
     (this.finalMat.uniforms.uResolution.value as THREE.Vector2).set(this.width, this.height);
     this.glassUniforms.uResolution.value.set(this.width, this.height);
   }
 
   setLook(bloomStrength: number, atmosphereIntensity: number): void {
     this.bloom.strength = bloomStrength;
-    this.bloom.enabled = bloomStrength > 0.001;
     this.atmoMat.uniforms.uIntensity.value = atmosphereIntensity;
   }
 
@@ -466,7 +500,7 @@ export class PostFX {
    * @param atmospheres atmospheres to composite (any order; the nearest MAX_ATMOSPHERES are used)
    * @param glass whether any object on GLASS_LAYER is visible (skips the glass pass otherwise)
    */
-  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, dt: number, atmospheres: readonly AtmosphereSource[], glass: boolean): void {
+  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, atmospheres: readonly AtmosphereSource[], glass: boolean): void {
     const r = this.renderer;
     const camLayers = camera.layers.mask;
 
@@ -512,17 +546,10 @@ export class PostFX {
       hdr = this.hdrB;
     }
 
-    // 4. Bloom (in place) and 5. grade/tone map to the screen.
-    // Avoid double-resolving an MSAA sceneRT when bloom runs on non-atmosphere/non-glass frames.
-    if (this.bloom.enabled && hdr === this.sceneRT && this.sceneRT.samples > 0) {
-      this.copyMat.uniforms.tDiffuse.value = this.sceneRT.texture;
-      r.setRenderTarget(this.hdrA);
-      this.copyQuad.render(r);
-      hdr = this.hdrA;
-    }
-    if (this.bloom.enabled) this.bloom.render(r, hdr, hdr, dt, false);
-
+    // 4. Spread the highlights and 5. combine, grade and tone map to the screen.
     const fu = this.finalMat.uniforms;
+    fu.tBloom.value = this.bloom.render(r, hdr);
+    fu.uBloom.value = fu.tBloom.value ? this.bloom.strength * 0.56 : 0;
     const t = this.transition;
     fu.tDiffuse.value = hdr.texture;
     fu.uFade.value = t.fade;
@@ -566,17 +593,19 @@ export class PostFX {
   }
 
   releaseForContextLoss(): void {
+    this.opticalDepth.dispose();
     // Unregister the old renderer's dispose handlers before Three rebuilds its GL state.
     // The same target descriptors are allocated again on first use after restoration.
     this.releaseFrameTargets();
-    this.bloom.renderTargetBright.dispose();
-    for (const target of this.bloom.renderTargetsHorizontal) target.dispose();
-    for (const target of this.bloom.renderTargetsVertical) target.dispose();
+    this.bloom.releaseTargets();
   }
 
   dispose(): void {
     this.releaseFrameTargets();
-    this.atmoMat.dispose();
+    this.opticalDepth.dispose();
+    for (const program of this.atmospheres.values()) program.dispose();
+    this.atmospheres.clear();
+    this.weatherProbe?.dispose();
     this.copyMat.dispose();
     this.finalMat.dispose();
     this.atmoQuad.dispose();

@@ -67,6 +67,12 @@ const ARCHETYPE_BIAS: Partial<Record<ArchetypeId, readonly [number, number, numb
   shattered: [0, 0.5, 1, 1],
   nebula: [0, 0, 0.6, 1],
   protodisc: [0, 0.25, 0.85, 1.15],
+  skyisles: [0.72, 1, 1.08, 1.2],
+  tempest: [0.56, 1.05, 1.1, 1.1],
+  magnetar: [0, 0, 0.72, 1.17],
+  cylinder: [0, 0, 0.35, 1.08],
+  comet: [0, 1.8, 1.15, 0.84],
+  galaxy: [0, 0, 0.34, 1.36],
 };
 
 function archetypeBias(tier: PodTier): Partial<Record<ArchetypeId, number>> {

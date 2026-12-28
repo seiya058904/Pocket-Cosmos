@@ -4,6 +4,10 @@ import { collectRejections, observePage, options, run } from './common.mjs';
 import { collectButton, museumButton, openButton, sellButton, state, waitAppraisal } from './flow.mjs';
 
 const opts = options();
+const profile = opts.profile ?? 'touch';
+assert.ok(['touch','desktop'].includes(profile), 'Expected --profile touch or desktop');
+const touch = profile === 'touch';
+const press = locator => touch ? locator.tap() : locator.click();
 const notice = '本页进度仅保留在当前会话';
 const saveKeys = ['pocketcosmos.save', 'pocketcosmos.save.a', 'pocketcosmos.save.b', 'pocketcosmos.save.corrupt'];
 const saved = (page) => page.evaluate(() => JSON.parse(window.__pc.game.exportSave()).data);
@@ -16,12 +20,12 @@ async function ready(page) {
 }
 
 async function settings(page) {
-  await page.getByRole('button', { name: '设置', exact: true }).tap();
+  await press(page.getByRole('button', { name: '设置', exact: true }));
   return page.getByRole('dialog', { name: '设置' });
 }
 
 await run('save-tabs', opts, async ({ browser, report, out, url }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const context = await browser.newContext({ viewport: touch ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: touch, hasTouch: touch });
   await context.addInitScript(() => {
     if (!localStorage.getItem('pocketcosmos.settings')) {
       localStorage.setItem('pocketcosmos.settings', JSON.stringify({ quickShows: true }));
@@ -30,7 +34,7 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
   const pages = await Promise.all([context.newPage(), context.newPage()]);
   const start = new URL(url);
   start.searchParams.set('quality', 'low');
-  const result = report.result = {};
+  const result = report.result = { profile };
   try {
     await Promise.all(pages.map((page) => observePage(page, report.issues, report.notes)));
     await Promise.all(pages.map((page) => page.goto(start.href).then(() => ready(page))));
@@ -43,7 +47,7 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
     result.singleWriterOnSimultaneousStart = true;
 
     await writer.bringToFront();
-    await openButton(writer).tap();
+    await press(openButton(writer));
     await waitAppraisal(writer);
     await writer.evaluate(() => {
       const original = Storage.prototype.setItem;
@@ -55,25 +59,25 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
       };
       window.__restoreWrites = () => { Storage.prototype.setItem = original; };
     });
-    await collectButton(writer).tap();
+    await press(collectButton(writer));
     await state(writer, 'museum');
     const warning = writer.getByRole('status').filter({ hasText: '进度未保存' });
     await warning.waitFor();
     await writer.screenshot({ path: join(out, 'unsaved.png'), animations: 'disabled' });
     const retry = warning.getByRole('button', { name: '重试保存' });
-    await retry.tap();
+    await press(retry);
     assert.ok(await warning.isVisible(), 'The warning survives another failed write');
     const [emergency] = await Promise.all([
-      writer.waitForEvent('download'), warning.getByRole('button', { name: '导出备份' }).tap(),
+      writer.waitForEvent('download'), press(warning.getByRole('button', { name: '导出备份' })),
     ]);
     const pieces = [];
     for await (const piece of await emergency.createReadStream()) pieces.push(piece);
     assert.deepEqual(JSON.parse(Buffer.concat(pieces).toString('utf8')).data, await saved(writer));
     await writer.evaluate(() => window.__restoreWrites());
-    await retry.tap();
+    await press(retry);
     await warning.waitFor({ state: 'detached' });
     result.failedWriteExportAndRetry = true;
-    await writer.locator('.museum-bar .back-link').tap();
+    await press(writer.locator('.museum-bar .back-link'));
     await state(writer, 'observatory');
     const kept = await saved(writer);
     assert.equal(kept.collection.length, 1);
@@ -83,26 +87,26 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
     await reader.reload();
     await ready(reader);
     assert.deepEqual(await saved(reader), kept, 'The second page starts from the latest saved progress');
-    await openButton(reader).tap();
+    await press(openButton(reader));
     await waitAppraisal(reader);
-    await sellButton(reader).tap();
+    await press(sellButton(reader));
     await state(reader, 'observatory');
     const session = await saved(reader);
     assert.ok(session.balance > kept.balance, 'A second tab can continue its temporary session');
     assert.deepEqual(await disk(reader), shared, 'Playing in a reader tab cannot change the shared save');
 
-    await museumButton(reader).tap();
+    await press(museumButton(reader));
     await state(reader, 'museum');
     await reader.locator('.museum-bar').getByRole('status').filter({ hasText: notice }).waitFor({ state: 'visible' });
     await reader.screenshot({ path: join(out, 'reader-museum.png') });
-    await reader.locator('.museum-bar .back-link').tap();
+    await press(reader.locator('.museum-bar .back-link'));
     await state(reader, 'observatory');
     const readSettings = await settings(reader);
     assert.equal(await readSettings.getByRole('button', { name: '导入', exact: true }).isDisabled(), true);
     assert.equal(await readSettings.getByRole('button', { name: '重新开始', exact: true }).isDisabled(), true);
     const [backup] = await Promise.all([
       reader.waitForEvent('download'),
-      readSettings.getByRole('button', { name: '导出', exact: true }).tap(),
+      press(readSettings.getByRole('button', { name: '导出', exact: true })),
     ]);
     const chunks = [];
     for await (const chunk of await backup.createReadStream()) chunks.push(chunk);
@@ -124,7 +128,7 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
     await writer.screenshot({ path: join(out, 'import-preview.png') });
     await Promise.all([
       writer.waitForEvent('framenavigated', { predicate: (frame) => frame === writer.mainFrame() }),
-      writer.getByRole('button', { name: '确认导入', exact: true }).tap(),
+      press(writer.getByRole('button', { name: '确认导入', exact: true })),
     ]);
     await ready(writer);
     assert.equal(await writer.evaluate(() => window.__pc.game.saveReadOnly), false, 'Reload after import reacquires the lock');
@@ -139,10 +143,10 @@ await run('save-tabs', opts, async ({ browser, report, out, url }) => {
     assert.equal(reloaded.balance, replacement.balance);
     assert.deepEqual(reloaded.collection, kept.collection);
     const reset = await settings(reader);
-    await reset.getByRole('button', { name: '重新开始', exact: true }).tap();
+    await press(reset.getByRole('button', { name: '重新开始', exact: true }));
     await Promise.all([
       reader.waitForEvent('framenavigated', { predicate: (frame) => frame === reader.mainFrame() }),
-      reset.getByRole('button', { name: '再点一次清空', exact: true }).tap(),
+      press(reset.getByRole('button', { name: '再点一次清空', exact: true })),
     ]);
     await ready(reader);
     assert.equal(await reader.evaluate(() => window.__pc.game.saveReadOnly), false);

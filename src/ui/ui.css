@@ -127,6 +127,9 @@ body.ready .stage-canvas {
   opacity: 1;
 }
 
+body:has(#ui[data-mode='observatory']) .stage-canvas { cursor: grab; }
+body:has(#ui[data-mode='observatory']) .stage-canvas:active { cursor: grabbing; }
+
 #ui {
   position: fixed;
   inset: 0;
@@ -663,7 +666,11 @@ button:active:not(:disabled) {
 }
 .explore-row .icon-btn, .museum-actions .icon-btn { border: 1px solid var(--hairline-strong); background: var(--chart); min-height: var(--key); width: var(--key); }
 .explore-cta, .explore-btn { border-color: rgb(178 228 230 / 50%); color: var(--flight); }
+.explore-row .tour[aria-pressed="true"] { color: var(--brass-bright); border-color: var(--brass-soft); background-color: var(--press); }
 .explore-cta { min-width: 170px; }
+@media (max-width: 876px) {
+  .explore-cta { min-width: 0; padding-inline: 12px; }
+}
 .actions {
   grid-area: 2 / 2;
   display: grid;
@@ -847,8 +854,13 @@ button:active:not(:disabled) {
   min-width: 60px;
   text-align: center;
 }
-.museum-bar .filters {
+.museum-bar .find-exhibit {
   margin-left: auto;
+  border: 1px solid var(--hairline-strong);
+  color: var(--brass);
+}
+
+.museum-bar .filters {
   display: flex;
   gap: 4px;
 }
@@ -860,8 +872,19 @@ button:active:not(:disabled) {
   inset: 0;
 }
 
-/* The outer plaque is placed every frame by script (transform + opacity, no transition); the
- * card inside owns the entrance and exit, so the two never fight. */
+@media (max-width: 960px) {
+  .find-exhibit span { display: none; }
+  .museum-bar .find-exhibit { width: var(--tool); padding: 0; }
+}
+@media (min-width: 761px) and (max-width: 915px), (max-width: 480px) {
+  .museum-bar .stats { display: none; }
+}
+@media (max-height: 530px) and (orientation: landscape) and (max-width: 690px) {
+  .museum-bar .title, .museum-bar .back-link span { display: none; }
+  .museum-bar .filters button { padding-inline: 4px; min-width: 42px; }
+}
+
+/* The projected plaque moves every frame. Its child owns the entrance. */
 .plaque {
   position: absolute;
   left: 0;
@@ -876,14 +899,6 @@ button:active:not(:disabled) {
   gap: 2px;
   text-align: center;
   animation: plaque-in var(--dur-slow) var(--ease-standard) both;
-  transition:
-    opacity var(--dur-base-exit) var(--ease-exit),
-    transform var(--dur-base-exit) var(--ease-exit);
-}
-
-.plaque.out .plaque-card {
-  opacity: 0;
-  transform: translateY(calc(var(--shift) * 0.5));
 }
 
 @keyframes plaque-in {
@@ -913,6 +928,48 @@ button:active:not(:disabled) {
   height: 16px;
 }
 
+.specimen-title {
+  display: none;
+  position: absolute;
+  width: min(80%, 36em);
+  top: calc(var(--safe-top) + 16%);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  text-shadow: 0 2px 8px var(--abyss), 0 0 18px var(--abyss);
+}
+.specimen-title .body-name {
+  font-size: clamp(26px, 3.8vh, var(--fs-display));
+  letter-spacing: .2em;
+  text-indent: .2em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.specimen-line {
+  color: var(--mist);
+  font-size: var(--fs-small);
+  margin-top: .64em;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 1em;
+}
+.specimen-line span:first-child { color: var(--accent); letter-spacing: .1em; }
+.specimen-line .num { color: var(--brass); }
+.specimen-line::before, .specimen-line::after {
+  content: '';
+  width: 4.25em;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--brass-soft));
+}
+.specimen-line::after { transform: rotate(180deg); }
+@media (min-height: 675px) and (min-width: 761px) and (min-aspect-ratio: 4/5), (min-height: 980px) {
+  #ui:not(:has(.toast)) .specimen-title:not(:empty) { display: block; }
+  #ui:not(:has(.toast)) .plaque.selected .name { display: none; }
+  #ui:not(:has(.toast)) .plaque.selected .meta { font-size: var(--fs-body); margin-top: .35em; color: var(--ivory); }
+  .plaque.selected .grade-chip { width: 23px; height: 23px; }
+}
 .museum-actions {
   position: absolute;
   left: 50%;
@@ -962,12 +1019,6 @@ button:active:not(:disabled) {
   text-indent: var(--track-caps);
   white-space: nowrap;
   transition: opacity var(--dur-slow) var(--ease-standard);
-}
-
-/* Hints never sit on the subject: above the picker in the observatory, under the body while appraising. */
-#ui[data-mode='observatory'] .hint {
-  top: auto;
-  bottom: var(--hint-bottom, 32%);
 }
 
 #ui[data-mode='appraisal'] .hint,
@@ -1151,6 +1202,85 @@ button:active:not(:disabled) {
   font-weight: 400;
   font-size: var(--fs-heading);
   letter-spacing: var(--track-display);
+}
+
+/* Collection index */
+.sheet .index-panel {
+  width: min(550px, calc(100vw - 28px));
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding-block: 20px;
+  background: linear-gradient(155deg, rgb(100 148 193 / 10%), transparent 50%), var(--chart-solid);
+}
+
+.index-head, .index-query, .index-sort, .index-nav { display: flex; align-items: center; }
+.index-head { justify-content: space-between; }
+.index-query {
+  border-radius: var(--radius);
+  padding-inline: 14px;
+  background: rgb(0 5 16 / 45%);
+  border: 1px solid var(--hairline-strong);
+  color: var(--brass);
+  gap: 12px;
+}
+.index-query:focus-within { border-color: var(--brass); }
+.index-query svg { width: 20px; flex: none; }
+.index-query input {
+  width: 100%;
+  min-width: 0;
+  height: var(--tool);
+  color: var(--ivory);
+  background: none;
+  outline: none;
+  font: inherit;
+  border: none;
+  padding: 0;
+  user-select: text;
+  -webkit-user-select: text;
+  color-scheme: dark;
+}
+.index-query input::placeholder { color: var(--mist-dim); }
+.index-sort { gap: 6px; font-size: var(--fs-small); }
+.index-list {
+  height: min(25em, 54dvh);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.index-list p { padding: 56px 8px; text-align: center; color: var(--mist); }
+.index-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  border-top-color: var(--hairline);
+  border-radius: 0;
+  padding-block: .5em;
+  min-height: max(58px, 4.1em);
+  outline-offset: -2px;
+}
+.index-row[aria-current="true"] { box-shadow: inset 2px 0 var(--brass); background: var(--brass-wash); }
+.index-row svg { color: var(--mist-dim); width: 16px; }
+.index-grade { color: var(--accent); font-size: var(--fs-small); }
+.index-identity { display: grid; gap: .26em; }
+.index-identity span { overflow: hidden; text-overflow: ellipsis; }
+.index-identity .body-name { font-size: var(--fs-title); }
+.index-kind { font-size: var(--fs-caption); color: var(--mist); }
+.index-value { font-size: var(--fs-body); color: var(--brass); }
+.index-nav { gap: 8px; justify-content: center; border-top: 1px solid var(--hairline); padding-top: 5px; }
+.index-total { min-width: 10em; text-align: center; color: var(--mist); font-size: var(--fs-small); }
+@media (max-width: 480px) {
+  .index-row { gap: 8px; padding-inline: 6px; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .index-row svg { display: none; }
+  .index-sort .text-btn { padding-inline: 8px; }
+}
+@media (max-height: 530px) {
+  .sheet .index-panel { gap: 3px; padding-block: 7px; }
+  .index-head h2 { font-size: var(--fs-heading); }
+  .index-nav { padding: 0; }
 }
 
 .setting-row {
@@ -1550,6 +1680,21 @@ button:active:not(:disabled) {
 .explore-speed-fill.is-boost { background: var(--brass-bright); }
 .explore-landmark { padding: 10px 16px; color: var(--flight); transition: opacity var(--dur-quick); }
 .explore-landmark.is-empty { opacity: 0; }
+.explore-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.explore-guide {
+  min-height: 44px;
+  padding: 0 14px;
+  gap: 8px;
+  color: var(--ivory);
+  background: rgb(6 12 22 / 85%);
+  border: 1px solid var(--hairline-strong);
+}
+.explore-guide svg { color: var(--flight); }
+.explore-guide[aria-pressed="true"] { color: var(--flight); border-color: var(--flight); background: rgb(11 36 47 / 92%); }
+@media (max-width: 760px) {
+  .explore-nav { justify-content: flex-start; }
+  .explore-guide { padding: 0 10px; font-size: 13px; min-height: 40px; }
+}
 .cancel-flight { position: absolute; left: calc(var(--safe-left) + var(--edge)); top: calc(var(--safe-top) + 18px); }
 
 /* Pure viewing mode: hide all UI regions, keep only subtle corner restore icon */
@@ -1878,7 +2023,6 @@ button:active:not(:disabled) {
   .tier-name { font-size: 26px; }
   .tier-desc { font-size: 13px; }
   .open-btn { min-height: 46px; min-width: min(220px, 100%); font-size: 15px; }
-  #ui[data-mode='observatory'] .hint { left: 26%; bottom: 5%; }
 }
 
 @media (max-width: 680px) and (orientation: landscape) {

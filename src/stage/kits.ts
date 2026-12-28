@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type { FlightAudioState } from '../explore/types';
 import type { BodySpec } from '../cosmos/spec';
 import type { AppraisalView, CodexPageView, PodTierView } from '../ui/UI';
 import type { MuseumItem, OrbVisual } from './Museum';
@@ -20,7 +21,7 @@ export interface PodFx {
   /** 0..1 fold away after releasing the dust. */
   setDepart(t: number): void;
   setGradeHint(grade: number, strength: number): void;
-  update(time: number, dt: number): void;
+  update(time: number, dt: number, turn: number): void;
 }
 
 export type DustPhase = 'burst' | 'disc' | 'condense' | 'dissolve' | 'stream';
@@ -61,7 +62,8 @@ export interface AudioKit {
   setMuted(muted: boolean): void;
   muted(): boolean;
   setVolumes(master: number, music: number, sfx: number): void;
-  mood(m: 'observatory' | 'birth' | 'appraisal' | 'museum' | 'explore' | 'silence'): void;
+  mood(m: 'observatory' | 'birth' | 'appraisal' | 'museum' | 'explore' | 'silence', subject?: Pick<BodySpec, 'archetype' | 'seed'>): void;
+  resolve?(): void;
   ui(kind: 'tap' | 'hover' | 'toggle' | 'back' | 'confirm' | 'error'): void;
   podCharge(seconds: number, grade: number): void;
   podUnlock(): void;
@@ -94,7 +96,7 @@ export interface AudioKit {
   /** Optional: a plain notice. */
   notify?(): void;
   /** Optional: continuous exploration engine & slipstream ambience (pass null on exit). */
-  setFlightSound?(state: { speed: number; boost: number; altitude: number; atmospheric: number; presence?: number } | null): void;
+  setFlightSound?(state: FlightAudioState | null): void;
 }
 
 export interface CollectionEntry extends MuseumItem {

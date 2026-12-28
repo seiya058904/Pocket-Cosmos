@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -138,7 +139,10 @@ async function verifyVersionSwitch(browser, report, outputDirectory, baselineDir
     await waitAppraisal(a);
     await collectButton(a).click();
     await state(a, 'museum');
+    const specimens = page => page.evaluate(() => JSON.parse(window.__pc.game.exportSave()).data.collection);
     const kept = await snapshot(a);
+    const original = await specimens(a);
+    assert.equal(original.length, 1);
     const b = await context.newPage();
     await b.goto(url.href);
     await ready(b);
@@ -155,7 +159,8 @@ async function verifyVersionSwitch(browser, report, outputDirectory, baselineDir
     await ready(refreshed);
     const after = await version(refreshed);
     const restored = await snapshot(refreshed);
-    report.result = { ...report.result, twoProductionBuilds: Boolean(baselineDirectory), route: url.href, whileWaiting, after, kept, restored, renderer: game.renderer };
+    assert.deepEqual(await specimens(refreshed), original, 'Saved specimen, identities and appraisal survived the upgrade');
+    report.result = { ...report.result, exactCollection: true, twoProductionBuilds: Boolean(baselineDirectory), route: url.href, whileWaiting, after, kept, restored, renderer: game.renderer };
     if (whileWaiting.some((build) => build !== 'A') || after !== 'B' || restored.count !== kept.count || restored.balance !== kept.balance) {
       throw new Error('Version switch changed an active shell or lost saved progress');
     }

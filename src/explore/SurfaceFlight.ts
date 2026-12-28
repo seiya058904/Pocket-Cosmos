@@ -6,6 +6,7 @@ import { reducedMotion } from '../ui/motion';
 import { heading } from './sighting';
 import { FlightCamera } from './cameraArc';
 import { ScoutCraft } from './ScoutCraft';
+import { SurfaceGuide } from './SurfaceGuide';
 import { SurfaceSampler, type GroundSample } from './SurfaceSampler';
 import type {
   ExploreInputState,
@@ -74,6 +75,7 @@ export interface SurfaceFlightTuning {
 }
 
 const ARCHETYPE_TUNING: Partial<Record<string, Partial<SurfaceFlightTuning>>> = {
+  skyisles: { modeLabel: '云岛巡航', cruiseMul: 4.18, minAltMul: .87, startAltMul: 1.34, maxAltMul: 4.16 },
   lava: { modeLabel: '熔岩低空巡航', minAltMul: 1.55, startAltMul: 2.25, floorClearanceMul: 0.9 },
   ecumenopolis: { modeLabel: '都会空域巡航', minAltMul: 1.45, maxAltMul: 5.2, startAltMul: 2.3, floorClearanceMul: 0.85 },
   ocean: { modeLabel: '海天掠波巡航', minAltMul: 1.05, startAltMul: 1.85 },
@@ -86,7 +88,7 @@ const ARCHETYPE_TUNING: Partial<Record<string, Partial<SurfaceFlightTuning>>> = 
 };
 
 /**
- * True spherical surface flight session for terrestrial planets (all 10 terrestrial archetypes).
+ * True spherical surface flight session for terrestrial planets (all 11 terrestrial archetypes).
  * Simulates in `PlanetView.spin` local coordinates so the craft, shadows and chase camera ride
  * seamlessly with the exact collected world's terrain, oceans, props and landmarks.
  */
@@ -95,6 +97,7 @@ export class SurfaceFlight implements ExploreSession {
   readonly modeLabel: string;
   readonly telemetry: ExploreTelemetry;
 
+  private readonly guide: SurfaceGuide;
   private readonly sampler: SurfaceSampler;
   private readonly craft: ScoutCraft;
   private readonly unit: number;
@@ -177,7 +180,7 @@ export class SurfaceFlight implements ExploreSession {
     const planet = view.planet;
     const info = planet.terrainInfo;
     this.originalSun.copy(initialSunWorld).normalize();
-    this.bodyRadiusKm = Math.max(800, radiusKm || 6371);
+    this.bodyRadiusKm = Math.max(1, radiusKm || 6371);
     this.atmoDensity = THREE.MathUtils.clamp(p.atmoDensity, 0, 1.2);
 
     const overrides = ARCHETYPE_TUNING[spec.archetype] ?? {};
@@ -205,13 +208,16 @@ export class SurfaceFlight implements ExploreSession {
       info?.maxHeight ?? 0.6,
       planet.propSets,
       view.landmarks,
+      view.sky?.chart,
     );
+
+    this.guide = new SurfaceGuide(this.sampler.destinations());
 
     // Choose a dramatic spawn approaching the world's best landmark.
     planet.root.updateMatrixWorld(true);
     _matInv.copy(planet.spin.matrixWorld).invert();
     const sunLocal = _v1.copy(this.originalSun).transformDirection(_matInv).normalize();
-    const spawn = this.sampler.pickSpawn(sunLocal);
+    const spawn = this.sampler.pickSpawn(sunLocal,spec.archetype);
     this.dir.copy(spawn.dir);
     this.fwd.copy(spawn.fwd);
     this.camHeading.copy(spawn.fwd);
@@ -230,7 +236,7 @@ export class SurfaceFlight implements ExploreSession {
     this.craft.setVisible(true);
     this.craft.root.scale.setScalar(craftScale);
     planet.spin.add(this.craft.root);
-    planet.spin.add(this.craft.trailPoints);
+    planet.spin.add(this.craft.wake);
 
     // Dissolve nearby clouds smoothly so flying through cloud decks feels misty rather than clipped.
     view.setFlightCloudFade(this.unit * 6.4);
@@ -249,6 +255,7 @@ export class SurfaceFlight implements ExploreSession {
       viewMode: this.viewMode,
       lightMode: this.lightMode,
       lightSupported: true,
+      guideTarget: this.guide.sites.length ? null : undefined,
       pureView: false,
     };
 
@@ -264,6 +271,12 @@ export class SurfaceFlight implements ExploreSession {
     this.telemetry.viewMode = mode;
     this.craft.setVisible(mode === 'chase');
     if (mode === 'chase') this.craft.clearTrail();
+  }
+
+  toggleGuide(): void {
+    if (this.guide.name) this.guide.stop();
+    else this.guide.start(this.dir,this.fwd);
+    this.telemetry.guideTarget = this.guide.name;
   }
 
   setLightMode(mode: ExploreLightMode): void {
@@ -318,8 +331,6 @@ export class SurfaceFlight implements ExploreSession {
       this.boostSmooth,
       this.unit * 0.54,
       this.fwd,
-      camera,
-      viewportH,
       this.viewMode === 'chase' && this.diveBlend > 0.25,
     );
 
@@ -331,7 +342,7 @@ export class SurfaceFlight implements ExploreSession {
     const altUnits = Math.max(0, this.radius - g.radius);
     const altRange = Math.max(1e-4, (this.tuning.maxAltMul - this.tuning.minAltMul) * this.unit);
     this.telemetry.heading = heading(this.dir, this.fwd, this.telemetry.heading);
-    this.telemetry.altitudeKm = Math.max(1, Math.round(altUnits * this.bodyRadiusKm * 0.28));
+    this.telemetry.altitudeKm = altUnits * this.bodyRadiusKm;
     this.telemetry.altitudeNorm = THREE.MathUtils.clamp((this.targetAlt - this.tuning.minAltMul) / (this.tuning.maxAltMul - this.tuning.minAltMul), 0, 1);
     const maxSpeed = this.unit * this.tuning.cruiseMul * 1.85;
     this.telemetry.speedNorm = THREE.MathUtils.clamp(this.speed / Math.max(maxSpeed, 1e-5), 0, 1);
@@ -347,7 +358,9 @@ export class SurfaceFlight implements ExploreSession {
     this.audioOut.speed = this.telemetry.speedNorm;
     this.audioOut.boost = this.boostSmooth;
     this.audioOut.altitude = THREE.MathUtils.clamp(altUnits / altRange, 0, 1);
-    this.audioOut.atmospheric = THREE.MathUtils.clamp(this.atmoDensity, 0.12, 1);
+    this.audioOut.atmospheric = THREE.MathUtils.clamp(this.atmoDensity, 0, 1);
+    this.audioOut.bank = this.bank / .62;
+    this.audioOut.surface = g.overWater ? 'water' : g.overLava ? 'lava' : undefined;
   }
 
   audioState(): FlightAudioState {
@@ -361,13 +374,17 @@ export class SurfaceFlight implements ExploreSession {
     this.boostSmooth += (boostWant - this.boostSmooth) * (1 - Math.exp(-dt * 6.5));
     this.brakeSmooth += (brakeWant - this.brakeSmooth) * (1 - Math.exp(-dt * 7.5));
 
-    const cruiseSpeed = u * this.tuning.cruiseMul;
+    if (this.guide.name && Math.abs(input.turn)>.055) this.guide.stop();
+    const assisted = this.guide.steer(this.dir,this.fwd,dt);
+    if (this.guide.sites.length) this.telemetry.guideTarget = this.guide.name;
+    const routeSpeed = this.guide.cruise + (1-this.guide.cruise)*this.boostSmooth*.68;
+    const cruiseSpeed = u * this.tuning.cruiseMul*routeSpeed;
     const targetSpeed = cruiseSpeed * (1 + this.boostSmooth * 0.85 - this.brakeSmooth * 0.94);
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * 5.2));
 
     // Responsive yaw with aerodynamic bank-into-turn feel.
     const maxYaw = 1.78 - this.boostSmooth * 0.25;
-    const targetYaw = -input.turn * maxYaw;
+    const targetYaw = -(this.guide.name ? assisted : input.turn) * maxYaw;
     this.yawRate += (targetYaw - this.yawRate) * (1 - Math.exp(-dt * 8.5));
     if (Math.abs(this.yawRate) > 1e-5) {
       this.fwd.applyAxisAngle(this.dir, this.yawRate * dt);
@@ -375,11 +392,14 @@ export class SurfaceFlight implements ExploreSession {
     }
 
     // Move along spherical great circle.
-    const arcAngle = (this.speed * dt) / Math.max(this.radius, 0.5);
+    // Finish the approach before overflying the landmark. Steer and
+    // climb remain live on the last part of the dive.
+    const travel = .057+.943*THREE.MathUtils.smoothstep(this.diveBlend,.69,1);
+    const arcAngle = (this.speed * dt * travel) / Math.max(this.radius, .5);
     advanceGreatCircle(this.dir, this.fwd, arcAngle);
 
     // Target altitude adjusted by climb input.
-    const climbRate = 2.45;
+    const climbRate = (2.57 - this.brakeSmooth*1.42);
     this.targetAlt = THREE.MathUtils.clamp(
       this.targetAlt + input.climb * climbRate * dt,
       this.tuning.minAltMul,
@@ -389,13 +409,18 @@ export class SurfaceFlight implements ExploreSession {
     // The sample directly below is shared with the floor constraint and telemetry.
     let lookCeiling = 0;
     for (let i = 0; i < LOOKAHEAD_STEPS.length; i++) {
-      const distAhead = LOOKAHEAD_STEPS[i] * u * (1 + this.boostSmooth * 0.35);
+      const distAhead = LOOKAHEAD_STEPS[i] * u * (.62+.38*travel+.61*this.boostSmooth-.43*this.brakeSmooth);
+      // Steer the preview along the emerging bend. Looking down the old
+      // tangent during a turn can miss a ridge at the inside wingtip.
+      const anticipation = Math.min(.48,distAhead/Math.max(1e-5,this.speed))*.49;
+      _v2.copy(this.fwd).applyAxisAngle(this.dir,this.yawRate*anticipation);
       const ang = distAhead / Math.max(this.radius, 0.5);
       const c = Math.cos(ang);
       const s = Math.sin(ang);
-      _v1.copy(this.dir).multiplyScalar(c).addScaledVector(this.fwd, s).normalize();
+      _v1.copy(this.dir).multiplyScalar(c).addScaledVector(_v2, s).normalize();
       const g = this.sampler.sample(_v1.x, _v1.y, _v1.z, this.lookSample);
-      const effective = g.ceilingRadius * LOOKAHEAD_WEIGHTS[i] + g.radius * (1 - LOOKAHEAD_WEIGHTS[i]);
+      const effective = g.ceilingRadius * LOOKAHEAD_WEIGHTS[i] + g.radius * (1 - LOOKAHEAD_WEIGHTS[i])
+        - i * u * (.43-.22*this.boostSmooth);
       if (effective > lookCeiling) lookCeiling = effective;
     }
 
@@ -405,8 +430,9 @@ export class SurfaceFlight implements ExploreSession {
     const clampedDesired = Math.min(desiredRadius, maxRadius);
 
     // Critically damped vertical suspension spring.
-    const springK = 26;
-    const damp = 9.5;
+    const rate = clampedDesired > this.radius ? 6.95+1.26*this.boostSmooth : 5.35;
+    const springK = rate*rate;
+    const damp = 1.95*rate;
     const acc = (clampedDesired - this.radius) * springK - this.radialVel * damp;
     this.radialVel += acc * dt;
     this.radius += this.radialVel * dt;
@@ -513,7 +539,10 @@ export class SurfaceFlight implements ExploreSession {
       const nose = _v2.copy(_camPosL).normalize();
       const floor = this.sampler.sample(nose.x, nose.y, nose.z, this.camSample).ceilingRadius;
       _camPosL.setLength(Math.max(_camPosL.length(), floor + u * 0.35));
-      const lookPitch = -0.14 - this.brakeSmooth * 0.18 + input.lookPitch * 0.35;
+      const dip = Math.acos(THREE.MathUtils.clamp(this.sampler.oceanRadius/_camPosL.length(),.45,1));
+      const want = THREE.MathUtils.clamp(dip-.055+this.brakeSmooth*.195,.175,.716);
+      this.camLookPitch.value += (want-this.camLookPitch.value)*(1-Math.exp(-dt*5.8));
+      const lookPitch = -Math.tan(this.camLookPitch.value-input.lookPitch*.49);
       _camTargetL
         .copy(_camPosL)
         .addScaledVector(_v1, u * 5.0)
@@ -539,15 +568,14 @@ export class SurfaceFlight implements ExploreSession {
         this.camPosSmooth.copy(wantPos);
         this.camSettled = true;
       } else {
-        const k = 1 - Math.exp(-dt * 11.0);
+        const k = 1 - Math.exp(-dt * (this.radialVel > 0 ? 14. : 10.));
         this.camPosSmooth.lerp(wantPos, k);
         // Keep smoothed camera safely outside terrain too.
         const rLen = this.camPosSmooth.length();
         const smDir = _v4.copy(this.camPosSmooth).divideScalar(Math.max(rLen, 1e-4));
         const gSm = this.sampler.sample(smDir.x, smDir.y, smDir.z, this.camSample);
-        if (rLen < gSm.ceilingRadius + u * 0.55) {
-          this.camPosSmooth.copy(smDir).multiplyScalar(gSm.ceilingRadius + u * 0.55);
-        }
+        const floor = Math.max(gSm.ceilingRadius + u * .55, this.radius+u*1.09);
+        if (rLen < floor) this.camPosSmooth.copy(smDir).multiplyScalar(floor);
       }
       _camPosL.copy(this.camPosSmooth);
 
@@ -556,15 +584,20 @@ export class SurfaceFlight implements ExploreSession {
       const refR = Math.min(rCam - 1e-3, this.sampler.oceanRadius);
       const horizonDip = Math.acos(THREE.MathUtils.clamp(refR / rCam, 0.1, 1));
       const halfV = THREE.MathUtils.degToRad(chaseFov * 0.5);
-      const wantPitch = THREE.MathUtils.clamp(horizonDip - halfV * (0.32 - this.brakeSmooth * 0.26) - input.lookPitch * 0.28, 0.06, 0.68);
+      const wantPitch = THREE.MathUtils.clamp(horizonDip - halfV * (0.32 - this.brakeSmooth * 0.26), 0.06, 0.72);
       this.camLookPitch.value += (wantPitch - this.camLookPitch.value) * (1 - Math.exp(-dt * 7.0));
 
       const radial = _v4.copy(_camPosL).normalize();
       const fwdHoriz = _v5.copy(_v1).addScaledVector(radial, -_v1.dot(radial)).normalize();
+      // Keep the skiff in the middle third even above steep terrain.
+      // Apply the pilot's look offset outside the automatic framing.
+      const toShip = _v3.copy(this.craft.root.position).sub(_camPosL);
+      const axis = Math.atan2(-toShip.dot(radial),toShip.dot(fwdHoriz));
+      const pitch = THREE.MathUtils.clamp(this.camLookPitch.value,axis-.172,axis+.129) - input.lookPitch*.31;
       const lookDir = _v2
         .copy(fwdHoriz)
-        .multiplyScalar(Math.cos(this.camLookPitch.value))
-        .addScaledVector(radial, -Math.sin(this.camLookPitch.value))
+        .multiplyScalar(Math.cos(pitch))
+        .addScaledVector(radial, -Math.sin(pitch))
         .normalize();
       _camTargetL.copy(_camPosL).addScaledVector(lookDir, u * 6.0);
 
@@ -598,7 +631,7 @@ export class SurfaceFlight implements ExploreSession {
     this.disposed = true;
     if (this.sharedCraft) this.craft.detach();
     else this.craft.dispose();
-    this.view.planet.shadowReach = 0;
+    this.view.planet.shadowReach = this.view.sky?.radius ?? 0;
     this.view.setFlightCloudFade(0);
     this.setSun(this.originalSun);
   }

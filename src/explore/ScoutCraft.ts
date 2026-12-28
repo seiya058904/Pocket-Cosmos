@@ -1,50 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SHADOW_LAYER } from '../render/SunShadow';
-
-const TRAIL_CAP = 360;
-
-const TRAIL_VERT = /* glsl */ `
-attribute float aSize;
-attribute vec4 aColor;
-uniform float uPxScale;
-varying vec4 vColor;
-void main() {
-  vColor = aColor;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  float dist = max(-mv.z, 0.01);
-  gl_PointSize = clamp(aSize * uPxScale / dist, 1.0, 48.0);
-  gl_Position = projectionMatrix * mv;
-}
-`;
-
-const TRAIL_FRAG = /* glsl */ `
-varying vec4 vColor;
-void main() {
-  vec2 q = gl_PointCoord * 2.0 - 1.0;
-  float r2 = dot(q, q);
-  if (r2 > 1.0) discard;
-  float glow = exp(-r2 * 3.8);
-  gl_FragColor = vec4(vColor.rgb * glow, vColor.a * glow);
-}
-`;
-
-const NOZZLE_LOCAL = [
-  new THREE.Vector3(-0.18, -0.02, -0.58),
-  new THREE.Vector3(0.18, -0.02, -0.58),
-  new THREE.Vector3(0, 0.0, -0.64),
-] as const;
+import { IonWake } from './IonWake';
 
 /**
  * Original Pocket Cosmos procedural Observatory Scout Skiff (观星勘探艇):
  * ivory porcelain fuselage, brushed-brass astrolabe ring & wing spars, sapphire canopy,
- * twin amber-cyan HDR ion thrusters and zero-allocation pooled contrail sprites.
+ * twin amber-cyan HDR ion thrusters and five continuous ion and wingtip trails.
  * Local coordinates: +Z forward, +Y up, +X left (fits Three's lookAt / basis convention).
  */
 export class ScoutCraft {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
-  readonly trailPoints: THREE.Points;
+  readonly wake = new IonWake();
 
   private readonly gyroRing: THREE.Mesh;
   private readonly thrusterMat: THREE.MeshBasicMaterial;
@@ -52,51 +20,52 @@ export class ScoutCraft {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
-  // Pooled ion contrail particles in the craft's parent frame (planet-local or world).
-  private readonly pPos = new Float32Array(TRAIL_CAP * 3);
-  private readonly pVel = new Float32Array(TRAIL_CAP * 3);
-  private readonly pCol = new Float32Array(TRAIL_CAP * 4);
-  private readonly pSize = new Float32Array(TRAIL_CAP);
-  private readonly pAge = new Float32Array(TRAIL_CAP);
-  private readonly pLife = new Float32Array(TRAIL_CAP);
-  private readonly pBaseSize = new Float32Array(TRAIL_CAP);
-  private readonly pHot = new Float32Array(TRAIL_CAP);
-  private trailCount = 0;
-  private emitCarry = 0;
-  private hasPrevPos = false;
-  private readonly prevPos = new THREE.Vector3();
-  private readonly trailGeo: THREE.BufferGeometry;
-  private readonly trailMat: THREE.ShaderMaterial;
-
-  private readonly tmpA = new THREE.Vector3();
-  private readonly tmpB = new THREE.Vector3();
-  private readonly tmpC = new THREE.Vector3();
-
   constructor(castShadow = true) {
     this.root.name = 'ObservatoryScoutCraft';
     this.root.add(this.body);
 
     const ceramic = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0xeee5d2,
+      color: 0xfff7e8, emissive: 0x292030,
       roughness: 0.34,
       metalness: 0.14,
     }));
     const brass = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0xd9bc82,
+      color: 0xffce75, emissive: 0x4c2b13,
       roughness: 0.26,
-      metalness: 0.86,
+      metalness: 0.68,
     }));
     const slate = this.trackMat(new THREE.MeshStandardMaterial({
       color: 0x26314c,
       roughness: 0.42,
       metalness: 0.52,
     }));
-    const canopy = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0x3b86d4,
-      emissive: 0x163864,
-      emissiveIntensity: 0.55,
-      roughness: 0.12,
-      metalness: 0.22,
+    const canopy = this.trackMat(new THREE.ShaderMaterial({
+      name: 'ScoutCanopy',
+      vertexShader: /* glsl */ `
+        varying vec3 vGlass;
+        varying vec3 vPos;
+        void main(){
+          vec4 p = modelViewMatrix*vec4(position,1.);
+          vPos = p.xyz;
+          vGlass = normalMatrix*normal;
+          gl_Position = projectionMatrix*p;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vGlass;
+        varying vec3 vPos;
+        void main() {
+          vec3 eye = -normalize(vPos), n = normalize(vGlass);
+          vec3 ray = reflect(-eye,n);
+          float rim = pow(1.-clamp(dot(eye,n),0.,1.),2.7);
+          float sky = smoothstep(-.2,.12,ray.y+.31*ray.x);
+          vec3 glass = mix(vec3(.016,.043,.113),vec3(.018,.34,.72),sky);
+          glass *= .6+.52*(1.-abs(ray.y));
+          glass += vec3(.9,1.2,1.29)*pow(max(0.,dot(ray,normalize(vec3(-.22,.6,.8)))),38.);
+          glass += rim*vec3(.27,1.04,1.41);
+          gl_FragColor = vec4(glass,1.);
+        }
+      `,
     }));
     this.thrusterMat = this.trackMat(new THREE.MeshBasicMaterial({
       color: new THREE.Color(1.4, 2.3, 3.2),
@@ -113,86 +82,106 @@ export class ScoutCraft {
       return m;
     };
 
-    // Sculpted teardrop ceramic fuselage (+Z nose, -Z stern).
-    const hull = addPart(new THREE.SphereGeometry(0.24, 18, 12), ceramic);
-    hull.scale.set(0.95, 0.62, 2.45);
-    hull.position.set(0, 0, 0.04);
-
-    // Tapered nose cone & brass astrolabe needle.
-    const nose = addPart(new THREE.ConeGeometry(0.16, 0.48, 12), ceramic);
-    nose.rotation.x = Math.PI / 2;
-    nose.position.set(0, -0.01, 0.68);
-    const probeTip = addPart(new THREE.CylinderGeometry(0.012, 0.024, 0.24, 8), brass);
-    probeTip.rotation.x = Math.PI / 2;
-    probeTip.position.set(0, -0.01, 0.96);
-
-    // Sapphire observatory canopy.
-    const dome = addPart(new THREE.SphereGeometry(0.145, 14, 10), canopy);
-    dome.scale.set(0.9, 0.7, 1.55);
-    dome.position.set(0, 0.11, 0.18);
-
-    // Swept dorsal & ventral brass keel ribs.
-    const dorsalFin = addPart(new THREE.BoxGeometry(0.032, 0.22, 0.52), brass);
-    dorsalFin.position.set(0, 0.14, -0.26);
-    dorsalFin.rotation.x = -0.35;
-
-    // Swept dual wings with positive winding on both sides (never negative-scale geometry).
-    const wingExtrude = { depth: 0.04, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 1 };
-    const makeWingGeo = (side: -1 | 1): THREE.BufferGeometry => {
-      const s = new THREE.Shape();
-      if (side > 0) {
-        s.moveTo(0.14, 0.28);
-        s.lineTo(0.86, -0.18);
-        s.lineTo(0.82, -0.34);
-        s.lineTo(0.14, -0.36);
-      } else {
-        s.moveTo(-0.14, 0.28);
-        s.lineTo(-0.14, -0.36);
-        s.lineTo(-0.82, -0.34);
-        s.lineTo(-0.86, -0.18);
-      }
-      s.closePath();
-      const g = new THREE.ExtrudeGeometry(s, wingExtrude);
-      g.rotateX(Math.PI / 2);
-      g.translate(0, 0.02, 0);
-      return g;
+    // Lenticular porcelain pressure hull, recess around the sapphire
+    // window and a repeating golden meridian from bow to stern.
+    const oval = (x: number,y: number,z: number, w: number,h: number,l: number, mat: THREE.Material, detail = 12) => {
+      const mesh = addPart(new THREE.SphereGeometry(1,detail,Math.max(6,Math.floor(detail*.66))),mat,castShadow && mat !== this.beaconMat);
+      mesh.position.set(x,y,z);
+      mesh.scale.set(w,h,l);
+      return mesh;
     };
-    const leftWing = addPart(makeWingGeo(1), ceramic);
-    leftWing.position.set(0, -0.02, 0);
-    const rightWing = addPart(makeWingGeo(-1), ceramic);
-    rightWing.position.set(0, -0.02, 0);
+    const cone = (x: number,y: number,z: number, fore: number,aft: number,len: number, mat: THREE.Material) => {
+      const mesh = addPart(new THREE.CylinderGeometry(fore,aft,len,12),mat);
+      mesh.rotation.x = Math.PI*.5;
+      mesh.position.set(x,y,z);
+      return mesh;
+    };
+    oval(0,-.009,.032,.241,.158,.676,slate,16);
+    oval(0,.029,.107,.222,.15,.685,ceramic,16);
+    oval(0,.063,.18,.192,.117,.481,brass,14);
+    oval(0,.084,.206,.174,.115,.392,slate,14);
+    oval(0,.108,.206,.157,.118,.351,canopy,18);
+    const cap = addPart(new THREE.TorusGeometry(.15,.0095,5,18,Math.PI),brass);
+    cap.position.set(0,.106,.121);
+    cap.scale.y = .802;
+    cap.rotation.x = .20;
+    cone(0,.018,.776,.016,.13,.372,ceramic);
+    cone(0,.018,.917,.011,.043,.21,brass);
+    oval(0,.015,.994,.016,.016,.026,this.beaconMat,7);
 
-    // Brass leading-edge wing spars & warm navigation strobes (symmetric on +X and -X).
-    for (const side of [-1, 1] as const) {
-      const spar = addPart(new THREE.BoxGeometry(0.82, 0.028, 0.056), brass);
-      spar.position.set(side * 0.5, -0.01, 0.05);
-      spar.rotation.y = side * 0.568;
-
-      const nacelle = addPart(new THREE.CylinderGeometry(0.068, 0.056, 0.44, 10), slate);
-      nacelle.rotation.x = Math.PI / 2;
-      nacelle.position.set(side * 0.18, -0.02, -0.34);
-
-      const collar = addPart(new THREE.TorusGeometry(0.064, 0.012, 6, 12), brass);
-      collar.position.set(side * 0.18, -0.02, -0.55);
-
-      const core = addPart(new THREE.CircleGeometry(0.048, 10), this.thrusterMat, false);
+    // The airfoil is cambered in span, with a separate swept trailing
+    // feather and a return on each tip. Cut-outs show the sky between.
+    const foil = (side: number, mat: THREE.Material, y: number, depth: number,
+      outline: number[][], bevel = .007, cant = 0) => {
+      const shape = new THREE.Shape(outline.map(([x,z]) => new THREE.Vector2(side*x,z)));
+      const g = new THREE.ExtrudeGeometry(shape,{
+        depth, bevelEnabled: bevel>0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1,
+      });
+      g.rotateX(Math.PI*.5);
+      const p = g.getAttribute('position');
+      for (let i=0; i<p.count; i++) {
+        const x = Math.abs(p.getX(i));
+        const lift = x*.019 + Math.max(0,x-.42)**2*.38 + Math.max(0,x-.71)*cant;
+        p.setY(i,p.getY(i)+lift+y);
+      }
+      g.computeVertexNormals();
+      addPart(g,mat);
+    };
+    for (const s of [-1,1]) {
+      foil(s,slate,.018,.069,[[.11,.403],[.32,.245],[.67,-.061],[.948,-.451],[.675,-.304],
+        [.454,-.164],[.317,-.328],[.186,-.505],[.092,-.253]],.007,.455);
+      foil(s,ceramic,.04,.048,[[.113,.381],[.289,.257],[.704,-.118],[.943,-.438],
+        [.753,-.30],[.564,-.149],[.36,-.069],[.157,.053]]);
+      foil(s,brass,.059,.022,[[.157,.408],[.37,.217],[.721,-.113],[.94,-.423],
+        [.685,-.127],[.338,.166],[.169,.31]],.004);
+      foil(s,ceramic,.032,.043,[[.306,-.072],[.527,-.161],[.783,-.416],
+        [.691,-.423],[.348,-.308]],.004);
+      foil(s,brass,.05,.015,[[.39,-.191],[.512,-.217],[.736,-.401],[.667,-.37]],.002);
+      foil(s,slate,.057,.023,[[.49,.036],[.571,-.019],[.786,-.271],[.65,-.128]],.003);
+      foil(s,brass,.04,.054,[[.72,-.173],[.959,-.46],[.867,-.423],[.722,-.302]],.005,.49);
+      // The two foreplanes bracket the sensor window.
+      foil(s,ceramic,.044,.038,[[.105,.59],[.214,.504],[.382,.251],[.206,.315],[.09,.437]],.005);
+      foil(s,brass,.064,.011,[[.133,.579],[.224,.484],[.362,.278],[.285,.356]],.002);
+      oval(s*.917,.211,-.417,.025,.024,.053,this.beaconMat,8);
+      // Engine spine covers the root of the elevon. Brass heat shields
+      // run in a separate line along the two dark exhaust ports.
+      const x = s*.282;
+      oval(x,.012,-.128,.104,.094,.461,slate,12);
+      oval(x,.041,-.111,.093,.092,.371,ceramic,12);
+      oval(x,.114,-.16,.033,.03,.283,brass,10);
+      cone(x,-.004,-.411,.101,.08,.264,slate);
+      cone(x,-.004,-.438,.106,.094,.055,brass);
+      cone(x,-.004,-.505,.092,.076,.088,slate);
+      cone(x,-.004,-.539,.081,.084,.018,brass);
+      cone(x,-.004,-.55,.073,.059,.019,slate);
+      for (let i=0; i<3; i++) {
+        const baffle = addPart(new THREE.BoxGeometry(.089,.018,.024),slate);
+        baffle.position.set(x,.133-i*.008,-.22-i*.062);
+        baffle.rotation.y = s*.226;
+      }
+      const core = addPart(new THREE.CircleGeometry(.052,14),this.thrusterMat,false);
       core.rotation.y = Math.PI;
-      core.position.set(side * 0.18, -0.02, -0.57);
-
-      const tip = addPart(new THREE.SphereGeometry(0.028, 8, 6), this.beaconMat, false);
-      tip.position.set(side * 0.84, -0.02, -0.25);
+      core.position.set(x,-.004,-.561);
     }
 
-    // Center drive nozzle & signature rotating astrolabe gimbal ring.
-    const centerDrive = addPart(new THREE.CylinderGeometry(0.088, 0.072, 0.34, 12), slate);
-    centerDrive.rotation.x = Math.PI / 2;
-    centerDrive.position.set(0, 0, -0.44);
-    const centerGlow = addPart(new THREE.CircleGeometry(0.064, 12), this.thrusterMat, false);
+    // Central bell and an off-axis astrolabe with a physical index.
+    cone(0,.009,-.413,.161,.123,.389,slate);
+    cone(0,.009,-.543,.148,.134,.067,brass);
+    cone(0,.009,-.587,.132,.113,.064,slate);
+    cone(0,.009,-.621,.121,.11,.019,brass);
+    const centerGlow = addPart(new THREE.RingGeometry(.033,.087,18),this.thrusterMat,false);
     centerGlow.rotation.y = Math.PI;
-    centerGlow.position.set(0, 0, -0.62);
-
-    this.gyroRing = addPart(new THREE.TorusGeometry(0.32, 0.014, 8, 28), brass);
-    this.gyroRing.position.set(0, 0.01, -0.24);
+    centerGlow.position.set(0,.009,-.633);
+    oval(0,.01,-.636,.031,.031,.017,this.beaconMat,8);
+    const gimbal = [new THREE.TorusGeometry(.259,.014,6,32) as THREE.BufferGeometry];
+    for (let i=0; i<12; i++) {
+      const tick = new THREE.BoxGeometry(.012,i%3===0 ? .054 : .024,.017);
+      tick.translate(0,.25,0).rotateZ(i*Math.PI/6);
+      gimbal.push(tick);
+    }
+    this.gyroRing = addPart(mergeGeometries(gimbal),brass);
+    for (const g of gimbal) g.dispose();
+    this.gyroRing.position.set(0,.013,-.255);
 
     // Each material has a single shadow mask on this craft. The rotating
     // gimbal keeps its own transform. No vertex welding or normal changes.
@@ -224,32 +213,6 @@ export class ScoutCraft {
       if (child instanceof THREE.Mesh) this.geometries.push(child.geometry);
     }
 
-    // Pooled additive ion contrails (live in parent coordinate space, not attached to craft rotation).
-    this.trailGeo = new THREE.BufferGeometry();
-    const posAttr = new THREE.BufferAttribute(this.pPos, 3);
-    const colAttr = new THREE.BufferAttribute(this.pCol, 4);
-    const sizeAttr = new THREE.BufferAttribute(this.pSize, 1);
-    posAttr.setUsage(THREE.DynamicDrawUsage);
-    colAttr.setUsage(THREE.DynamicDrawUsage);
-    sizeAttr.setUsage(THREE.DynamicDrawUsage);
-    this.trailGeo.setAttribute('position', posAttr);
-    this.trailGeo.setAttribute('aColor', colAttr);
-    this.trailGeo.setAttribute('aSize', sizeAttr);
-    this.trailGeo.setDrawRange(0, 0);
-
-    this.trailMat = new THREE.ShaderMaterial({
-      name: 'ScoutIonTrail',
-      uniforms: { uPxScale: { value: 600 } },
-      vertexShader: TRAIL_VERT,
-      fragmentShader: TRAIL_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.trailPoints = new THREE.Points(this.trailGeo, this.trailMat);
-    this.trailPoints.name = 'ScoutIonTrailPoints';
-    this.trailPoints.frustumCulled = false;
-    this.trailPoints.renderOrder = 12;
   }
 
   private trackMat<T extends THREE.Material>(m: T): T {
@@ -259,14 +222,12 @@ export class ScoutCraft {
 
   setVisible(visible: boolean): void {
     this.root.visible = visible;
-    this.trailPoints.visible = visible;
+    this.wake.visible = visible;
+    if (!visible) this.wake.reset();
   }
 
   clearTrail(): void {
-    this.trailCount = 0;
-    this.emitCarry = 0;
-    this.hasPrevPos = false;
-    this.trailGeo.setDrawRange(0, 0);
+    this.wake.reset();
   }
 
   /** Animate gyro ring, thruster intensity, and emit/step ion contrails in the craft's parent frame. */
@@ -276,12 +237,10 @@ export class ScoutCraft {
     boost: number,
     unitScale: number,
     parentForward: THREE.Vector3,
-    camera: THREE.PerspectiveCamera,
-    viewportH: number,
     emit = true,
   ): void {
-    this.gyroRing.rotation.z = time * (1.4 + boost * 3.8);
-    this.gyroRing.rotation.x = Math.sin(time * 0.9) * 0.22;
+    this.gyroRing.rotation.z += dt * (1.4 + boost * 3.8);
+    this.gyroRing.rotation.x = .66 + Math.sin(time * .9) * .162;
 
     // Thruster glow shifts from calm observatory amber-cyan to bright ionized sapphire on boost.
     const glow = 1.0 + boost * 1.4;
@@ -293,123 +252,13 @@ export class ScoutCraft {
     const pulse = 0.72 + 0.28 * Math.sin(time * 4.2);
     this.beaconMat.color.setRGB(2.4 * pulse, 1.75 * pulse, 0.72 * pulse);
 
-    // Step existing trail sprites (swap-remove dead sprites, zero allocations).
-    const drag = Math.exp(-dt * 2.4);
-    let i = 0;
-    while (i < this.trailCount) {
-      const age = this.pAge[i] + dt;
-      const life = this.pLife[i];
-      if (age >= life) {
-        const last = --this.trailCount;
-        if (i < last) {
-          this.pPos[i * 3] = this.pPos[last * 3];
-          this.pPos[i * 3 + 1] = this.pPos[last * 3 + 1];
-          this.pPos[i * 3 + 2] = this.pPos[last * 3 + 2];
-          this.pVel[i * 3] = this.pVel[last * 3];
-          this.pVel[i * 3 + 1] = this.pVel[last * 3 + 1];
-          this.pVel[i * 3 + 2] = this.pVel[last * 3 + 2];
-          this.pAge[i] = this.pAge[last];
-          this.pLife[i] = this.pLife[last];
-          this.pBaseSize[i] = this.pBaseSize[last];
-          this.pHot[i] = this.pHot[last];
-        }
-        continue;
-      }
-      this.pAge[i] = age;
-      this.pVel[i * 3] *= drag;
-      this.pVel[i * 3 + 1] *= drag;
-      this.pVel[i * 3 + 2] *= drag;
-      this.pPos[i * 3] += this.pVel[i * 3] * dt;
-      this.pPos[i * 3 + 1] += this.pVel[i * 3 + 1] * dt;
-      this.pPos[i * 3 + 2] += this.pVel[i * 3 + 2] * dt;
-      i++;
-    }
-
-    // Emit smooth continuous ribbon particles interpolated along the craft's motion segment.
-    if (emit && this.root.visible) {
-      const moved = this.hasPrevPos ? this.prevPos.distanceTo(this.root.position) : 0;
-      const distSteps = moved > 1e-6 ? moved / Math.max(unitScale * 0.11, 1e-4) : 0;
-      const rate = 34 + boost * 44;
-      this.emitCarry = Math.min(8, this.emitCarry + Math.max(rate * dt, distSteps));
-      const nEmit = Math.min(6, Math.floor(this.emitCarry));
-      this.emitCarry -= nEmit;
-      const scale = this.root.scale.x;
-      for (let e = 0; e < nEmit; e++) {
-        const frac = nEmit > 1 ? (e + 1) / nEmit : 1;
-        if (this.hasPrevPos) {
-          this.tmpC.lerpVectors(this.prevPos, this.root.position, frac);
-        } else {
-          this.tmpC.copy(this.root.position);
-        }
-        const subAge = (1 - frac) * dt;
-        for (let nz = 0; nz < NOZZLE_LOCAL.length; nz++) {
-          if (this.trailCount >= TRAIL_CAP) break;
-          if (nz === 2 && boost < 0.15 && (e & 1) === 1) continue;
-          const idx = this.trailCount++;
-          this.tmpA.copy(NOZZLE_LOCAL[nz]).multiplyScalar(scale);
-          this.tmpA.applyQuaternion(this.root.quaternion).add(this.tmpC);
-          const jitter = unitScale * 0.025;
-          const jx = Math.sin(time * 91.3 + idx * 17.7) * 0.5 * jitter;
-          const jy = Math.cos(time * 73.1 + idx * 11.3) * 0.5 * jitter;
-          const jz = Math.sin(time * 57.9 + idx * 29.1) * 0.5 * jitter;
-          this.pPos[idx * 3] = this.tmpA.x + jx;
-          this.pPos[idx * 3 + 1] = this.tmpA.y + jy;
-          this.pPos[idx * 3 + 2] = this.tmpA.z + jz;
-          const exhaustSpeed = unitScale * (0.95 + boost * 1.9);
-          this.tmpB.copy(parentForward).multiplyScalar(-exhaustSpeed);
-          this.pVel[idx * 3] = this.tmpB.x;
-          this.pVel[idx * 3 + 1] = this.tmpB.y;
-          this.pVel[idx * 3 + 2] = this.tmpB.z;
-          this.pAge[idx] = subAge;
-          this.pLife[idx] = 0.24 + boost * 0.22 + (nz === 2 ? 0.06 : 0);
-          this.pBaseSize[idx] = unitScale * (nz === 2 ? 0.29 : 0.23) * (1 + boost * 0.4);
-          this.pHot[idx] = nz === 2 ? Math.min(1, 0.55 + boost * 0.45) : boost;
-        }
-      }
-      this.prevPos.copy(this.root.position);
-      this.hasPrevPos = true;
-    } else {
-      this.hasPrevPos = false;
-    }
-
-    // Upload live attributes.
-    for (let k = 0; k < this.trailCount; k++) {
-      const t = this.pAge[k] / Math.max(this.pLife[k], 1e-4);
-      const fade = (1 - t) * (1 - t);
-      const hot = this.pHot[k];
-      this.pSize[k] = this.pBaseSize[k] * (1 - t * 0.52);
-      // Warm golden-ivory at cruise blending into bright sky-cyan under boost.
-      const r = (1.12 * (1 - hot) + 0.52 * hot) * fade * 1.15;
-      const g = (0.92 * (1 - hot) + 1.38 * hot) * fade * 1.15;
-      const b = (0.60 * (1 - hot) + 2.45 * hot) * fade * 1.15;
-      this.pCol[k * 4] = r;
-      this.pCol[k * 4 + 1] = g;
-      this.pCol[k * 4 + 2] = b;
-      this.pCol[k * 4 + 3] = fade * 0.62;
-    }
-
-    this.trailMat.uniforms.uPxScale.value = (camera.projectionMatrix.elements[5] * viewportH) * 0.5;
-    this.trailGeo.setDrawRange(0, this.trailCount);
-    if (this.trailCount > 0) {
-      const pa = this.trailGeo.getAttribute('position') as THREE.BufferAttribute;
-      const ca = this.trailGeo.getAttribute('aColor') as THREE.BufferAttribute;
-      const sa = this.trailGeo.getAttribute('aSize') as THREE.BufferAttribute;
-      pa.clearUpdateRanges();
-      ca.clearUpdateRanges();
-      sa.clearUpdateRanges();
-      pa.addUpdateRange(0, this.trailCount * 3);
-      ca.addUpdateRange(0, this.trailCount * 4);
-      sa.addUpdateRange(0, this.trailCount);
-      pa.needsUpdate = true;
-      ca.needsUpdate = true;
-      sa.needsUpdate = true;
-    }
-    void this.tmpC;
+    if (emit && this.root.visible) this.wake.update(this.root,dt,boost,unitScale,parentForward);
+    else this.wake.reset();
   }
 
   detach(): void {
     this.root.removeFromParent();
-    this.trailPoints.removeFromParent();
+    this.wake.removeFromParent();
     this.clearTrail();
   }
 
@@ -417,7 +266,6 @@ export class ScoutCraft {
     this.detach();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
-    this.trailGeo.dispose();
-    this.trailMat.dispose();
+    this.wake.dispose();
   }
 }

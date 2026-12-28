@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { QualityLevel } from '../../render/quality';
 import type { AtmosphereSource, BodyAnchor, BodyEmission, BodyView } from '../BodyView';
 import { COMMON_GLSL } from './glsl';
-import { acquireNoise3D, releaseNoise3D } from './noise3d';
+import { acquireNoise3D, releaseNoise3D } from '../../render/noise3d';
 import type { BlackHoleParams } from './params';
 import { band, ease, smooth } from './reveal';
 
@@ -70,7 +70,7 @@ uniform vec3 uWormA;
 uniform vec3 uWormB;
 uniform mat3 uWormRot;
 uniform samplerCube uSky;
-uniform float uSkyOn;
+uniform float uSkyIntensity;
 varying vec3 vLocal;
 
 const float LAYER_T = 9.0;
@@ -100,9 +100,11 @@ float discGas(float ang, float x, float lr, float dk) {
 // filaments, with knots where they reconnect.
 float filaments(float ang, float x, float lr, float px) {
   float omega = 0.5 * pow(max(x, 0.75), -1.5);
-  float a = ang - omega * uTime * 0.6;
+  // A rigid winding with a bounded shear corrugation stays resolved at
+  // arbitrary session times. The orbital phase is periodic in angle.
+  float a = ang - 0.18*uTime - 1.21*omega*sin(uTime*0.27 + 3.*lr);
   float warp = tnoise(vec3(cos(a) * 0.25, sin(a) * 0.25, lr * 1.2) + uNoiseOff) - 0.5;
-  float ph = 9.0 * a + 13.0 * lr + warp * 5.0;
+  float ph = 10.0 * a + 13.0 * lr + warp * 5.0;
   float ridge = pow(1.0 - abs(sin(ph)), 10.0);
   float ridge2 = pow(1.0 - abs(sin(ph * 0.5 + 1.3 + warp * 3.0)), 4.0);
   float knot = smoothstep(0.62, 0.8, tnoise(vec3(cos(a) * 0.6, sin(a) * 0.6, lr * 3.0) + uNoiseOff.yzx));
@@ -114,6 +116,7 @@ float filaments(float ang, float x, float lr, float px) {
 // One crossing of the disc plane: premultiplied colour and opacity.
 vec4 discSample(vec3 pc, float rc, vec3 dir) {
   vec4 outc = vec4(0.0);
+  if (rc < 1e-5) return outc;
   float ang = atan(pc.z, pc.x) * uSpin;
   // --- the stardust disc of the formation, spiralling inwards ---
   if (uDust > 0.001) {
@@ -133,7 +136,10 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
 
   float x = rc / uDiscIn;
   float xo = uDiscOut / uDiscIn;
-  float px = distance(pc, uCamLocal) * uFootprint;
+  // A grazing beam covers a longer strip of gas. Band-limit fine radial
+  // lanes there and in the tiny higher-order images above the shadow.
+  float stretch = inversesqrt(max(0.084,abs(dir.y)));
+  float px = distance(pc,uCamLocal) * uFootprint * stretch;
   float dk = 0.0;
 #if DETAIL
   dk = 1.0 - smoothstep(0.006, 0.016, px);
@@ -199,18 +205,39 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
   vec4 braid = tnoise4(uv * vec3(0.37, 0.37, 1.0) + uNoiseOff);
   float resolve = 1.0 - smoothstep(0.005, 0.024, px / max(rc, 0.05));
   float strand = (braid.r - 0.5) * 1.45 + (braid.b - 0.5) * 0.59;
-  dens *= max(0.16, 1.0 + strand * resolve);
-  float k = mix(uKOut, uKIn, pow(t01, 0.7)) + log2(g) * 1.3;
-  k += (0.63 * resolve * strand - 0.24) * uIgnite;
+  // Short turbulent wakes with a common orbital drift. Keep all angular
+  // terms periodic at ±π and bound their shear over long exhibitions.
+  vec3 eddy = vec3(uv.xy*0.83, lr*1.7) + (braid.xyz-0.5)*0.065 + uNoiseOff;
+  vec4 corrugation = tnoise4(eddy);
+  float shear = 3.4*(corrugation.y - 0.5) + 0.49*strand;
+  float ridge = exp(-abs(corrugation.w - 0.54 + 0.14*strand)*20.) * resolve;
+  float hatch = 0.;
+#if DETAIL
+  if (dk > 0.001) {
+    vec3 micro = tnoise4(eddy*vec3(3.37,3.37,4.6) + 0.23*corrugation.rgb).zwy;
+    hatch = (micro.x*0.61 + micro.z*0.39 - 0.5) * 1.35 * dk;
+    ridge += 0.93*exp(-abs(micro.y - 0.48 + 0.17*hatch)*17.)*dk;
+  }
+#endif
+  float pocket = smoothstep(0.14,0.97,0.69*gas + 0.35*corrugation.r + 0.19*hatch);
+  float glow = 0.52*ridge + 0.34*shear + 0.75*hatch;
+  dens *= max(0.135, 0.79 + resolve * (0.85*strand + glow + 0.32*(pocket-0.42)));
+  float k = mix(uKOut, uKIn, pow(t01, 0.72)) + log2(g)*1.29;
+  k += (0.61*resolve*strand + 0.57*glow - 0.45) * uIgnite;
   // Fresh gas glows dull red while the disc ignites.
   k -= (1.0 - smoothstep(0.25, 0.9, uIgnite)) * 1.4;
   vec3 col = heatRamp(k) * uTint;
+#if STYLE == 3
+  float aurora = 0.5 + 0.5*sin(7.7*lr + 2.1*gas);
+  col = mix(col,mix(uTint*uTint, uTint.brg, aurora) * vec3(0.66,0.87,1.22),0.61);
+#endif
+  col = mix(col, col*vec3(0.4,0.63,1.2) + vec3(0.046,0.042,0.23)*ridge, uQuasar*0.81);
   float I = (prof * dens + plunge * 0.12) * boost * uBright * 3.2 * lit;
   // A brief over-brightening as the disc flashes on.
   I *= 1.0 + 1.5 * smoothstep(0.0, 0.15, uIgnite) * (1.0 - smoothstep(0.15, 0.55, uIgnite));
 #if REFINED
   // Soft highlight roll-off before scene bloom, retaining channel ratios on the approaching side.
-  I = I / (1.0 + I * 0.27);
+  I = I / (1.0 + I * 0.34);
 #endif
   // Optically thick in the bright body of the disc, thin at the edges; slabs thicken at grazing angles.
   float tau = (edge * outer * (0.7 + 0.8 * min(dens, 1.2)) + plunge * 0.15) * lit * (1.1 + uThick);
@@ -220,19 +247,28 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
   return outc;
 }
 
-// The far side of the wormhole: another galaxy's sky (a bright band, coloured clouds, dense stars).
+// Light from the second sky. The real cube supplies fine grain and a
+// rotated stellar band, with independent extinction channels in front.
 vec3 otherSky(vec3 d, float fp) {
-  float n1 = tfbm(d * 0.22 + 4.1, 4);
-  float n2 = tnoise(d * 0.35 + 2.3);
-  // A bright galactic band with dust lanes, a few coloured clouds, dense stars.
-  float by = d.y + 0.3 * (n2 - 0.5);
-  float bandG = exp(-by * by * 14.0);
-  float lanes = smoothstep(0.42, 0.6, tnoise(d * 1.3 + 7.7));
-  float cloud = smoothstep(0.56, 0.78, n1);
-  vec3 neb = mix(uWormA, uWormB, smoothstep(0.35, 0.65, n2)) * cloud * 0.55;
-  neb += mix(uWormB, vec3(1.0, 0.93, 0.8), 0.5) * bandG * (0.25 + 0.6 * smoothstep(0.45, 0.7, n1)) * (0.35 + 0.65 * lanes);
-  vec3 st = starField(d, fp) * 1.8 + starField(d.zxy, fp) * (0.5 + 2.0 * bandG);
-  return neb + st + uWormA * 0.012;
+  vec3 bend = tnoise4(d*0.36 + uNoiseOff).rgb - 0.5;
+  vec3 p = normalize(d + 0.18*bend);
+  float y = p.y + 0.13*sin(p.z*3.1 + p.x*3.9) + 0.108*bend.y;
+  float bandG = exp(-y*y*10.3);
+  vec3 q = vec3(p.x*0.71, y*2.53,p.z*0.74) + 0.27*bend + uNoiseOff;
+  vec4 ion = tnoise4(q);
+  vec4 clouds = tnoise4(q*2.31 + ion.xyz*0.25);
+  vec4 dust = tnoise4(q*5.63 + clouds.yzw*0.15);
+  float lane = abs(y + (clouds.z-0.5)*0.17 + (ion.w-0.5)*0.14);
+  float trace = exp(-lane*15.) * smoothstep(0.1,0.76,dust.r*0.34 + ion.y*0.47 + clouds.y*0.52);
+  float thin = smoothstep(0.18,0.96,0.57*ion.g + 0.53*clouds.y + 0.21*dust.b - 0.11);
+  float knots = smoothstep(0.51,0.88,0.55*ion.x + 0.38*clouds.z + 0.25*dust.a);
+  vec3 deep = mix(uWormA*uWormA,vec3(0.09,0.27,0.94),0.47);
+  vec3 bright = mix(uWormB,vec3(1.,0.44,0.21),0.31);
+  vec3 gas = deep*(0.053 + 0.53*bandG)*thin*thin;
+  gas += bright*(0.06 + 0.57*bandG*bandG)*knots*(0.53 + 0.52*dust.g);
+  vec3 cube = textureLod(uSky,d,0.).rgb * uSkyIntensity;
+  vec3 st = starField(d, fp)*1.75 + starField(d.zxy, fp)*(0.43 + 2.18*bandG);
+  return (gas + 1.3*cube + st) * (1. - 0.89*trace);
 }
 
 #if JETS
@@ -246,17 +282,25 @@ vec3 jetSeg(vec3 a, vec3 seg, float segLen) {
   float wj = 0.02 + ay * 0.06;
   float wc = wj * 3.0;
   float dmin2 = dot(qj.xz, qj.xz);
-  if (dmin2 > 9.0 * wc * wc || ay < uRs * 1.2) return vec3(0.0);
+  if (dmin2 > 9.0 * wc * wc || ay < uRs * 1.2 || ay >= uJetLen) return vec3(0.0);
   float bl = sqrt(bb);
   // Length of the segment inside the beam and inside its soft cocoon (Gaussian-weighted).
   float acrossB = bl > 1e-4 ? min(0.886227 * wj / bl * (erfa(bl * (1.0 - sStar) / wj) + erfa(bl * sStar / wj)), 1.0) : 1.0;
   float acrossC = bl > 1e-4 ? min(0.886227 * wc / bl * (erfa(bl * (1.0 - sStar) / wc) + erfa(bl * sStar / wc)), 1.0) : 1.0;
   float along = smoothstep(uRs * 1.2, uRs * 3.5, ay) * (1.0 - smoothstep(uJetLen * 0.4, uJetLen, ay));
-  float pulse = 0.72 + 0.56 * tnoise(vec3(0.31, 0.67, ay * 0.22 - uTime * 0.35 * sign(qj.y)) + uNoiseOff);
+  float axis = ay * 8.2 - uTime * 2.6;
+  float twist = dot(qj.xz/max(wj,0.01),vec2(cos(axis),sin(axis)));
+  vec3 flow = vec3(qj.xz/(wc*2.9),0.26*ay - uTime*0.21) + uNoiseOff;
+  vec4 jet = tnoise4(flow);
+  float shock = exp(-abs(sin(axis*0.48 + jet.r))*5.);
+  float pulse = 0.39 + 0.88*jet.z + 0.24*shock;
   float fade = 1.0 / (1.0 + ay * 0.8);
   float beam = exp(-dmin2 / (wj * wj)) * acrossB / wj * (1.0 + 2.0 * exp(-dmin2 / (wj * wj * 0.1)));
   float cocoon = exp(-dmin2 / (wc * wc)) * acrossC / wc * 0.35;
-  return uJetColor * (beam + cocoon) * segLen * along * pulse * fade * uJets * 0.12;
+  float lace = exp(-abs(twist + jet.y*2. - 1.)*4.);
+  vec3 spine = mix(uJetColor,vec3(0.87,0.94,1.),0.21) * beam * (0.87 + 0.46*lace);
+  vec3 halo = uJetColor * uJetColor * cocoon * (0.65 + 2.27*lace + 1.8*shock);
+  return (spine + halo) * segLen * along * pulse * fade * uJets * 0.135;
 }
 #endif
 
@@ -272,11 +316,17 @@ vec4 compSeg(vec3 a, vec3 seg, float segLen, out float sHit) {
   float d2 = dot(dq, dq);
   float rr = uComp.w * uComp.w;
   // A soft corona around the star (it follows the bent rays, so it is lensed too).
-  vec3 c = uCompColor * (rr / (d2 + rr * 0.5)) * exp(-d2 / (rr * 9.0)) * min(segLen, 6.0 * uComp.w) / uComp.w * 0.35;
+  vec3 c = uCompColor * (rr / (d2 + rr * 0.5)) * exp(-d2 / (rr * 9.0)) * min(segLen, 6.0 * uComp.w) / uComp.w * 0.153;
   if (d2 < rr) {
     float mu = sqrt(1.0 - d2 / rr);
     sHit = max(s - mu * uComp.w / max(segLen, 1e-5), 0.0);
-    return vec4(c + uCompColor * (0.35 + 0.65 * mu) * 2.4, 1.0);
+    vec3 normal = normalize(a + seg*sHit - uComp.xyz + 1e-6);
+    vec3 ng = normal*0.31 + uNoiseOff + uTime*0.006;
+    vec4 cell = tnoise4(ng);
+    float plume = tnoise(ng*3.3 + cell.yzw*0.26);
+    float mottled = 0.61*cell.x + 0.31*plume + 0.08*tnoise(ng*8.5);
+    vec3 light = uCompColor * mix(uCompColor,vec3(1.),mottled);
+    return vec4(c * 0.43 + light * (0.19 + mu*0.81) * (0.52 + 4.34*mottled*mottled),1.);
   }
   return vec4(c, 0.0);
 }
@@ -289,9 +339,13 @@ void main() {
   if (hit.y <= 0.0) discard;
   float t0 = max(hit.x, 0.0);
   // Impact vector of the unbent ray (lens-plane position) and the conserved impact parameter.
-  vec3 q0 = ro - rd * dot(ro, rd);
+  // Only the *forward* half ray can graze the photon sphere. Inside the
+  // hull the reversed infinite line used to paint a second ring behind us.
+  float towards = -dot(ro,rd);
+  float frontWeight = smoothstep(0.,0.67,towards);
+  vec3 q0 = ro + rd*max(0.,towards);
   float b = length(q0);
-  float jitter = 0.5 + 0.18 * (ign(gl_FragCoord.xy) - 0.5);
+  float jitter = 0.5 + 0.024 * (ign(gl_FragCoord.xy) - 0.5);
 
   vec3 col = vec3(0.0);
   float T = 1.0;
@@ -325,25 +379,31 @@ void main() {
     float kAcc = 1.5 * uRs * dot(hv, hv);
     float crossings = 0.0;
     float coronaH = 0.05 + 0.2 * uThick;
-    vec3 coronaCol = heatRamp(uKIn - 0.5) * uTint;
+    float front = mix(0.9, uDiscOut / uDiscIn * 1.15, uIgnite);
+    float coronaMax = min(uDiscIn*front, uDiscOut*1.05);
+    vec3 coronaCol = heatRamp(uKIn - 1.03)*uTint;
+    coronaCol = mix(coronaCol,vec3(0.22,0.31,0.91),0.81*uQuasar);
     float taperA = uRm * 0.5;
     float taperB = uRm * 0.98;
+    // The second kick is at exactly the next step's starting position.
+    // Reuse its acceleration instead of evaluating the same force twice.
+    float r2 = max(dot(p,p),1e-12);
+    float r = sqrt(r2);
+    float force = -kAcc*(1. - smoothstep(taperA,taperB,r))/(r2*r2*r);
+    vec2 coronaSpin = vec2(cos(uTime*0.14),sin(uTime*0.14));
     for (int i = 0; i < STEPS; i++) {
-      float r2 = dot(p, p);
-      float r = sqrt(r2);
       if (uRs > 1e-4 && r < uRs * 1.02) { captured = true; break; }
       if (r > uRm && dot(p, v) > 0.0) break;
       float dt = r * mix(0.06, 0.18, smoothstep(2.5 * rsSafe, 7.0 * rsSafe, r)) * STEP_SCALE;
       if (i == 0) dt *= 0.25 + jitter;
       vec3 pPrev = p;
       // Leapfrog (kick-drift-kick); the pull fades out towards the march sphere.
-      float wA = 1.0 - smoothstep(taperA, taperB, r);
-      v += (-kAcc * wA / (r2 * r2 * r)) * p * (0.5 * dt);
+      v += force*p*(0.5*dt);
       p += v * dt;
-      float r2n = dot(p, p);
-      float rn = sqrt(r2n);
-      float wB = 1.0 - smoothstep(taperA, taperB, rn);
-      v += (-kAcc * wB / (r2n * r2n * rn)) * p * (0.5 * dt);
+      r2 = max(dot(p,p),1e-12);
+      r = sqrt(r2);
+      force = -kAcc*(1. - smoothstep(taperA,taperB,r))/(r2*r2*r);
+      v += force*p*(0.5*dt);
       vec3 seg = p - pPrev;
       float segLen = length(seg);
       path += segLen;
@@ -368,13 +428,21 @@ void main() {
         vec3 mid = (p + pPrev) * 0.5;
         float rm = length(mid.xz);
         float h = coronaH * rm + 0.015;
-        if (pPrev.y * p.y < 0.0 || min(abs(pPrev.y), abs(p.y)) < 3.5 * h) {
+        if (rm > uDiscIn*.85 && rm < coronaMax &&
+            (pPrev.y * p.y < 0.0 || min(abs(pPrev.y), abs(p.y)) < 3.5 * h)) {
           float xm = rm / uDiscIn;
-          float rad = smoothstep(0.85, 1.2, xm) * pow(max(xm, 0.85), -2.0) * (1.0 - smoothstep(uDiscOut * 0.45, uDiscOut * 1.05, rm));
-          float front = mix(0.9, uDiscOut / uDiscIn * 1.15, uIgnite);
+          float rad = smoothstep(0.85, 1.2, xm) / (xm*xm) * (1.0 - smoothstep(uDiscOut * 0.45, uDiscOut * 1.05, rm));
           rad *= 1.0 - smoothstep(front - 0.3, front, xm);
           float gs = gaussSeg(pPrev.y, p.y, h) * segLen;
-          col += T * coronaCol * rad * gs * uBright * (0.25 + 1.4 * uThick) * (1.0 + 0.8 * uQuasar);
+          float shimmer = 0.71;
+#if DETAIL
+          if (rad > 0.015) {
+            vec2 axis = mat2(coronaSpin,vec2(-coronaSpin.y,coronaSpin.x))*mid.xz;
+            vec4 gas = tnoise4(vec3(axis*0.39,mid.y*1.82 + 0.17*xm) + uNoiseOff);
+            shimmer *= 0.29 + 1.25*gas.b + 0.43*gas.x;
+          }
+#endif
+          col += T*coronaCol * rad * gs * uBright * (0.16 + 0.73*uThick) * shimmer;
         }
       }
 
@@ -387,17 +455,19 @@ void main() {
         float win = smoothstep(uDiscIn * 0.95, uDiscIn * 1.9, rm) * (1.0 - smoothstep(uDiscOut * 0.62, uDiscOut * 1.05, rm));
         float yy = mid.y / h;
         if (win > 0.001 && yy * yy < 6.0) {
-          float am = atan(mid.z, mid.x) * uSpin - 0.35 * pow(max(rm / uDiscIn, 0.8), -1.5) * uTime * 0.3;
-          vec3 qt = vec3(cos(am) * rm * 0.55, mid.y * 1.6, sin(am) * rm * 0.55) + uNoiseOff;
+          float am = -0.061*uTime + 0.41*sin(0.18*uTime + rm*2.8);
+          vec2 uv = mat2(cos(am),sin(am),-sin(am),cos(am)) * vec2(mid.x,mid.z*uSpin);
+          vec3 qt = vec3(uv.x * 0.55, mid.y * 1.6, uv.y * 0.55) + uNoiseOff;
           vec4 nz = tnoise4(qt);
-          float clump = smoothstep(0.32, 0.78, nz.x);
+          float dirt = tnoise(qt*2.81 + nz.gbr*0.21);
+          float clump = smoothstep(0.26,0.81,nz.x*0.74 + 0.29*dirt);
           float rho = exp(-yy * yy) * win * uIgnite;
           // Lanes: thin sheets roughly parallel to the plane, rippled.
           float laneWave = 0.5 + 0.5 * cos(mid.y * 21.0 + rm * 5.4 + nz.y * 5.2);
           float lane = smoothstep(0.57, 0.9, mix(laneWave, nz.z, 0.45));
           vec3 emb = heatRamp(uKOut + 0.25 + 1.1 * clump * exp(-yy * yy * 2.0)) * uTint;
-          col += T * emb * rho * (0.13 + 0.52 * clump * clump) * segLen * min(uBright, 2.0);
-          T *= exp(-rho * (0.42 + 1.8 * lane) * segLen);
+          col += T * emb * rho * (0.057 + 0.54*clump*clump)*(0.41 + 1.22*dirt) * segLen * min(uBright, 2.0);
+          T *= exp(-rho * (0.32 + 2.3*lane) * segLen);
         }
       }
 #endif
@@ -441,18 +511,20 @@ void main() {
   }
 
   // Photon ring: light that skims the photon sphere piles up just outside the shadow.
-  if (uRs > 1e-4) {
-    float bc = 2.598076 * uRs;
-    float px = length(uCamLocal) * uFootprint;
-    float wOut = max(0.035 * bc, 1.2 * px);
+  float bc = 2.598076 * uRs;
+  float px = length(uCamLocal) * uFootprint;
+  if (uRs > 1e-4 && towards > 0. && abs(b-bc) < max(.10*bc,5.*px)) {
+    float wOut = max(0.023 * bc, 1.17 * px);
     float wIn = max(0.012 * bc, 0.8 * px);
     float dx = b - bc;
     float ring = dx > 0.0 ? exp(-dx * dx / (wOut * wOut)) : exp(-dx * dx / (wIn * wIn));
-    ring *= min(1.0, 0.035 * bc / wOut);
+    ring *= min(1.0, 0.027*bc/wOut) * frontWeight;
+    float arc = tnoise(q0*0.32 + uNoiseOff + uTime*0.024);
+    ring *= 0.65 + 0.73*arc;
     vec3 qd = vec3(q0.x, 0.0, q0.z);
     float approach = dot(normalize(vec3(-qd.z, 0.0, qd.x) + 1e-5) * uSpin, -rd) * step(1e-4, dot(qd, qd));
     float beam = 1.0 + 0.75 * uBeaming * approach;
-    col += T * heatRamp(uKIn + 0.2 + 0.6 * approach * uBeaming) * uTint * ring * beam * uRingGlow * 2.2;
+    col += T * heatRamp(uKIn + 0.2 + 0.6 * approach * uBeaming) * uTint * ring * beam * uRingGlow * 1.67;
   }
 
   float alpha;
@@ -475,7 +547,7 @@ void main() {
     float w = uLensW * smoothstep(0.0015, 0.015, defl);
     if (w > 0.001) {
       vec3 wdir = normalize(uToWorld * dirF);
-      vec3 sky = uSkyOn > 0.5 ? texture(uSky, wdir).rgb : vec3(0.0);
+      vec3 sky = uSkyIntensity > 0.0 ? textureLod(uSky, wdir, 0.0).rgb * uSkyIntensity : vec3(0.0);
       sky += starField(wdir, uFootprint);
       col += T * sky * w;
     }
@@ -487,23 +559,28 @@ void main() {
     vec2 bs = vec2(dot(beta3, uGalaxyU), dot(beta3, uGalaxyV)) - (uGalaxy.xy + vec2(0.06, -0.04) * uGalaxy.z);
     vec2 be = vec2(bs.x, bs.y * 1.95);
     float gr = length(be) / max(uGalaxy.z, 1e-3);
-    float ga = atan(be.y, be.x);
-    float spiral = 0.55 + 0.45 * cos(2.0 * ga + gr * 18.0);
-    float knots = 0.42 + 1.05 * tnoise(vec3(bs * 3.2 / max(uGalaxy.z, 1e-3), 0.41) + uNoiseOff);
-    // Azimuthal break along the lens plane so arcs read as real galaxy images, not an artificial circle.
-    float lensAng = atan(dot(q0, uGalaxyV), dot(q0, uGalaxyU));
-    float arcMod = 0.008 + 0.92 * smoothstep(0.06, 0.92, cos(lensAng * 2.0 + 0.9) + 0.35 * cos(lensAng * 3.0 - 0.4));
-    float coreBulge = exp(-gr * gr * 460.0) * 0.57;
-    float discArm = exp(-gr * 26.0) * (0.20 + 0.16 * spiral);
-    float lace = tnoise(vec3(be * 6.0 / max(uGalaxy.z, 1e-3), 0.31) + uNoiseOff.yzx);
-    float gal = (coreBulge + discArm * spiral) * knots * arcMod * (0.25 + 1.6 * lace * lace);
-    vec3 galCol = mix(uGalaxyColor, mix(uGalaxyColor, vec3(0.68, 0.82, 1.0), 0.45), smoothstep(0.02, 0.14, gr));
-    float edgeW = 1.0 - smoothstep(0.8, 0.98, b / uRb);
-    col += T * galCol * gal * uGalaxy.w * edgeW * uLensW;
+    // At this radius the wider of the two exponential profiles is below 2e-8.
+    if (gr < .69 && towards > 0.) {
+      float ga = atan(be.y, abs(be.x)+abs(be.y) > 1e-6 ? be.x : 1.);
+      float spiral = 0.55 + 0.45 * cos(2.0 * ga + gr * 18.0);
+      float knots = 0.42 + 1.05 * tnoise(vec3(bs * 3.2 / max(uGalaxy.z, 1e-3), 0.41) + uNoiseOff);
+      // Azimuthal break along the lens plane so arcs read as real galaxy images, not an artificial circle.
+      float lensAng = atan(dot(q0,uGalaxyV), dot(q0,uGalaxyU) + 1e-6);
+      float arcMod = 0.008 + 0.92 * smoothstep(0.06, 0.92, cos(lensAng * 2.0 + 0.9) + 0.35 * cos(lensAng * 3.0 - 0.4));
+      float coreBulge = exp(-gr * gr * 460.0) * 0.57;
+      float discArm = exp(-gr * 26.0) * (0.20 + 0.16 * spiral);
+      float lace = tnoise(vec3(be * 6.0 / max(uGalaxy.z, 1e-3), 0.31) + uNoiseOff.yzx);
+      float gal = (coreBulge + discArm * spiral) * knots * arcMod * (0.25 + 1.6 * lace * lace);
+      vec3 galCol = mix(uGalaxyColor, mix(uGalaxyColor, vec3(0.68, 0.82, 1.0), 0.45), smoothstep(0.02, 0.14, gr));
+      float edgeW = 1.0 - smoothstep(0.8, 0.98, b / uRb);
+      float inside = smoothstep(0.83,1.82,length(ro)/uDiscOut);
+      col += T * galCol * gal * uGalaxy.w * edgeW * uLensW * frontWeight * inside;
+    }
 #endif
   }
   // Quasar glare: a broad glow from the blinding core.
-  col += uQuasar * heatRamp(3.5) * uTint * exp(-b / (uDiscIn * 0.55)) * 0.9 * uIgnite * (1.0 - smoothstep(0.75, 1.0, b / uRb));
+  float coreFalloff = exp(-abs(b - uDiscIn)*3.8/uDiscIn);
+  col += frontWeight * uQuasar * vec3(0.24,0.42,0.99) * coreFalloff * uIgnite * 0.127;
 
   if (depthS > 0.0) {
     vec4 c = uMVP * vec4(ro + rd * depthS, 1.0);
@@ -631,14 +708,28 @@ export class BlackHoleView implements BodyView {
       uWormB: { value: new THREE.Vector3(...(p.wormhole?.skyB ?? [0, 0, 0])) },
       uWormRot: { value: wormRot },
       uSky: { value: null },
-      uSkyOn: { value: 0 },
+      uSkyIntensity: { value: 0 },
     };
-    this.material = new THREE.ShaderMaterial({
+    this.material = this.makeMaterial(this.defines(opts.quality));
+    const geo = new THREE.SphereGeometry(1, this.museum ? 24 : 40, this.museum ? 14 : 24);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), this.rbFree * 1.05);
+    this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.onBeforeRender = (renderer, scene, camera) => this.beforeRender(renderer, scene, camera);
+    this.frame.add(this.mesh);
+
+    this.buildAnchors();
+    this.setReveal(1);
+  }
+
+  // Share uniforms during precompilation. Three cannot clone a cube
+  // render target texture, and no per-probe sampler copies are needed.
+  private makeMaterial(defines: Record<string, number>): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
       name: 'BlackHole',
       uniforms: this.u,
       vertexShader: VERT,
       fragmentShader: FRAG,
-      defines: this.defines(opts.quality),
+      defines,
       side: THREE.BackSide,
       transparent: true,
       depthWrite: true,
@@ -649,14 +740,6 @@ export class BlackHoleView implements BodyView {
       blendSrcAlpha: THREE.OneFactor,
       blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     });
-    const geo = new THREE.SphereGeometry(1, this.museum ? 24 : 40, this.museum ? 14 : 24);
-    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), this.rbFree * 1.05);
-    this.mesh = new THREE.Mesh(geo, this.material);
-    this.mesh.onBeforeRender = (renderer, scene, camera) => this.beforeRender(renderer, scene, camera);
-    this.frame.add(this.mesh);
-
-    this.buildAnchors();
-    this.setReveal(1);
   }
 
   private defines(level: QualityLevel): Record<string, number> {
@@ -681,7 +764,7 @@ export class BlackHoleView implements BodyView {
     const bg = scene.background as THREE.CubeTexture | null;
     const isCube = !!bg && (bg as THREE.CubeTexture).isCubeTexture === true;
     u.uSky.value = isCube ? bg : null;
-    u.uSkyOn.value = isCube ? 1 : 0;
+    u.uSkyIntensity.value = isCube ? scene.backgroundIntensity : 0;
     // Camera in the disc frame (object space of the march sphere = body units).
     const world = this.mesh.matrixWorld;
     const inv = this.tmpM.copy(world).invert();
@@ -698,8 +781,10 @@ export class BlackHoleView implements BodyView {
     if (this.p.lensedGalaxy) {
       // Lens-plane axes perpendicular to the line of sight, rolled by the galaxy's angle.
       const axis = this.tmpV.copy(camLocal).normalize();
-      const up = this.tmpV2.set(0, 1, 0);
-      if (Math.abs(axis.y) > 0.95) up.set(1, 0, 0);
+      // Carry the camera's vertical through a pole crossing instead of
+      // switching between unrelated world axes at an arbitrary latitude.
+      const up = this.tmpV2.setFromMatrixColumn(camera.matrixWorld, 1).transformDirection(inv);
+      if (Math.abs(axis.dot(up)) > 0.998) up.setFromMatrixColumn(camera.matrixWorld, 0).transformDirection(inv);
       const gu = (u.uGalaxyU.value as THREE.Vector3).crossVectors(up, axis).normalize();
       (u.uGalaxyV.value as THREE.Vector3).crossVectors(axis, gu).normalize();
       this.tmpQ.setFromAxisAngle(axis, 0.6);
@@ -779,9 +864,7 @@ export class BlackHoleView implements BodyView {
     const next = this.defines(level);
     const cur = this.material.defines;
     if (Object.entries(next).every(([k, v]) => cur[k] === v)) return null;
-    const mat = this.material.clone();
-    mat.defines = next;
-    mat.needsUpdate = true;
+    const mat = this.makeMaterial(next);
     return {
       objects: [new THREE.Mesh(this.mesh.geometry, mat)],
       dispose: () => mat.dispose(),

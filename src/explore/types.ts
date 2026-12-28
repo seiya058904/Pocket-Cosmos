@@ -1,7 +1,7 @@
 import type { FlightCamera } from './cameraArc';
 import type * as THREE from 'three';
 
-export type ExploreKind = 'surface' | 'orbital';
+export type ExploreKind = 'surface' | 'orbital' | 'habitat';
 export type ExploreViewMode = 'chase' | 'cockpit';
 export type ExploreLightMode = 'follow' | 'natural';
 
@@ -22,7 +22,7 @@ export interface ExploreInputState {
 export interface ExploreTelemetry {
   kind: ExploreKind;
   modeLabel: string;
-  /** Approximate altitude above surface / cloud-deck / reference envelope in km. */
+  /** Approximate ground clearance in km, or distance to centre for orbits. */
   altitudeKm: number;
   /** Local heading in degrees clockwise from north. */
   heading: number;
@@ -35,6 +35,8 @@ export interface ExploreTelemetry {
   overWater: boolean;
   overLava: boolean;
   nearestLandmark: string | null;
+  /** Unavailable when absent. Null while the pilot has manual control. */
+  guideTarget?: string | null;
   viewMode: ExploreViewMode;
   lightMode: ExploreLightMode;
   lightSupported: boolean;
@@ -50,6 +52,10 @@ export interface FlightAudioState {
   altitude: number;
   /** 0..1 atmospheric density (0 in vacuum / orbital space). */
   atmospheric: number;
+  /** Signed bank, positive for a right turn. */
+  bank?: number;
+  /** Near-field sound under the craft. */
+  surface?: 'water' | 'lava' | 'cloud' | 'hull';
   presence?: number;
 }
 
@@ -59,6 +65,7 @@ export interface ExploreSession {
   readonly telemetry: ExploreTelemetry;
 
   setViewMode(mode: ExploreViewMode): void;
+  toggleGuide?(): void;
   setLightMode(mode: ExploreLightMode): void;
   /** 0 = orbital framing (before dive / after pullout), 1 = full active flight camera. */
   setDiveBlend(t: number): void;

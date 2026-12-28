@@ -1,5 +1,7 @@
 import { sighting } from './sighting';
 import * as THREE from 'three';
+import { skyCeiling, skyRadius, type SkyChart } from '../bodies/terrestrial/skyChart';
+import type { ArchetypeId } from '../cosmos/spec';
 import type { Landmark, LandmarkKind, Landmarks } from '../planet/landmarks';
 import type { PlanetParams } from '../planet/params';
 import { sampleSurface, type PropKind, type PropSet, type SurfaceHit, type SurfaceMesh } from '../planet/props';
@@ -16,7 +18,7 @@ const PROP_HEIGHT_FACTOR: Partial<Record<PropKind, number>> = {
   house: 1.35,
   tower: 2.35,
   building: 2.55,
-  volcano: 2.2,
+  volcano: 0.96, // ash and sparks above the caldera have no solid ceiling
   crystal: 1.85,
   ice: 1.75,
   alien: 1.7,
@@ -24,6 +26,7 @@ const PROP_HEIGHT_FACTOR: Partial<Record<PropKind, number>> = {
 };
 
 const LANDMARK_LABELS: Record<LandmarkKind, string> = {
+  sky: '云上飞瀑',
   village: '星野聚落',
   city: '都会核心',
   ruin: '远古遗迹',
@@ -39,6 +42,7 @@ const LANDMARK_LABELS: Record<LandmarkKind, string> = {
 };
 
 const SPAWN_PRIORITY: readonly LandmarkKind[] = [
+  'sky',
   'village',
   'city',
   'ruin',
@@ -52,6 +56,13 @@ const SPAWN_PRIORITY: readonly LandmarkKind[] = [
   'crater',
   'lava',
 ];
+
+const SIGNATURE: Partial<Record<ArchetypeId, LandmarkKind[]>> = {
+  skyisles: ['sky'], verdant: ['village','forest'], ocean: ['reef','village'],
+  ecumenopolis: ['city','village'], xeno: ['flora','forest'], glacier: ['ice','peak'],
+  lava: ['volcano','lava'], barren: ['crater','ruin'], desert: ['ruin','crater'],
+  crystal: ['crystal'], eyeball: ['forest','ice'],
+};
 
 function cubeCell(x: number, y: number, z: number, n: number): number {
   const ax = Math.abs(x);
@@ -121,12 +132,13 @@ export class SurfaceSampler {
     maxTerrainHeight: number,
     propSets: readonly PropSet[],
     landmarks: Landmarks,
+    private readonly sky?: SkyChart,
   ) {
     this.mesh = mesh;
     this.hasOcean = params.liquid !== 'none';
     this.isLava = params.liquid === 'lava';
     this.oceanRadius = oceanRadius;
-    this.maxSurfaceRadius = Math.max(oceanRadius, 1 + maxTerrainHeight * heightScale);
+    this.maxSurfaceRadius = Math.max(sky ? skyRadius(sky) : 0, oceanRadius, 1 + maxTerrainHeight * heightScale);
 
     // Index tallest prop tops per cube-map cell so low-altitude flight smoothly clears towers, trees and peaks.
     this.propCeilingGrid.fill(0);
@@ -182,6 +194,14 @@ export class SurfaceSampler {
     }
   }
 
+  destinations() {
+    const sites = this.landmarks.map(({ dir,label }) => ({ dir,label }));
+    if (this.sky) for (const island of this.sky.islands.slice(1,4)) {
+      sites.push({ dir: new THREE.Vector3(...island.dir).normalize(), label: island.streams>1 ? '双瀑浮岛' : '云间浮岛' });
+    }
+    return sites;
+  }
+
   get ready(): boolean {
     return this.mesh !== null;
   }
@@ -210,6 +230,19 @@ export class SurfaceSampler {
     out.terrainRadius = terrainR;
     out.radius = surfaceR;
     out.ceilingRadius = Math.max(surfaceR, propR);
+    if (this.sky) {
+      // Conservative cone around the entire mounted forest, then a
+      // smooth shoulder to climb out of the surrounding river valley.
+      for (const island of this.sky.islands) {
+        const [a,b,c] = island.dir;
+        const d = 2*(1-x*a-y*b-z*c);
+        const edge = island.radius*1.14+.018;
+        if (d >= (edge+.196)**2) continue;
+        const k = Math.max(0,Math.min(1,(edge+.196-Math.sqrt(Math.max(0,d)))/.196));
+        const top = skyCeiling(island);
+        out.ceilingRadius = Math.max(out.ceilingRadius,surfaceR+(top-surfaceR)*k*k*(3-2*k));
+      }
+    }
     if (inLiquid) {
       const l = Math.hypot(x, y, z) || 1;
       out.nx = x / l;
@@ -226,8 +259,9 @@ export class SurfaceSampler {
   }
 
   /** Choose a dramatic starting point approaching the world's most iconic landmark. */
-  pickSpawn(preferredDir?: THREE.Vector3): SpawnPose {
-    const landmark = this.landmarks[0];
+  pickSpawn(preferredDir?: THREE.Vector3, kind?: ArchetypeId): SpawnPose {
+    const sequence = kind && SIGNATURE[kind];
+    const landmark = sequence?.map(id => this.landmarks.find(p => p.kind === id)).find(Boolean) ?? this.landmarks[0];
     let targetDir: THREE.Vector3;
     if (landmark) {
       targetDir = landmark.dir.clone();
@@ -237,11 +271,32 @@ export class SurfaceSampler {
       targetDir = new THREE.Vector3(0.35, 0.42, 0.84).normalize();
     }
 
-    // Build an arbitrary scenic tangent approaching the target from ~18° away.
-    const ref = Math.abs(targetDir.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    const tangent = new THREE.Vector3().crossVectors(ref, targetDir).normalize();
-    // Step backward along -tangent by ~0.30 rad so the landmark rises dead ahead on the horizon.
-    const backAngle = 0.28;
+    // Compare approach corridors, favouring clear sightlines over low
+    // terrain. On a tidally locked world start near daylight and cross the
+    // terminator. The waterfall has a fixed orientation in island space.
+    const ref = Math.abs(targetDir.y) < .85 ? new THREE.Vector3(0,1,0) : new THREE.Vector3(1,0,0);
+    const tangent = new THREE.Vector3().crossVectors(ref,targetDir).normalize();
+    const sky = landmark?.kind === 'sky';
+    const backAngle = sky ? .478 : .345;
+    if (landmark && !sky && this.mesh) {
+      const probe = new THREE.Vector3(), direction = tangent.clone();
+      const g: GroundSample = { terrainRadius:1, radius:1, ceilingRadius:1, nx:0, ny:0, nz:0, overWater:false, overLava:false };
+      let best = Infinity;
+      for (let i=0; i<12; i++) {
+        const photo = (angle: number) => {
+          probe.copy(targetDir).multiplyScalar(Math.cos(angle)).addScaledVector(direction,-Math.sin(angle));
+          this.sample(probe.x,probe.y,probe.z,g);
+          return g.ceilingRadius + .41*(g.ceilingRadius-g.radius);
+        };
+        const near = photo(.125), mid = photo(.223), far = photo(.34);
+        const obstruction = Math.max(near,mid,far);
+        const ridge = Math.max(0,near-(mid+landmark.radius)*.5);
+        const daylight = kind === 'eyeball' && preferredDir ? probe.dot(preferredDir)*.56 : 0;
+        const score = obstruction + .38*mid + .22*near + ridge - daylight;
+        if (score<best) { best=score; tangent.copy(direction); }
+        direction.applyAxisAngle(targetDir,Math.PI/6);
+      }
+    }
     const dir = targetDir
       .clone()
       .multiplyScalar(Math.cos(backAngle))

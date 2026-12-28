@@ -25,9 +25,14 @@ const archetypes: ArchetypeDef[] = [
   starArchetype('whitedwarf', '白矮星', 'White Dwarf', '恒星燃尽后的炽白余烬，裹在自己抛出的星云里。', [0, 1, 2, 3, 3]),
   starArchetype('pulsar', '脉冲星', 'Pulsar', '高速自转的中子星，两道光束如灯塔般扫过星空。', [0, 0, 1, 2, 3]),
   starArchetype('binary', '双星系统', 'Binary Stars', '两颗异色恒星绕质心共舞，炽热的等离子流在彼此间奔涌。', [0, 1, 2, 3, 3]),
+  starArchetype('magnetar', '磁星', 'Magnetar', '强磁场扭曲了星壳，炽热的粒子沿磁力线往返两极。', [0, 0, 1.4, 2.7, 3.5]),
 ];
 
 const traits: TraitDef[] = [
+  { id: 'flux_rope', name: '磁通绳', desc: '带电粒子沿拱起的磁场成束流动', valueMul: 1.14, topic: 'energy' },
+  { id: 'starquake', name: '星震', desc: '破裂的星壳周期性释放能量，激起向外扩张的光弧', valueMul: 1.26, topic: 'energy' },
+  { id: 'multipole', name: '复合磁极', desc: '两组磁场交错，在星壳上留下四片热斑', valueMul: 1.22, topic: 'trait' },
+  { id: 'twisted_field', name: '扭结磁场', desc: '磁力线在南北磁极之间发生大幅偏转', valueMul: 1.17, topic: 'trait' },
   { id: 'flare', name: '耀斑', desc: '磁能骤然释放，表面周期性地爆发强光', valueMul: 1.14, topic: 'energy' },
   { id: 'prominence', name: '日珥', desc: '炽热的等离子拱从边缘升起', valueMul: 1.12, topic: 'trait' },
   { id: 'starspots', name: '星斑', desc: '巨大的磁暗斑群，本影与半影层次分明', valueMul: 1.08, topic: 'trait' },

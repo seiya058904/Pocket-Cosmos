@@ -250,7 +250,7 @@ async function runAll(): Promise<Metrics[]> {
 }
 
 async function runSession(): Promise<SessionReport> {
-  $('sessionOut').textContent = 'rendering 72 s session…';
+  $('sessionOut').textContent = 'rendering 84 s session…';
   session = await longSession();
   const { metrics, ...rest } = session;
   $('sessionOut').textContent = JSON.stringify(rest) + '\n' + JSON.stringify(metrics);

@@ -1,8 +1,10 @@
+import { WEATHER_GLSL } from './weather';
+
 /**
  * Adapted for Pocket Cosmos: scale-aware planet units, shadow-map fade. See NOTICE.md.
  * Shared GLSL: uniforms common to all planet materials plus helpers for atmospheric
  * transmittance, cloud density, and shadows from clouds, rings, moons and the planet.
- * Requires NOISE_GLSL to be included first.
+ * Requires VOLUME_NOISE_GLSL to be included first.
  */
 export const COMMON_GLSL = /* glsl */ `
 #define PI 3.14159265359
@@ -18,6 +20,7 @@ uniform float uPlanetRadius;
 // Pocket Cosmos: the body may be drawn at any uniform scale. Radii, scale heights, moon and ring
 // uniforms stay in planet units (radius 1 at scale 1); world positions are converted first.
 uniform float uBodyScale;
+uniform mat3 uSurfaceFrame;
 vec3 toPlanetUnits(vec3 worldPos) {
   return uPlanetCenter + (worldPos - uPlanetCenter) / uBodyScale;
 }
@@ -122,12 +125,29 @@ float sunShadowMap(vec3 p, vec3 n) {
   if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
   float z = c.z - 0.0004;
   float o = uShadowTexel.x;
-  // 4×4 bilinear comparisons: a soft edge that stays steady while the planet turns.
-  float s = 0.0;
-  for (int i = 0; i < 4; i++) {
-    for (int j = 0; j < 4; j++) s += texture(uShadowMap, vec3(c.xy + (vec2(float(i), float(j)) - 1.5) * o, z));
-  }
-  return mix(1.0, s / 16.0, use * uShadowOn);
+  // Four neighbouring linear comparisons cover five texels per axis,
+  // with weights (1-f, 1, 1, 1, f) for sub-texel offset f. Pair the
+  // shoulders and use one centre tap. This retains the box filter with
+  // nine lookups instead of sixteen on hardware with bilinear PCF.
+  vec2 grid = c.xy / o;
+  vec2 f = fract(grid);
+  vec2 lo = 2.0 - f, hi = 1.0 + f;
+  vec2 mid = (floor(grid) + .5) * o;
+  vec2 a = mid + (-2.0 + 1.0 / lo) * o;
+  vec2 b = mid + (1.0 + f / hi) * o;
+  vec3 col = vec3(lo.x, 1., hi.x);
+  vec3 row = vec3(lo.y, 1., hi.y);
+  vec3 shadow;
+  shadow.x = dot(col, vec3(textureLod(uShadowMap,vec3(a, z),0.),
+                           textureLod(uShadowMap,vec3(mid.x, a.y, z),0.),
+                           textureLod(uShadowMap,vec3(b.x, a.y, z),0.)));
+  shadow.y = dot(col, vec3(textureLod(uShadowMap,vec3(a.x, mid.y, z),0.),
+                           textureLod(uShadowMap,vec3(mid, z),0.),
+                           textureLod(uShadowMap,vec3(b.x, mid.y, z),0.)));
+  shadow.z = dot(col, vec3(textureLod(uShadowMap,vec3(a.x, b.y, z),0.),
+                           textureLod(uShadowMap,vec3(mid.x, b.y, z),0.),
+                           textureLod(uShadowMap,vec3(b, z),0.)));
+  return mix(1.0, dot(row, shadow) / 16.0, use * uShadowOn);
 }
 #else
 float sunShadowMap(vec3 p, vec3 n) {
@@ -201,74 +221,7 @@ vec3 rotateAxis(vec3 p, vec3 axis, float angle) {
   return p * c + cross(axis, p) * s + axis * dot(axis, p) * (1.0 - c);
 }
 
-// Cloud density in [0,1] for a unit direction in cloud-local space.
-// x = full detail density, y = smooth (2-octave) density used for lighting normals.
-// "extra" (0..2) fades in additional octaves continuously (used when zoomed in).
-vec2 cloudFieldDual(vec3 p, int octaves, float extra) {
-  float eye = 0.0;
-  for (int i = 0; i < 4; i++) {
-    vec4 st = uStorms[i];
-    if (st.w == 0.0) continue;
-    float d = 1.0 - dot(p, st.xyz);
-    float k = exp(-d * 42.0);
-    p = rotateAxis(p, st.xyz, st.w * k * 2.2);
-    eye += abs(st.w) * (k - exp(-d * 900.0)) * 0.35;
-  }
-  if (uGreatStorm.w != 0.0) {
-    float d = 1.0 - dot(p, uGreatStorm.xyz);
-    float k = exp(-d * 7.0);
-    p = rotateAxis(p, uGreatStorm.xyz, uGreatStorm.w * k * 5.5);
-    eye += abs(uGreatStorm.w) * (k * 0.42 - exp(-d * 380.0) * 1.4);
-  }
-  vec3 q = p * uCloudScale + uCloudOffset;
-  vec3 w = vec3(
-    snoise(q * 0.6 + vec3(0.0, uCloudTime, 0.0)),
-    snoise(q * 0.6 + vec3(19.1, -uCloudTime, 7.3)),
-    snoise(q * 0.6 + vec3(-5.7, 3.1, uCloudTime + 11.0)));
-  q += w * 0.33;
-  // Large weather systems modulate where clouds can form.
-  float systems = snoise(q * 0.42 + vec3(3.3, uCloudTime * 0.5, -1.7));
-  float lat = asin(clamp(p.y, -1.0, 1.0));
-  float base = 0.5 + systems * 0.16 + 0.08 * cos(lat * 6.0) + eye + (uCloudCoverage - 0.5) * 0.85 - 0.045;
-  if (uTidalLock > 0.001) {
-    // Substellar convective eyeball cloud ring: dense luminous collar around the hot spot, clearer frozen night side.
-    vec3 sunLoc = normalize(mat3(uCloudInvMatrix) * uSunDir);
-    float sub = dot(p, sunLoc);
-    float ring = exp(-pow((sub - 0.52) / 0.28, 2.0)) * 0.28;
-    float clearNight = -smoothstep(-0.05, -0.55, sub) * 0.26;
-    base += (ring + clearNight) * uTidalLock;
-  }
-  // Exact pre-octave bound: |n| <= 1, so n * 0.5 + base <= 0.5 + base.
-  if (base < 0.01) return vec2(0.0);
-  // Un-normalised fBm: dropping octaves (e.g. for shadows) just removes detail, not coverage.
-  vec3 fp = q * vec3(1.35, 2.0, 1.35);
-  float n = 0.0;
-  float nSmooth = 0.0;
-  float amp = 0.5;
-  int total = octaves + int(ceil(extra));
-  for (int i = 0; i < 8; i++) {
-    if (i >= total) break;
-    float ow = i < octaves ? 1.0 : clamp(extra - float(i - octaves), 0.0, 1.0);
-    n += amp * ow * snoise(fp);
-    if (i == 1) {
-      nSmooth = n;
-      // Remaining octaves (amp <= 0.125 + 0.0625 + ... < 0.25) shift (n / 0.96875 * 0.5) by at most +-0.129.
-      float coarse = n * (0.5 / 0.96875) + base;
-      if (coarse < 0.40) return vec2(0.0);
-      if (coarse > 0.82) return vec2(1.0);
-    }
-    fp = fp * 2.03 + vec3(17.3, -9.1, 4.7);
-    amp *= 0.5;
-  }
-  if (octaves < 2) nSmooth = n;
-  n /= 0.96875;
-  nSmooth /= 0.96875;
-  return vec2(smoothstep(0.55, 0.67, n * 0.5 + base), smoothstep(0.5, 0.72, nSmooth * 0.5 + base));
-}
-
-float cloudField(vec3 p, int octaves) {
-  return cloudFieldDual(p, octaves, 0.0).x;
-}
+${WEATHER_GLSL}
 
 // Face normal from screen-space derivatives, robust for (nearly) edge-on triangles.
 vec3 faceNormal(vec3 worldPos, vec3 fallback) {
@@ -288,7 +241,8 @@ float cloudShadow(vec3 p) {
   if (t.y <= 0.0) return 1.0;
   vec3 hit = p + uSunDir * t.y;
   vec3 local = normalize((uCloudInvMatrix * vec4(hit, 1.0)).xyz);
-  return 1.0 - cloudField(local, SHADOW_OCTAVES) * uCloudShadow * uCloudOpacity;
+  float cover = uWeatherMapped ? weatherSample(local).r : weatherAt(local, SHADOW_OCTAVES).r;
+  return 1.0 - smoothstep(0.02, 0.89, cover) * uCloudShadow * uCloudOpacity * 0.89;
 #endif
 }
 
@@ -302,7 +256,9 @@ vec3 perturbNormal(vec3 pos, vec3 n, float height) {
   float dhx = dFdx(height);
   float dhy = dFdy(height);
   vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-  vec3 bumped = abs(det) * n - grad;
-  return dot(bumped, bumped) > 1.0e-20 ? normalize(bumped) : n;
+  // A discontinuous material mask or a grazing triangle must not turn
+  // the normal through a right angle. Limit the slope continuously.
+  float bound = sqrt(det * det + 1.44 * dot(grad, grad));
+  return bound > 1.e-12 ? normalize(n - grad / bound) : n;
 }
 `;

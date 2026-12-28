@@ -56,6 +56,9 @@ export interface BodyView {
    */
   anchors(): BodyAnchor[];
 
+  /** Unit sightline to an interesting sunlit detail, accounting for rotation during the approach. */
+  tourFocus?(secondsAhead: number): THREE.Vector3 | undefined;
+
   /** At flight entry, write the world normal of the disc and return its clearance radius. */
   orbitalPlane?(normal: THREE.Vector3): number;
 

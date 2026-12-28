@@ -52,7 +52,10 @@ await run('transfers', options(), async ({ browser, url, report, out, opts }) =>
   }
   for (const [index, id] of ids.entries()) {
     await page.evaluate(i => window.__pc.flow.museum.focus(i, true), index);
-    await page.waitForFunction(i => window.__pc.flow.museum.slots[i].body, index);
+    await page.waitForFunction(i => {
+      const m = window.__pc.flow.museum;
+      return m.focusIndex === i && m.hasBody(m.focusedItem.id);
+    }, index);
     if (!index) {
       await page.waitForTimeout(550);
       await page.screenshot({ path: join(out, 'collection.png') });
@@ -89,7 +92,19 @@ await run('transfers', options(), async ({ browser, url, report, out, opts }) =>
             prev.copy(camera.quaternion);
             const { fade, flash } = stage.post.transition;
             const point = { returning, i, angle, r: camera.position.length(), near: camera.near, fov: camera.fov, fade, flash };
-            if (flight.env) {
+            if (flight.kind === 'habitat') {
+              const { cabin, r } = flight.view;
+              const ship = flight.craft.root.position;
+              const d = Math.hypot(ship.x, ship.z);
+              const eye = cabin.worldToLocal(camera.position.clone());
+              point.clearance = Math.min(d - .239*r.radius, r.radius - d, r.half - Math.abs(ship.y));
+              point.axial = eye.y;
+              point.drum = Math.hypot(eye.x, eye.z) / r.radius;
+              if (point.drum < 1.2 && eye.y < -.999*r.half && eye.y > -r.half-.16) {
+                point.clearance = Math.min(point.clearance, (point.drum - .32)*r.radius, (.47 - point.drum)*r.radius,
+                  .01 - Math.abs(Math.cos(3 * Math.atan2(eye.z,eye.x))));
+              }
+            } else if (flight.kind === 'orbital') {
               point.clearance = flight.radius - flight.clearanceRadius();
             } else {
               const d = flight.dir;
@@ -121,7 +136,8 @@ await run('transfers', options(), async ({ browser, url, report, out, opts }) =>
     await Promise.all(frames.map((frame, i) => writeFile(join(out, id + '-' + String(i).padStart(2, '0') + '.jpg'), Buffer.from(frame, 'base64'))));
     assert.equal(row.id, id);
     for (const p of row.samples) {
-      if (!(p.r > 0.5 && p.angle < 0.35 && p.near > 0 && p.fov < 100 && p.clearance >= -1e-6
+      const positionValid = id === 'cylinder' ? Number.isFinite(p.drum) && Number.isFinite(p.axial) : p.r > 0.5;
+      if (!(positionValid && p.angle < 0.35 && p.near > 0 && p.fov < 100 && p.clearance >= -1e-6
         && !p.fade && !p.flash && p.range !== 0)) {
         report.issues.push({ kind: 'transfer', text: id + ' ' + JSON.stringify(p) });
       }
