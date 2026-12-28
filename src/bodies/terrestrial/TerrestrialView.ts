@@ -219,6 +219,7 @@ export class TerrestrialView implements BodyView {
     // World units: the body may also be shrunk by the formation's accretion.
     const s = u.uBodyScale.value;
     const a = this.atmo;
+    a.sunDir = this.planet.uniforms.uSunDir.value;
     a.center.copy(u.uPlanetCenter.value);
     a.inner = u.uAtmoInner.value * s;
     a.outer = u.uAtmoOuter.value * s;

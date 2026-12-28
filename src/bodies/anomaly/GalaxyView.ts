@@ -121,7 +121,7 @@ export class GalaxyView implements BodyView {
       uColumns: { value: null }, uSteps: { value: 42 },
       uEye: { value: new THREE.Vector3() }, uPixel: { value: .001 },
     };
-    this.field = small ? null : new GalacticDisc(this.u, opts.quality === 'low' ? 768 : 1408);
+    this.field = small ? null : new GalacticDisc(this.u);
     const mat = new THREE.ShaderMaterial({
       name: 'GalacticVolume', defines: small ? { MINIATURE: 1 } : {},
       vertexShader: GALAXY_VERT, fragmentShader: GALAXY_FRAG, uniforms: this.u,
@@ -178,6 +178,7 @@ export class GalaxyView implements BodyView {
   }
 
   setQuality(level: QualityLevel): void {
+    this.field?.setSize(level === 'low' ? 768 : 1408);
     this.diffuse.setQuality(level);
     this.clusters.setQuality(level);
     this.u.uSteps.value = level === 'low' ? 22 : level === 'medium' ? 41 : 78;

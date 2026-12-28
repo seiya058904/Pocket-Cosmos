@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { WebGLRenderer, WebGLRenderTarget } from 'three';
 import { AdditiveBlending, Mesh, PerspectiveCamera, Points, Vector3, type ShaderMaterial } from 'three';
 import { CometView } from '../src/bodies/anomaly/CometView';
 import { nucleusGeometry } from '../src/bodies/anomaly/CometNucleus';
@@ -73,6 +74,29 @@ test('sealing, reopening and scrubbing a comet do not accumulate pose or mutate 
   assert.deepEqual(run(1,view.extent*1.12), sealed);
   assert.equal(JSON.stringify(render), original);
   view.dispose();
+});
+
+test('galaxy arm maps rebake on resolution and context changes only', () => {
+  const { render, traits } = buildGalaxy(10, 3);
+  const view = new GalaxyView(render as unknown as GalaxyParams, { ...opts, role: 'hero', quality: 'low', traits });
+  const sizes: number[] = [];
+  const renderer = {
+    properties: {},
+    getRenderTarget: () => null,
+    setRenderTarget: (target: WebGLRenderTarget | null) => { if (target) sizes.push(target.width); },
+    render: () => {},
+  };
+  const draw = () => view.prerender(renderer as unknown as WebGLRenderer);
+  draw();
+  for (const q of ['low', 'high', 'medium', 'low'] as const) {
+    view.setQuality(q);
+    draw();
+    draw();
+  }
+  renderer.properties = {};
+  draw();
+  view.dispose();
+  assert.deepEqual(sizes, [768, 1408, 768, 768]);
 });
 
 test('all galaxy morphologies preserve their stars in scale, quality and museum transitions', () => {

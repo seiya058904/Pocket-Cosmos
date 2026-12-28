@@ -86,6 +86,8 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('pointercancel', this.onPointerUp);
+    dom.addEventListener('lostpointercapture', this.onPointerUp);
+    window.addEventListener('blur', this.cancelDrag);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('contextmenu', this.onContextMenu);
   }
@@ -177,7 +179,10 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     if (over > 0.35) this.rawLog = hi + 0.35;
     if (over < -0.35) this.rawLog = lo - 0.35;
     over = this.rawLog > hi ? this.rawLog - hi : this.rawLog < lo ? this.rawLog - lo : 0;
-    const soft = over / (1 + Math.abs(over) * 5);
+    // The near limit can sit just 0.04 units beyond a floating island.
+    // Keep the elastic feel but reserve at least half that margin.
+    const resistance = over < 0 ? Math.max(5, this.minDistance / 0.02) : 5;
+    const soft = over / (1 + Math.abs(over) * resistance);
     dist = Math.exp(this.rawLog - over + soft);
     this.lastDist = dist;
 
@@ -192,6 +197,8 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('pointerup', this.onPointerUp);
     dom.removeEventListener('pointercancel', this.onPointerUp);
+    dom.removeEventListener('lostpointercapture', this.onPointerUp);
+    window.removeEventListener('blur', this.cancelDrag);
     dom.removeEventListener('wheel', this.onWheel);
     dom.removeEventListener('contextmenu', this.onContextMenu);
   }
@@ -261,6 +268,17 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     }
   };
 
+  private readonly cancelDrag = (): void => {
+    if (!this.pointers.size) return;
+    for (const id of this.pointers.keys()) {
+      if (this.dom.hasPointerCapture(id)) this.dom.releasePointerCapture(id);
+    }
+    this.pointers.clear();
+    this.pinch = 0;
+    this.stop();
+    this.dispatchEvent({ type: 'end' });
+  };
+
   private readonly onPointerUp = (e: PointerEvent): void => {
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
@@ -269,7 +287,9 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     this.pinch = this.pointers.size === 2 ? this.pinchDistance() : 0;
     if (this.pointers.size === 0) {
       const now = performance.now();
-      if (!this.dragged && now - p.t0 < TAP_MS && e.type === 'pointerup') {
+      if (e.type !== 'pointerup') {
+        this.stop();
+      } else if (!this.dragged && now - p.t0 < TAP_MS) {
         const x = e.clientX;
         const y = e.clientY;
         if (now - this.lastTap.t < DOUBLE_TAP_MS && Math.hypot(x - this.lastTap.x, y - this.lastTap.y) < 30) {

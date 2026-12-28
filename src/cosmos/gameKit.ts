@@ -216,6 +216,15 @@ export class GameSystemsKit implements GameKit {
     return this.game.item(id) ? this.game.sellFromMuseum(id) : null;
   }
 
+  collectionSize(): number {
+    return this.game.museum.length;
+  }
+
+  collected(id: string): CollectionEntry | null {
+    const item = this.game.item(id);
+    return item ? this.entry(item) : null;
+  }
+
   collection(): CollectionEntry[] {
     return this.game.museum.map((c) => this.entry(c));
   }

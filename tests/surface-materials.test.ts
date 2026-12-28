@@ -1,13 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InstancedMesh } from 'three';
-import { DEFAULT_PARAMS } from '../src/planet/params';
+import { InstancedMesh, Vector3 } from 'three';
+import { DEFAULT_PARAMS, effectiveHeightScale, shapeParamsOf } from '../src/planet/params';
+import { generateTerrain } from '../src/planet/generator';
 import { PlanetView } from '../src/render/PlanetView';
 import { qualitySettings } from '../src/render/quality';
 import { Rng } from '../src/core/rng';
 import { placePuffs, PROP_KINDS, PROP_VARIANTS, type PropSet } from '../src/planet/props';
 import { acquireCellular } from '../src/render/cellular';
 import { modelCount, modelIndex, propGeometry, shadowGeometry } from '../src/render/propGeometry';
+
+test('terrain culling uses the worker peak and contains every smooth and faceted vertex', () => {
+  const view = new PlanetView(qualitySettings('high').defines);
+  const position = new Vector3();
+  for (const lowPoly of [false, true]) {
+    const params = { ...DEFAULT_PARAMS, lowPoly };
+    const shape = shapeParamsOf(params, 48);
+    const terrain = generateTerrain(shape, false, 48);
+    view.applyParams(params);
+    view.setTerrain(terrain, effectiveHeightScale(shape), lowPoly);
+    const { boundingSphere: sphere, attributes } = view.terrain.geometry;
+    assert.ok(sphere && sphere.center.lengthSq() === 0);
+    for (let i = 0; i < attributes.position.count; i++) {
+      assert.ok(sphere.containsPoint(position.fromBufferAttribute(attributes.position, i)));
+    }
+  }
+  view.dispose();
+});
 
 test('quality probes cover the live instance colour variants without owning the live buffers', () => {
   const view = new PlanetView(qualitySettings('high').defines);

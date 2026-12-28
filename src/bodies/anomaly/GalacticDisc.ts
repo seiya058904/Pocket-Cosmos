@@ -85,8 +85,8 @@ export class GalacticDisc {
   // Cached render-target contents must be generated again in that case.
   private bakedOn?: THREE.WebGLRenderer['properties'];
 
-  constructor(uniforms: Record<string, THREE.IUniform>, size: number) {
-    this.target = new THREE.WebGLRenderTarget(size, size, {
+  constructor(uniforms: Record<string, THREE.IUniform>) {
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
       depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
     });
     this.target.texture.name = 'GalacticColumns';
@@ -108,6 +108,13 @@ export class GalacticDisc {
     this.quad = new FullScreenQuad(this.material);
   }
 
+  setSize(size: number): void {
+    if (this.target.width === size) return;
+    this.material.uniforms.uColumns.value = null;
+    this.bakedOn = undefined;
+    this.target.setSize(size, size);
+  }
+
   render(renderer: THREE.WebGLRenderer): void {
     if (this.bakedOn === renderer.properties) return;
     const prev = renderer.getRenderTarget();
@@ -126,6 +133,7 @@ export class GalacticDisc {
   }
 
   dispose(): void {
+    this.material.uniforms.uColumns.value = null;
     this.material.dispose();
     this.quad.dispose();
     this.target.dispose();
@@ -229,13 +237,16 @@ void main() {
       vec3 pos = uEye + rd*t;
       float r = length(pos.xz);
       float cover = 1.-smoothstep(uFront-.14, uFront, r);
+      if (cover <= 0.) continue;
       #ifdef MINIATURE
         vec4 map = field(pos.xz);
         vec4 detail = vec4(.5), wisps = vec4(.5), swirl = vec4(.5);
       #else
-        vec4 swirl = texture(uNoise, pos*1.37+uOffset);
-        vec4 detail = texture(uNoise, pos*5.6+uOffset + .13*swirl.rgb);
-        vec4 wisps = texture(uNoise, pos*16.2+detail.gra*.21);
+        // Single-level volume. Implicit derivatives are undefined when
+        // neighbouring rays leave the integration loop at different steps.
+        vec4 swirl = textureLod(uNoise, pos*1.37+uOffset, 0.);
+        vec4 detail = textureLod(uNoise, pos*5.6+uOffset + .13*swirl.rgb, 0.);
+        vec4 wisps = textureLod(uNoise, pos*16.2+detail.gra*.21, 0.);
         // A long segment through a thin arm should pick up the whole
         // column, not a randomly chosen individual knot. Band-limit
         // the warp as well, especially at grazing incidence.
@@ -256,10 +267,11 @@ void main() {
       vec3 emission = uOld * (.112*old) + uYoung * young + uHii * knot;
       emission += uYoung * young * .21 * sin(6.3 * detail.g + uClock*.44);
       emission *= 26.3 * ds * cover / uHeight;
-      light += emission * (trans * exp(-tau*.5));
+      float halfTrans = exp(-tau*.5);
+      light += emission * (trans * halfTrans);
       nearTau += tau * clamp(.5 + (tBulge-t)/ds,0.,1.);
       if (uKind == 3) farTau += tau * clamp(.5 + (tOther-t)/ds,0.,1.);
-      trans *= exp(-tau);
+      trans *= halfTrans * halfTrans;
     }
   }
   vec3 focus = nucleus(uEye, rd, tBulge);

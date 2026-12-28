@@ -389,6 +389,8 @@ button:active:not(:disabled) {
 .discoveries { font-size: var(--fs-small); padding-right: 20px; white-space: nowrap; }
 .stardust { padding-right: 15px; }
 .pod-picker {
+  /* Keep this small panel on the compositor through the first departure. */
+  will-change: transform, opacity;
   position: absolute;
   bottom: calc(var(--safe-bottom) + clamp(24px, 5vh, 68px));
   left: 50%;
@@ -497,8 +499,9 @@ button:active:not(:disabled) {
   content: '';
   position: absolute;
   inset: 0 0 0 auto;
-  width: calc(var(--rail) + 2 * var(--edge));
-  background: linear-gradient(to right, transparent, rgb(5 9 18 / 82%) var(--edge), rgb(5 9 18 / 91%));
+  width: calc(var(--rail) + 1.7 * var(--edge));
+  background: rgb(5 9 18 / 86%);
+  border-left: 1px solid var(--hairline);
 }
 .head {
   position: relative;
@@ -766,14 +769,15 @@ button:active:not(:disabled) {
   height: 9px;
   border: 1.5px solid var(--accent);
   border-radius: 50%;
-  box-shadow: 0 0 10px var(--accent);
+  background: var(--chart);
+  outline: 2px solid rgb(8 14 30 / 35%);
   flex: none;
 }
 
 .pin .stem {
   width: 26px;
   height: 1px;
-  background: linear-gradient(90deg, var(--accent), rgba(217, 188, 130, 0.35));
+  background: var(--accent);
   opacity: 0.72;
   transform-origin: 0 50%;
   transform: scaleX(calc(1 - 0.65 * var(--motion-dist)));
@@ -786,18 +790,14 @@ button:active:not(:disabled) {
 }
 
 .pin.flip .stem {
-  background: linear-gradient(270deg, var(--accent), rgba(217, 188, 130, 0.35));
   transform-origin: 100% 50%;
 }
 
 .pin .text {
   padding: 3px 9px;
   border-radius: 2px;
-  background: rgba(9, 14, 34, 0.74);
-
-  box-shadow:
-    inset 0 0 0 1px rgba(217, 188, 130, 0.24),
-    0 4px 14px rgba(0, 0, 0, 0.36);
+  background: rgba(9, 14, 34, 0.83);
+  border: 1px solid rgba(217, 188, 130, 0.32);
   transform: translateX(calc(6px * var(--motion-dist)));
   transition: transform var(--dur-base) var(--ease-standard);
 }
@@ -865,7 +865,7 @@ button:active:not(:disabled) {
   gap: 4px;
 }
 .filters button { min-width: 56px; }
-.filters button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--brass); border-radius: 4px 4px 0 0; }
+.filters button[aria-pressed="true"] { border-color: var(--brass-soft); }
 
 .plaques {
   position: absolute;
@@ -936,7 +936,6 @@ button:active:not(:disabled) {
   left: 50%;
   transform: translate(-50%, -50%);
   text-align: center;
-  text-shadow: 0 2px 8px var(--abyss), 0 0 18px var(--abyss);
 }
 .specimen-title .body-name {
   font-size: clamp(26px, 3.8vh, var(--fs-display));
@@ -961,9 +960,8 @@ button:active:not(:disabled) {
   content: '';
   width: 4.25em;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--brass-soft));
+  background: var(--brass-soft);
 }
-.specimen-line::after { transform: rotate(180deg); }
 @media (min-height: 675px) and (min-width: 761px) and (min-aspect-ratio: 4/5), (min-height: 980px) {
   #ui:not(:has(.toast)) .specimen-title:not(:empty) { display: block; }
   #ui:not(:has(.toast)) .plaque.selected .name { display: none; }
@@ -1019,6 +1017,13 @@ button:active:not(:disabled) {
   text-indent: var(--track-caps);
   white-space: nowrap;
   transition: opacity var(--dur-slow) var(--ease-standard);
+}
+
+#ui[data-mode='explore'] .hint {
+  padding: 4px 12px;
+  background: var(--chart);
+  border-radius: var(--radius);
+  top: calc(var(--safe-top) + 76px);
 }
 
 #ui[data-mode='appraisal'] .hint,

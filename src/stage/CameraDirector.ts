@@ -31,6 +31,22 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _qa = new THREE.Quaternion();
+const _frame = new THREE.Matrix4();
+
+/** Follow a specimen moving on the same lifted path. Interpolate the complete
+ * camera frame, including roll. A chord between opposite viewpoints would
+ * run through the glass, even with the subject perfectly centred. */
+export function carryShot(a: Shot, b: Shot, p: number, height: number, out: Shot): void {
+  _qa.setFromRotationMatrix(_frame.lookAt(a.position, a.target, a.up));
+  _q.setFromRotationMatrix(_frame.lookAt(b.position, b.target, b.up));
+  _qa.slerp(_q, p);
+  const distance = THREE.MathUtils.lerp(a.position.distanceTo(a.target), b.position.distanceTo(b.target), p);
+  out.target.lerpVectors(a.target, b.target, p);
+  out.target.y += height;
+  out.up.set(0, 1, 0).applyQuaternion(_qa);
+  out.position.set(0, 0, distance).applyQuaternion(_qa).add(out.target);
+  out.fov = THREE.MathUtils.lerp(a.fov, b.fov, p);
+}
 
 /** Interpolate two shots into `out`. */
 export function blendShots(a: Shot, b: Shot, p: number, mode: ShotBlend, out: Shot, lift = 0): Shot {
@@ -90,10 +106,17 @@ export class CameraDirector {
   /** Take the camera from the free controls, starting from wherever it is now. */
   take(): Shot {
     const cam = this.stage.camera;
-    this.stage.freeCamera = false;
     this.current.position.copy(cam.position);
-    this.current.target.copy(this.stage.controls.target);
-    this.current.up.copy(cam.up);
+    const target = this.stage.controls.target;
+    if (this.stage.freeCamera) {
+      // Close-ups tilt the lens after the orbit controls have aimed it.
+      cam.getWorldDirection(this.current.target).multiplyScalar(cam.position.distanceTo(target)).add(cam.position);
+      this.current.up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    } else {
+      this.current.target.copy(target);
+      this.current.up.copy(cam.up);
+    }
+    this.stage.freeCamera = false;
     this.current.fov = this.stage.fov;
     this.driftPhase = this.driftAngle = 0;
     return cloneShot(this.current);

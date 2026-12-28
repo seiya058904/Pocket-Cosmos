@@ -68,6 +68,8 @@ export interface BodyView {
 export type BodyFamily = 'terrestrial' | 'giant' | 'star' | 'structure' | 'anomaly';
 
 export interface AtmosphereSource {
+  /** A display case may light the atmosphere independently of the sky. */
+  sunDir?: THREE.Vector3;
   /** World-space centre. */
   center: THREE.Vector3;
   /** Ground and top of the atmosphere, world units. */

@@ -37,7 +37,7 @@ uniform sampler2D tDepth;
 uniform mat4 uInvProj;
 uniform mat4 uCamWorld;
 uniform vec3 uCamPos;
-uniform vec3 uSunDir;
+uniform vec3 uAtmoSun[${MAX_ATMOSPHERES}];
 uniform vec3 uSunColor;
 uniform int uAtmoCount;
 uniform vec3 uAtmoCenter[${MAX_ATMOSPHERES}];
@@ -61,7 +61,7 @@ vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {
   return vec2(-b - h, -b + h);
 }
 
-vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 shape, vec3 betaR, vec3 betaM, float strength) {
+vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 shape, vec3 betaR, vec3 betaM, float strength, vec3 sunDir) {
   float inner = shape.x;
   float outer = shape.y;
   float scaleR = shape.z;
@@ -88,7 +88,7 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
     float dM = exp(-h / scaleM) * segLen;
     odR += dR;
     odM += dM;
-    float sun = dot(p, uSunDir);
+    float sun = dot(p, sunDir);
     float shadow = sqrt(max(0.0, dot(p, p) - min(0.0, sun) * min(0.0, sun)));
     float lit = sun < 0.0 ? smoothstep(shadowR - soft, shadowR + soft, shadow) : 1.0;
     if (lit <= 0.0) continue;
@@ -102,7 +102,7 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
     sumM += dM * attn;
   }
 
-  float mu = dot(rd, uSunDir);
+  float mu = dot(rd, sunDir);
   float phaseR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
   float g = uMieG;
   float g2 = g * g;
@@ -114,7 +114,7 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
   // Cool skylight fills the upper limb. Warm aerosols gather on the lit
   // horizon without tinting the sun-facing centre of the specimen.
   float rim = smoothstep(inner * 0.9, inner + thickness * 0.12, closest);
-  float limbDay = dot(normalize(ro - C + rd * max(dot(oc0, rd), 0.0) + uSunDir * 1e-6), uSunDir);
+  float limbDay = dot(normalize(ro - C + rd * max(dot(oc0, rd), 0.0) + sunDir * 1e-6), sunDir);
   float dusk = (1.0 - smoothstep(0.0, 0.48, abs(limbDay))) * rim;
   vec3 light = uSunColor * mix(vec3(1.0), vec3(1.68, 0.92, 0.68), dusk);
   vec3 inscatter = light * uIntensity * hazeK * (sumR * betaR * phaseR + sumM * betaM * phaseM);
@@ -139,7 +139,7 @@ void main() {
   // Sorted far to near on the CPU.
   for (int i = 0; i < ${MAX_ATMOSPHERES}; i++) {
     if (i >= uAtmoCount) break;
-    col = applyAtmosphere(col, ro, rd, sceneDist, uAtmoCenter[i], uAtmoShape[i], uBetaR[i], uBetaM[i], uAtmoStrength[i]);
+    col = applyAtmosphere(col, ro, rd, sceneDist, uAtmoCenter[i], uAtmoShape[i], uBetaR[i], uBetaM[i], uAtmoStrength[i], uAtmoSun[i]);
   }
   // Foreground ring coverage is independent of the opaque scene depth.
   gl_FragColor = vec4(mix(scene.rgb, col, clamp(scene.a, 0., 1.)), 1.0);
@@ -281,7 +281,7 @@ export class PostFX {
   private readonly copyQuad: FullScreenQuad;
   private readonly finalMat: THREE.ShaderMaterial;
   private readonly finalQuad: FullScreenQuad;
-  readonly bloom = new Bloom();
+  readonly bloom: Bloom;
   readonly glassUniforms: GlassUniforms = {
     tScene: { value: null },
     tDepth: { value: null },
@@ -312,6 +312,7 @@ export class PostFX {
     quality: QualitySettings,
   ) {
     this.quality = quality;
+    this.bloom = new Bloom(renderer);
     this.sunDir = sun.dir;
     this.sunColor = sun.color;
     this.sceneRT = this.createSceneTarget(1, 1, quality.msaa);
@@ -328,7 +329,7 @@ export class PostFX {
         uInvProj: { value: new THREE.Matrix4() },
         uCamWorld: { value: new THREE.Matrix4() },
         uCamPos: { value: new THREE.Vector3() },
-        uSunDir: { value: this.sunDir },
+        uAtmoSun: { value: vec3s() },
         uSunColor: { value: this.sunColor },
         uAtmoCount: { value: 0 },
         uAtmoCenter: { value: vec3s() },
@@ -507,7 +508,7 @@ export class PostFX {
     // 1. Opaque + transparent scene (everything except glass) with depth.
     camera.layers.disable(GLASS_LAYER);
     r.setRenderTarget(this.sceneRT);
-    r.clear(true, true, false);
+    if (!r.autoClear) r.clear(true, true, false);
     r.render(scene, camera);
     camera.layers.mask = camLayers;
 
@@ -571,12 +572,14 @@ export class PostFX {
     if (items.length > MAX_ATMOSPHERES) items.length = MAX_ATMOSPHERES;
     items.reverse();
     const centers = au.uAtmoCenter.value as THREE.Vector3[];
+    const suns = au.uAtmoSun.value as THREE.Vector3[];
     const shapes = au.uAtmoShape.value as THREE.Vector4[];
     const betaR = au.uBetaR.value as THREE.Vector3[];
     const betaM = au.uBetaM.value as THREE.Vector3[];
     const strength = au.uAtmoStrength.value as number[];
     items.forEach((a, i) => {
       centers[i].copy(a.center);
+      suns[i].copy(a.sunDir ?? this.sunDir);
       shapes[i].set(a.inner, a.outer, a.scaleR, a.scaleM);
       betaR[i].copy(a.betaR);
       betaM[i].copy(a.betaM);

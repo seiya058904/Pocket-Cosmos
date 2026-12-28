@@ -55,9 +55,7 @@ void main() {
 /** Downsample once per level, then accumulate wide to narrow into the same targets.
  * The final pass adds the light directly. No full-size copy or second MSAA resolve. */
 export class Bloom {
-  private readonly levels = Array.from({ length: 6 }, () => new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.HalfFloatType, depthBuffer: false,
-  }));
+  private readonly levels: THREE.WebGLRenderTarget[];
   private count = 6;
   private readonly source = { value: null as THREE.Texture | null };
   private readonly step = { value: new THREE.Vector2() };
@@ -74,6 +72,17 @@ export class Bloom {
   });
   private readonly quad = new FullScreenQuad(this.down);
   strength = 0.55;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    // sampleLight clamps negative values and both passes write alpha 1.
+    // Only this additive pyramid can safely use unsigned packed radiance.
+    const packed = renderer.extensions.has('EXT_color_buffer_float');
+    this.levels = Array.from({ length: 6 }, () => new THREE.WebGLRenderTarget(1, 1, {
+      format: packed ? THREE.RGBFormat : THREE.RGBAFormat,
+      type: packed ? THREE.UnsignedInt101111Type : THREE.HalfFloatType,
+      depthBuffer: false,
+    }));
+  }
 
   setSize(width: number, height: number, level: QualityLevel): void {
     const ratio = level === 'high' ? 0.5 : level === 'medium' ? 0.375 : 0.25;

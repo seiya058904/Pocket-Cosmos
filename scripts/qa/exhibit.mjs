@@ -55,6 +55,24 @@ await run('exhibit', options(), async ({ browser, url, report, opts, out }) => {
       await page.mouse.move(762, 380, { steps: 8 });
       await page.mouse.up();
       await playing(false);
+      // If the window or canvas loses capture mid-drag, a subsequent
+      // pointer must not be interpreted as half of a pinch.
+      for (const event of ['blur', 'lostpointercapture']) {
+        await page.mouse.down();
+        await page.mouse.move(740, 370, { steps: 3 });
+        const ended = await page.evaluate(kind => {
+          const c = window.__pc.stage.controls;
+          if (!c.interacting) return false;
+          if (kind === 'blur') window.dispatchEvent(new Event('blur'));
+          else {
+            const id = c.pointers.keys().next().value;
+            window.__pc.stage.renderer.domElement.dispatchEvent(new PointerEvent(kind, { pointerId: id }));
+          }
+          return !c.interacting;
+        }, event);
+        await page.mouse.up();
+        assert.ok(ended, event);
+      }
       await key('c');
       await playing(true);
     }

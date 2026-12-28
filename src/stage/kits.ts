@@ -126,6 +126,8 @@ export interface GameKit {
   /** Sell the pending body or a specimen; null means there was no sale. */
   sellPending(): number | null;
   sellFromMuseum(id: string): number | null;
+  collectionSize(): number;
+  collected(id: string): CollectionEntry | null;
   collection(): CollectionEntry[];
   totalValue(): number;
   /** Codex rows for the 图鉴 screen. */

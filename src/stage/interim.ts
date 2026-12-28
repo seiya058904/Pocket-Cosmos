@@ -274,6 +274,14 @@ export class InterimGame implements GameKit {
     return it.value;
   }
 
+  collectionSize() {
+    return this.items.length;
+  }
+
+  collected(id: string) {
+    return this.items.find(item => item.id === id) ?? null;
+  }
+
   collection() {
     return this.items;
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3 } from 'three';
+import { Quaternion, Vector3, Matrix4 } from 'three';
+import { carryShot, cloneShot, makeShot } from '../src/stage/CameraDirector';
 import { ExhibitTour, TOUR_SECONDS } from '../src/stage/ExhibitTour';
 import type { GiantRender } from '../src/bodies/giant/params';
 import type { StarRender } from '../src/bodies/star/params';
@@ -8,6 +9,28 @@ import { loadAllFamilies } from '../src/cosmos/archetypes';
 import { buildSpec } from '../src/cosmos/buildSpec';
 import type { PlanetParams } from '../src/planet/params';
 import { clearsLimb, portraitFor } from '../src/stage/portrait';
+
+test('glass transfers clear the sphere and preserve roll even for opposite views', () => {
+  const start = makeShot(new Vector3(0, -0.85, -7.2), new Vector3(), 39, new Vector3(1, 0, 0));
+  const end = makeShot(new Vector3(0, -6.1, -.8), new Vector3(0, -6.95, -8));
+  const camera = cloneShot(start);
+  const frame = new Matrix4();
+  const previous = new Quaternion();
+  for (const lift of [0, 1.6]) {
+    for (let i = 0; i <= 120; ++i) {
+      const p = i / 120;
+      carryShot(start, end, p, Math.sin(Math.PI * p) * lift, camera);
+      assert.ok(camera.position.distanceTo(camera.target) >= 7.19);
+      const q = new Quaternion().setFromRotationMatrix(frame.lookAt(camera.position, camera.target, camera.up));
+      if (i) assert.ok(q.angleTo(previous) < .027);
+      else assert.ok(camera.position.distanceTo(start.position) < 1e-6);
+      previous.copy(q);
+    }
+    assert.ok(camera.position.distanceTo(end.position) < 1e-6);
+    assert.ok(camera.target.distanceTo(end.target) < 1e-6);
+    assert.equal(camera.fov, end.fov);
+  }
+});
 
 test('a moving pin passes the true limb as we zoom, while moons can reappear behind it', () => {
   assert.ok(clearsLimb(8, .17, 1));

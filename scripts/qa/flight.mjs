@@ -87,14 +87,17 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
         await page.keyboard.press('g');
         await page.waitForFunction(() => window.__pc.flow.explore.telemetry.guideTarget);
         assert.equal(await nav.getAttribute('aria-pressed'),'true');
+        await page.locator('.hint:not(.is-hidden)').waitFor({ state: 'visible' });
         await page.waitForTimeout(680);
         await shoot('guide');
         await nav.click();
         assert.equal(await nav.getAttribute('aria-pressed'),'false');
+        assert.ok(await page.locator('.hint.is-hidden').count());
         await nav.click();
         await page.keyboard.down('a');
         await page.waitForFunction(() => window.__pc.flow.explore.telemetry.guideTarget===null);
         await page.keyboard.up('a');
+        await page.waitForFunction(() => document.querySelector('.explore-guide')?.getAttribute('aria-pressed') === 'false');
       } else assert.notEqual(await page.evaluate(() => window.__pc.flow.explore.kind),'surface');
     }
     const trace = await page.evaluate(async () => {

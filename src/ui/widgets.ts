@@ -21,10 +21,8 @@ let sealId = 0;
  * The appraisal seal: a cinnabar square seal with the grade character, carved and inked
  * (an SVG turbulence mask gives the uneven ink of a real impression).
  */
-export function createSeal(grade: number): SVGSVGElement {
-  const id = `seal-ink-${++sealId}`;
-  const svg = svgEl('svg', { viewBox: '0 0 100 100', class: 'seal', role: 'img', 'aria-label': `鉴定：${GRADE_NAMES[grade] ?? ''}` });
-  const filter = svgEl(
+function grainFilter(id: string, grade: number) {
+  return svgEl(
     'filter',
     { id, x: '-10%', y: '-10%', width: '120%', height: '120%' },
     // Sparse speckles of missing ink, not an all-over grain.
@@ -32,8 +30,17 @@ export function createSeal(grade: number): SVGSVGElement {
     svgEl('feColorMatrix', { in: 'n', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -5 3.35', result: 'm' }),
     svgEl('feComposite', { in: 'SourceGraphic', in2: 'm', operator: 'in' }),
   );
-  const defs = svgEl('defs', {}, filter);
-  const ink = svgEl('g', { filter: `url(#${id})`, fill: 'var(--cinnabar)', class: 'ink' });
+}
+
+export function createSeal(grade: number, size: 'full' | 'small' = 'full'): SVGSVGElement {
+  const svg = svgEl('svg', { viewBox: '0 0 100 100', class: 'seal', role: 'img', 'aria-label': `鉴定：${GRADE_NAMES[grade] ?? ''}` });
+  const ink = svgEl('g', { fill: 'var(--cinnabar)', class: 'ink' });
+  // Flecks are subpixel at plaque and catalogue sizes.
+  if (size === 'full') {
+    const id = `seal-ink-${++sealId}`;
+    svg.append(svgEl('defs', {}, grainFilter(id, grade)));
+    ink.setAttribute('filter', `url(#${id})`);
+  }
   // Outer border carved as a slightly irregular square frame.
   ink.append(
     svgEl('path', {
@@ -52,7 +59,7 @@ export function createSeal(grade: number): SVGSVGElement {
   });
   ch.textContent = GRADE_CHARS[grade] ?? '';
   ink.append(ch);
-  svg.append(defs, ink);
+  svg.append(ink);
   return svg;
 }
 

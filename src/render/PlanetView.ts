@@ -544,7 +544,11 @@ export class PlanetView {
   /** Swap in a freshly generated terrain mesh. */
   setTerrain(result: TerrainResult, heightScale: number, lowPoly: boolean): void {
     const old = this.terrain.geometry;
-    const g = meshToGeometry(result.mesh);
+    // The worker already found the extrema before radially displacing the
+    // unit sphere. Reuse them instead of walking the vertex buffer twice on
+    // the frame that also installs the moons and instanced props.
+    const outer = 1 + Math.max(0, result.maxHeight) * heightScale;
+    const g = meshToGeometry(result.mesh, outer);
     this.terrain.geometry = g;
     const field = lowPoly ? undefined : result.heightField;
     const useOceanSphere = !lowPoly && !!field;
@@ -1488,14 +1492,18 @@ function setDefine(mat: THREE.ShaderMaterial, name: string, on: boolean): void {
   mat.needsUpdate = true;
 }
 
-export function meshToGeometry(mesh: MeshData): THREE.BufferGeometry {
+export function meshToGeometry(mesh: MeshData, outerRadius?: number): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
   g.setAttribute('aData', new THREE.BufferAttribute(mesh.data, 4));
   g.setAttribute('aAO', new THREE.BufferAttribute(mesh.ao, 1));
   if (mesh.indices) g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-  g.computeBoundingSphere();
+  if (outerRadius !== undefined && Number.isFinite(outerRadius) && outerRadius > 0) {
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), outerRadius);
+  } else {
+    g.computeBoundingSphere();
+  }
   if (g.boundingSphere) g.boundingSphere.radius *= 1.05;
   return g;
 }
@@ -1503,8 +1511,9 @@ export function meshToGeometry(mesh: MeshData): THREE.BufferGeometry {
 function sphereGeometry(freq: number): THREE.BufferGeometry {
   const topo = buildIcosphere(freq);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(topo.directions.slice(), 3));
-  g.setIndex(new THREE.BufferAttribute(topo.indices.slice(), 1));
+  // The shared ocean and cloud shells never deform their CPU-side topology.
+  g.setAttribute('position', new THREE.BufferAttribute(topo.directions, 3));
+  g.setIndex(new THREE.BufferAttribute(topo.indices, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
   return g;
 }

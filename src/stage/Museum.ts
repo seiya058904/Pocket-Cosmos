@@ -18,6 +18,13 @@ const RADIUS = 8;
 const STEP = SPACING / RADIUS;
 /** Orb radius in the museum. */
 export const ORB_RADIUS = 0.95;
+
+/** Soft upper-right key shared by the turntable and the travelling case. */
+export function caseLight(camera: THREE.Camera, center: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  out.set(0.8, 0.45, 0).applyQuaternion(camera.quaternion);
+  return out.addScaledVector(towardsEye.subVectors(camera.position, center).normalize(), 0.85).normalize();
+}
+const towardsEye = new THREE.Vector3();
 /** How many neighbours on each side of the focus get a live body. */
 const LIVE_WINDOW = 3;
 const CONCURRENT_LOADS = 2;
@@ -86,8 +93,6 @@ export class Museum {
   active = false;
   private readonly tmp = new THREE.Vector3();
   private readonly studio = new THREE.Vector3();
-  private readonly camRight = new THREE.Vector3();
-  private readonly camUp = new THREE.Vector3();
   private readonly shotPos = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
   private readonly plaquePos = new THREE.Vector3();
@@ -390,8 +395,6 @@ export class Museum {
     this.syncWindow();
     const posK = 1 - Math.exp(-dt * 9.5);
     const cam = this.stage.camera;
-    this.camRight.setFromMatrixColumn(cam.matrixWorld, 0);
-    this.camUp.setFromMatrixColumn(cam.matrixWorld, 1);
     let nextLoad: Slot | undefined;
     this.track.rotation.z = -(this.focusPos - this.origin) * STEP * .064;
     // The window retains warm neighbours in both directions. Only build
@@ -435,8 +438,7 @@ export class Museum {
         // Display-case lighting: every specimen is lit from the viewer's upper right, wherever it
         // stands on the ring (a single world-space sun would leave half the shelf in shadow).
         s.holder.getWorldPosition(this.tmp);
-        this.studio.copy(cam.position).sub(this.tmp).normalize().multiplyScalar(0.85)
-          .addScaledVector(this.camRight, 0.8).addScaledVector(this.camUp, 0.45).normalize();
+        caseLight(cam, this.tmp, this.studio);
         s.body?.setSunDirection(this.studio);
         s.orb.setKeyLight?.(this.studio);
       }

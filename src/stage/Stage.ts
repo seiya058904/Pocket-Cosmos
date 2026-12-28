@@ -433,7 +433,8 @@ export class Stage {
       const eye = this.camera.position;
       const radius = eye.distanceTo(a.center);
       if (radius < a.outer && radius > 0 && a.outer > a.inner) {
-        const mu = (eye.dot(this.sunDir) - a.center.dot(this.sunDir)) / radius;
+        const light = a.sunDir ?? this.sunDir;
+        const mu = (eye.dot(light) - a.center.dot(light)) / radius;
         const haze = 1 - THREE.MathUtils.smoothstep(radius, a.inner, a.outer);
         daylight = Math.max(daylight, haze * THREE.MathUtils.smoothstep(mu, -0.13, 0.3) * a.intensity);
       }

@@ -222,7 +222,8 @@ export class UI {
   private pinRight = 0;
   private pinBottom = 0;
   private readonly pins = new Map<string, { el: HTMLElement; width: number; height: number; x: number; y: number }>();
-  /** Pin widths, measured once when a pin is created (placing them must not force layout). */
+  /** Read all changed labels together, before applying any projection transforms. */
+  private measurePins = false;
   private dials: Dial[] = [];
   private labelParts: { items: HTMLElement[]; seal: HTMLElement; amount: HTMLElement; view: AppraisalView } | null = null;
   private revealTimers: number[] = [];
@@ -455,6 +456,7 @@ export class UI {
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     this.hint = h('div', { class: 'hint is-hidden' });
     window.addEventListener('resize', () => {
+      this.measurePins = true;
       if (!this.hint.classList.contains('is-hidden') || this.hintBounds) this.positionHint();
     });
 
@@ -1020,7 +1022,8 @@ export class UI {
     if (!pin) {
       const el = h('div', { class: 'pin' }, h('span', { class: 'dot' }), h('span', { class: 'stem' }), h('span', { class: 'text' }, p.text, p.value ? h('span', { class: 'num', text: p.value }) : null));
       this.pinsLayer.append(el);
-      pin = { el, width: el.offsetWidth, height: el.offsetHeight, x: 0, y: -Infinity };
+      pin = { el, width: 0, height: 0, x: 0, y: -Infinity };
+      this.measurePins = true;
       this.pins.set(p.key, pin);
     }
     const { el } = pin;
@@ -1060,6 +1063,13 @@ export class UI {
   }
 
   get pinKeys(): IterableIterator<string> {
+    if (this.measurePins) {
+      for (const pin of this.pins.values()) {
+        pin.width = pin.el.offsetWidth;
+        pin.height = pin.el.offsetHeight;
+      }
+      this.measurePins = false;
+    }
     return this.pins.keys();
   }
 
@@ -1116,7 +1126,7 @@ export class UI {
     this.placed.add(it.id);
     let el = this.plaques.get(it.id);
     if (!el) {
-      const chip = createSeal(it.grade);
+      const chip = createSeal(it.grade, 'small');
       chip.classList.add('grade-chip', 'stamped');
       const card = h('div', { class: 'plaque-card' }, h('span', { class: 'name', text: it.name }), h('span', { class: 'meta' }, chip as unknown as HTMLElement, h('span', { class: 'num', text: it.code })));
       el = h('div', { class: 'plaque' }, card);
@@ -1308,7 +1318,7 @@ export class UI {
         const emblem = h('span', { class: 'emblem', style: `background: radial-gradient(circle at 34% 30%, ${c1}, ${c2} 72%, #05060c 100%); --glow: ${c1}` });
         const meta = h('span', { class: 'meta' });
         if (a.seen) {
-          const chip = createSeal(Math.max(0, a.best));
+          const chip = createSeal(Math.max(0, a.best), 'small');
           chip.classList.add('stamped');
           meta.append(chip as unknown as HTMLElement, h('span', { class: 'num', text: `×${a.count}` }));
           if (a.exhibitId) meta.append(h('button', {

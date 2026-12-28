@@ -14,11 +14,11 @@ import type { AppraisalView, SettingsView, UI } from '../ui/UI';
 import { gradeAccent, gradeColor } from '../fx/palette';
 import { reducedMotion } from '../ui/motion';
 import type { QualityLevel } from '../render/quality';
-import { CameraDirector, cloneShot, orbitShot, type Shot } from './CameraDirector';
+import { CameraDirector, carryShot, cloneShot, orbitShot, type Shot } from './CameraDirector';
 import type { AudioKit, CollectionEntry, FxKit, GameKit, GlassFx } from './kits';
 import { ExhibitTour, TOUR_SECONDS } from './ExhibitTour';
 import { clearsLimb, portraitFor } from './portrait';
-import { Museum, ORB_RADIUS } from './Museum';
+import { caseLight, Museum, ORB_RADIUS } from './Museum';
 import { ScanRing } from './ScanRing';
 import type { Stage } from './Stage';
 import { birthPlan, sampleBirth, sellPlan, type BirthSample } from '../fx/timeline';
@@ -27,6 +27,7 @@ import { ease, motion, span, Timeline } from './Timeline';
 type State = 'boot' | 'observatory' | 'birth' | 'appraisal' | 'sealing' | 'selling' | 'museum' | 'travel' | 'inspect' | 'explore';
 
 const ORIGIN = new THREE.Vector3(0, 0, 0);
+const IDENTITY = new THREE.Quaternion();
 const OBS_DISTANCE = 4.95;
 /** A containment radius loose enough that nothing is constrained. */
 const FREE_RADIUS = 6;
@@ -54,6 +55,8 @@ export class Flow {
   private timeline: Timeline | null = null;
   private hero: Hero | null = null;
   private travelOrb: GlassFx | null = null;
+  private caseMix = 0;
+  private readonly lightTurn = new THREE.Quaternion();
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
   /** Per-frame scratch for overlay placement (pins and plaques). */
@@ -131,6 +134,7 @@ export class Flow {
         if (this.exploreHudAccum >= 0.08) {
           this.exploreHudAccum = 0;
           this.ui.updateExploreHud(this.explore.telemetry);
+          if (!this.explore.telemetry.guideTarget) this.dismissHint?.();
         }
       }
       this.placeOverlays();
@@ -187,7 +191,10 @@ export class Flow {
         return;
       }
       this.audio.ui('confirm');
-      this.refreshHud();
+      // The departing picker still has a visible exit transition. Rebuilding it
+      // here briefly displays the recovery button for a successful opening.
+      this.ui.setBalance(this.game.balance());
+      this.ui.setExplorationNote(this.game.explorationNote());
       await this.birth(spec);
     } catch (err) {
       this.recoverDiscovery(err);
@@ -199,7 +206,7 @@ export class Flow {
     else if (this.state === 'appraisal' && this.hero?.appraisal) {
       const id = this.hero.spec.id;
       void this.sealSequence().catch((err) => {
-        if (this.game.collection().some((entry) => entry.id === id)) this.recoverMuseum(id, err, '已收藏，可在馆内查看');
+        if (this.game.collected(id)) this.recoverMuseum(id, err, '已收藏，可在馆内查看');
         else this.recoverDiscovery(err);
       });
     }
@@ -320,7 +327,8 @@ export class Flow {
     session.toggleGuide();
     this.ui.updateExploreHud(session.telemetry);
     this.audio.ui('toggle');
-    if (session.telemetry.guideTarget && !this.ui.isPureView) this.ui.toast('已开启地标导览，转向即可接管');
+    if (session.telemetry.guideTarget && !this.ui.isPureView) this.firstTimeHint('hint.guide', '转向即可接管导览');
+    else this.dismissHint?.();
   }
 
   toggleExploreLight(): void {
@@ -515,6 +523,15 @@ export class Flow {
     }
     this.museum.update(time, dt);
     if (!this.explore) this.director.update(dt);
+    if (this.travelOrb && this.hero) {
+      const { camera, sunDir } = this.stage;
+      const key = caseLight(camera, this.travelOrb.object.position, this.tmp);
+      // Rotate rather than fade through black on the night side. Keep the
+      // observatory sun fixed while the travelling case acquires its own key.
+      if (this.caseMix < 1) key.applyQuaternion(this.lightTurn.setFromUnitVectors(key, sunDir).slerp(IDENTITY, this.caseMix));
+      this.travelOrb.setKeyLight?.(key);
+      this.hero.view.setSunDirection(key);
+    }
     this.stage.setGlassVisible(this.museum.active || !!this.travelOrb);
   }
 
@@ -598,7 +615,7 @@ export class Flow {
     this.ui.setBalance(this.game.balance());
     this.ui.setPods(this.game.pods(), this.ui.tier);
     this.ui.setPendingRetry(Boolean(this.game.pending()));
-    this.ui.setMuseumCount(this.game.collection().length);
+    this.ui.setMuseumCount(this.game.collectionSize());
     this.ui.setExplorationNote(this.game.explorationNote());
   }
 
@@ -667,14 +684,17 @@ export class Flow {
     for (const r of results) if (r.status === 'rejected') throw r.reason;
   }
 
-  /** Camera that follows a travelling orb from one framing to another. */
-  private followShot(a: Shot, b: Shot, orbPos: THREE.Vector3, p: number, lift: number): void {
-    this.director.blend(a, b, p, 'linear');
-    const c = this.director.current;
-    if (!reducedMotion()) c.position.y += Math.sin(Math.PI * p) * lift * 0.7;
-    // Keep the orb in the middle of the frame, landing exactly on the destination framing.
-    const k = THREE.MathUtils.smoothstep(p, 0.72, 1);
-    c.target.lerpVectors(orbPos, b.target, k);
+  private frameCase(tl: Timeline, radius: number, seconds: number): Shot {
+    const from = cloneShot(this.director.current);
+    const center = cloneShot(from);
+    center.target.copy(ORIGIN);
+    center.position.setLength(this.stage.fitDistance(radius, 0.66));
+    this.caseMix = 0;
+    tl.tween(0, seconds, (p) => {
+      carryShot(from, center, p, 0, this.director.current);
+      this.caseMix = p;
+    });
+    return center;
   }
 
   private disposeHero(): void {
@@ -1150,11 +1170,6 @@ export class Flow {
     this.stage.scene.add(orb.object);
     this.travelOrb = orb;
 
-    const from = cloneShot(this.director.current);
-    const center = cloneShot(from);
-    center.target.copy(ORIGIN);
-    center.position.copy(this.tmp.copy(from.position).normalize()).multiplyScalar(this.stage.fitDistance(orbR, 0.66));
-
     // The museum ring gets ready for the newcomer at its end.
     const items = this.filteredCollection(entry);
     const newIndex = Math.max(0, items.findIndex((x) => x.id === entry.id));
@@ -1165,14 +1180,14 @@ export class Flow {
     // the sealed world contracts into a specimen in front of the camera, and glides to its place.
     const specimen = 0.58;
     const tl = new Timeline();
-    tl.tween(0, 1.2, (p) => this.director.blend(from, center, p, 'orbit'), ease.inOutCubic);
+    const center = this.frameCase(tl, orbR, 1.2);
     tl.at(0.35, () => this.audio.glassTrace(1));
     tl.at(1.05, () => this.audio.glassGrow(1.3));
     tl.tween(0.35, 2.1, (p) => orb.setForm(p), ease.inOutSine);
     // Moons and debris drift inside before the glass closes.
-    tl.tween(0.2, 1.9, (p) => hero.view.setContainment?.(orbR + (FREE_RADIUS - orbR) * (1 - p)), ease.inOutSine);
+    tl.tween(0, 1.35, (p) => hero.view.setContainment?.(orbR + (FREE_RADIUS - orbR) * (1 - p)), ease.outCubic);
     tl.at(2.45, () => this.audio.glassChime());
-    tl.tween(2.5, 1.1, (p) => {
+    tl.tween(2.5, 0.95, (p) => {
       const s = 1 + (specimen - 1) * p;
       hero.view.setScale(s);
       orb.setRadius(orbR * s);
@@ -1187,18 +1202,18 @@ export class Flow {
       this.audio.whoosh(0.6, 2.4);
       this.audio.mood('museum');
     });
-    const flyFrom = new THREE.Vector3();
     tl.tween(3.45, 2.6, (p) => {
       if (!museumShot) return;
-      const pos = this.tmp.lerpVectors(flyFrom, slot, p);
-      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.6;
-      this.followShot(center, museumShot, pos, p, 1.6);
+      const lift = reducedMotion() ? 0 : Math.sin(Math.PI * p) * 1.6;
+      const pos = this.tmp.lerpVectors(ORIGIN, slot, p);
+      pos.y += lift;
+      carryShot(center, museumShot, p, lift, this.director.current);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
       const s = specimen + (museumScale - specimen) * p;
       hero.view.setScale(s);
       orb.setRadius(orbR * specimen + (ORB_RADIUS - orbR * specimen) * p);
-    }, ease.inOutCubic);
+    }, ease.inOutSine);
     tl.at(6.05, () => this.audio.orbPlace());
     tl.hold(6.45);
     if (!(await this.run(tl))) return;
@@ -1236,7 +1251,7 @@ export class Flow {
     this.ui.setMuseumFocus(this.museum.focusedItem, this.museum.focusIndex);
     const focused = this.museum.focusedItem;
     this.ui.setMuseumExploreAvailable(Boolean(this.exploreLabelFor(focused?.spec ?? null)), focused?.spec.family === 'terrestrial' ? '巡航' : '近轨');
-    this.ui.setMuseumStats(this.game.collection().length, this.game.totalValue());
+    this.ui.setMuseumStats(this.game.collectionSize(), this.game.totalValue());
     this.stage.controls.stop();
     this.stage.controls.enabled = false;
     this.director.take();
@@ -1311,7 +1326,7 @@ export class Flow {
     if (!item) return;
     // A rapid run of keystrokes may select a case ahead of the camera.
     this.museum.focus(this.museum.focusIndex, true);
-    const entry = this.game.collection().find((x) => x.id === item.id);
+    const entry = this.game.collected(item.id);
     if (!entry) return;
     this.travelDest = null;
     this.state = 'travel';
@@ -1359,6 +1374,7 @@ export class Flow {
     orb.object.position.copy(slot);
     this.stage.scene.add(orb.object);
     this.travelOrb = orb;
+    this.caseMix = 1;
     this.museum.setDetached(entry.id, true);
 
     const from = cloneShot(this.director.current);
@@ -1369,16 +1385,20 @@ export class Flow {
     tl.at(0, () => this.audio.whoosh(0.6, 2.2));
     tl.tween(0, 2.3, (p) => {
       const pos = this.tmp.lerpVectors(slot, ORIGIN, p);
-      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.35;
-      this.followShot(from, to, pos, p, 1.35);
+      const lift = reducedMotion() ? 0 : Math.sin(Math.PI * p) * 1.35;
+      pos.y += lift;
+      carryShot(from, to, p, lift, this.director.current);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
-      hero.view.setScale(museumScale + (1 - museumScale) * ease.inOutCubic(Math.max(0, (p - 0.35) / 0.65)));
+      hero.view.setScale(museumScale + (1 - museumScale) * p);
       orb.setRadius(ORB_RADIUS + (orbR - ORB_RADIUS) * p);
-    }, ease.inOutCubic);
+    }, ease.inOutSine);
     tl.at(2.2, () => this.audio.glassTrace(1));
-    tl.tween(2.3, 1.2, (p) => orb.setOpen(p), ease.inOutSine);
-    tl.tween(2.7, 1.4, (p) => hero.view.setContainment?.(p >= 1 ? null : orbR + (FREE_RADIUS - orbR) * p), ease.inOutSine);
+    tl.tween(2.3, 1.2, (p) => {
+      orb.setOpen(p);
+      this.caseMix = 1 - p;
+    }, ease.inOutSine);
+    tl.tween(3, 1.1, (p) => hero.view.setContainment?.(p >= 1 ? null : orbR + (FREE_RADIUS - orbR) * p), ease.inOutSine);
     if (!(await this.run(tl))) return;
     this.stage.scene.remove(orb.object);
     orb.dispose();
@@ -1547,23 +1567,24 @@ export class Flow {
     this.museum.setActive(true);
     const index = this.museum.focusIndex;
     const slot = this.museum.slotWorldPosition(index, new THREE.Vector3());
-    const from = cloneShot(this.director.current);
     const to = this.museum.shotFor(index);
     const tl = new Timeline();
-    tl.tween(0, 1.2, (p) => orb.setForm(p), ease.inOutSine);
-    tl.tween(0, 1.1, (p) => hero.view.setContainment?.(orbR + (FREE_RADIUS - orbR) * (1 - p)), ease.inOutSine);
+    const from = this.frameCase(tl, orbR, 1);
+    tl.tween(0.3, 0.9, (p) => orb.setForm(p), ease.inOutSine);
+    tl.tween(0, 0.75, (p) => hero.view.setContainment?.(orbR + (FREE_RADIUS - orbR) * (1 - p)), ease.outCubic);
     tl.at(1.2, () => this.audio.glassChime());
     tl.at(1.3, () => this.audio.whoosh(0.6, 2.2));
     tl.tween(1.3, 2.4, (p) => {
       const pos = this.tmp.lerpVectors(ORIGIN, slot, p);
-      if (!reducedMotion()) pos.y += Math.sin(Math.PI * p) * 1.4;
-      this.followShot(from, to, pos, p, 1.4);
+      const lift = reducedMotion() ? 0 : Math.sin(Math.PI * p) * 1.4;
+      pos.y += lift;
+      carryShot(from, to, p, lift, this.director.current);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
-      hero.view.setScale(1 + (museumScale - 1) * Math.min(1, p / 0.65));
+      hero.view.setScale(1 + (museumScale - 1) * p);
       orb.setRadius(orbR + (ORB_RADIUS - orbR) * p);
-    }, ease.inOutCubic);
-    tl.at(3.6, () => this.audio.orbPlace());
+    }, ease.inOutSine);
+    tl.at(3.7, () => this.audio.orbPlace());
     if (!(await this.run(tl))) return;
     await this.until(() => this.museum.hasBody(entry.id), 2500);
     this.museum.setDetached(entry.id, false);

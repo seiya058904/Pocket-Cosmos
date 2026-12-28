@@ -660,6 +660,7 @@ export class GiantView implements BodyView {
     if (!this.root.visible || !this.body.visible || this.atmoK < 0.001) return null;
     const s = Math.max(this.uScale.value, 1e-6);
     const a = this.atmo;
+    a.sunDir = this.sunDir;
     const rad = this.planetMat.uniforms.uRadius.value as number;
     const h = this.atmoHeight * (1 + 2.5 * this.atmoThick);
     a.center.copy(this.center);
