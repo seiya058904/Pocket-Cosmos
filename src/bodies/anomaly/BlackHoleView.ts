@@ -114,7 +114,7 @@ float filaments(float ang, float x, float lr, float px) {
 #endif
 
 // One crossing of the disc plane: premultiplied colour and opacity.
-vec4 discSample(vec3 pc, float rc, vec3 dir) {
+vec4 discSample(vec3 pc, float rc, vec3 dir, float impact) {
   vec4 outc = vec4(0.0);
   if (rc < 1e-5) return outc;
   float ang = atan(pc.z, pc.x) * uSpin;
@@ -138,8 +138,15 @@ vec4 discSample(vec3 pc, float rc, vec3 dir) {
   float xo = uDiscOut / uDiscIn;
   // A grazing beam covers a longer strip of gas. Band-limit fine radial
   // lanes there and in the tiny higher-order images above the shadow.
-  float stretch = inversesqrt(max(0.084,abs(dir.y)));
-  float px = distance(pc,uCamLocal) * uFootprint * stretch;
+  float stretch = inversesqrt(max(0.058,abs(dir.y)));
+  // The image of a far-side strip is radially compressed as it wraps
+  // around the critical curve. The same impact on the near side still
+  // resolves the foreground gas. Estimate the footprint per crossing.
+  vec3 beam = pc - uCamLocal;
+  float behind = smoothstep(-.52,.35,dot(pc,beam)/max(rc*length(beam),1.e-6));
+  float spread = rc / max(.11*rc, 1.38*abs(impact - 2.598076*uRs));
+  float grazing = 1. - smoothstep(.06,.23,abs(dir.y));
+  float px = length(beam) * uFootprint * stretch * (1. + .54*grazing + max(0.,spread-1.)*behind);
   float dk = 0.0;
 #if DETAIL
   dk = 1.0 - smoothstep(0.006, 0.016, px);
@@ -414,7 +421,7 @@ void main() {
         vec3 pc = mix(pPrev, p, f);
         float rc = length(pc.xz);
         if (rc < max(uDiscOut, uDustR * 1.15)) {
-          vec4 d = discSample(pc, rc, normalize(v));
+          vec4 d = discSample(pc, rc, normalize(v), b);
           col += T * d.rgb;
           float Tn = T * (1.0 - d.a);
           if (T > 0.5 && Tn <= 0.5) depthS = path - segLen * (1.0 - f);
@@ -774,10 +781,9 @@ export class BlackHoleView implements BodyView {
     toWorld.multiplyScalar(1 / Math.max(world.getMaxScaleOnAxis(), 1e-9));
     (u.uMVP.value as THREE.Matrix4).multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(world);
     // Angular size of one pixel (anti-aliases the procedural stars and the photon ring).
-    const cam = camera as THREE.PerspectiveCamera;
     const rt = renderer.getRenderTarget();
     const h = Math.max(1, rt ? rt.height : renderer.domElement.height);
-    u.uFootprint.value = (2 * Math.tan(((cam.fov ?? 35) * Math.PI) / 360)) / h;
+    u.uFootprint.value = 2 / Math.max(1, h * camera.projectionMatrix.elements[5]);
     if (this.p.lensedGalaxy) {
       // Lens-plane axes perpendicular to the line of sight, rolled by the galaxy's angle.
       const axis = this.tmpV.copy(camLocal).normalize();

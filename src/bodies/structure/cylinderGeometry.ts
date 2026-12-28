@@ -243,7 +243,18 @@ export function bridgeGeometry(p: CylinderRender): THREE.BufferGeometry {
       b.frustum([0,y,.031*side],[d*side,y-.074*s,.063*side],.006,.006,5,KIT.frame);
     }
     b.frustum([0,y-.057,0],[0,y+.057,0],.073,.073,9,KIT.dark);
-    b.frustum([0,y-.012,0],[0,y+.012,0],.081,.081,9,KIT.glow);
+    b.frustum([0,y-.012,0],[0,y+.012,0],.081,.081,12,KIT.glow);
+    // A recessed docking iris on the yoke, within the drum clearance.
+    const lip = (a: number, z: number, r0: number, r1: number, part: number) =>
+      b.frustum([0,y+a*s,0],[0,y+z*s,0],r0,r1,24,part);
+    lip(.045,.063,.078,.071,KIT.frame);
+    lip(.062,.066,.062,.055,KIT.panel);
+    lip(.065,.067,.044,.043,KIT.window);
+    lip(.066,.071,.039,.033,KIT.dark);
+    lip(.07,.073,.018,.015,KIT.frame);
+    lip(-.055,-.061,.067,.061,KIT.frame);
+    lip(-.06,-.064,.052,.046,KIT.panel);
+    lip(-.063,-.068,.023,.017,KIT.window);
   }
   return b.build();
 }

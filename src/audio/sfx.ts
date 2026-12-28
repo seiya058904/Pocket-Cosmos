@@ -7,6 +7,7 @@
  * written in D, the key of the birth drone they sit on.
  */
 import type { AudioEngine, Grade, UiSound } from './AudioEngine';
+import { birthPlan } from '../fx/timeline';
 import {
   arch,
   asr,
@@ -101,15 +102,14 @@ export function ui(e: AudioEngine, kind: UiSound): void {
 // ------------------------------------------------------------------ pod
 
 /** Anticipation riser; rarer grades tremble faster, shimmer, rumble; 孤品 drops into silence. */
-export function podCharge(e: AudioEngine, dur: number, g: Grade): void {
+export function podCharge(e: AudioEngine, dur: number, g: Grade, speed = 1): void {
   e.lastGrade = g;
   const t = e.now();
   const d = fx(e);
   e.begin('riser', 2);
   const unique = g === 4;
-  // 孤品: the darkness starts 0.2 s before the charge ends; the riser is gone by then.
-  const peak = unique ? Math.max(0.3, dur - 0.32) : dur;
-  const rel = unique ? 0.18 : 0.45;
+  const peak = unique ? dur * 0.8 : dur;
+  const rel = unique ? dur * 0.11 : Math.min(0.45, dur * 0.55);
   const len = peak + rel;
   noiseLayer(e, t, len, {
     color: 'pink', type: 'bandpass', freq: 260, q: 1.1,
@@ -140,8 +140,14 @@ export function podCharge(e: AudioEngine, dur: number, g: Grade): void {
     noiseLayer(e, t, len, { color: 'brown', type: 'lowpass', freq: 140, q: 0.9, shape: rise(1.6, peak / len, 6), level: 0.16, send: 0.1, dest: d });
     pad(e, t, mtof(38), { attack: peak * 0.9, hold: peak * 0.1, release: rel, cutoff: 200, waves: ['sine', 'triangle'], level: 0.12, send: 0.1, dest: d });
   }
-  // A beat of silence: the bed and every reverb tail drop out with the light.
-  if (unique) e.duck(t + dur - 0.2, 0.02, 0.25, 1.0, 0.6, true);
+  // Recover at the latch even in a quick show, before the petals unfold.
+  if (unique) {
+    const plan = birthPlan(g, speed);
+    const dark = plan.darkness!;
+    const onset = Math.max(0, dur - (plan.charge.end - dark.start));
+    const attack = 0.25 / speed;
+    e.duck(t + onset, 0.02, attack, plan.open.start - dark.start - attack, 0.6 / speed, true);
+  }
 }
 
 /** The latch: a soft mechanical tick and a crystalline ping. */
@@ -155,29 +161,41 @@ export function podUnlock(e: AudioEngine): void {
 }
 
 /** Petals opening: an airy stereo whoosh and a rising arpeggio, richer per grade. */
-export function podBloom(e: AudioEngine, g: Grade): void {
+export function podBloom(e: AudioEngine, g: Grade, speed = 1): void {
   const t = e.now();
   const d = fx(e);
   const r = e.rng;
   e.begin('bloom', 2);
-  const dur = 1.5 + 0.1 * g;
+  // Flow cues the bloom just after the latch. The petals spread until
+  // the dust breaks free, over the same arc at every playback speed.
+  const plan = birthPlan(g, speed);
+  const start = plan.open.start + 0.05 / speed;
+  const dur = plan.open.end - start;
+  const burst = plan.burst.start - start;
+  const peak = burst / dur;
   for (const side of [-1, 1]) {
     const n = noiseLayer(e, t, dur, {
       color: 'pink', type: 'bandpass', freq: 450, q: 0.8,
-      sweep: [[0.4, 3000 + 300 * g], [1, 1300]],
-      shape: rise(1.3, 0.38, 3.2), level: 0.045, send: 0.45, dest: d,
+      sweep: [[peak, 2650 + 260 * g], [1, 1100]],
+      shape: rise(1.3, peak, 3.2), level: 0.045, send: 0.45, dest: d,
     });
     n.v.panner.pan.setValueAtTime(side * 0.1, t);
-    n.v.panner.pan.linearRampToValueAtTime(side * 0.7, t + dur * 0.6);
+    n.v.panner.pan.linearRampToValueAtTime(side * 0.74, t + burst);
+    n.v.panner.pan.linearRampToValueAtTime(side * 0.46, t + dur);
   }
   const steps = [5, 7, 8, 10, 11, 13, 14, 15].slice(0, 4 + g);
   steps.forEach((n, i) => {
-    bell(e, t + 0.12 + i * (0.085 - 0.004 * g) + r() * 0.012, mtof(pent(n)), {
-      partials: GLASS_BELL, level: 0.055 * (1 - i * 0.06), tau: 0.7 + 0.1 * g, attack: 0.003,
+    const progress = i / (steps.length - 1);
+    const at = t + burst * (0.14 + 0.82 * Math.pow(progress, 0.86) + r() * 0.018);
+    bell(e, at, mtof(pent(n)), {
+      partials: GLASS_BELL, level: 0.055 * (1 - i * 0.06), tau: (0.7 + 0.1 * g) / Math.sqrt(speed), attack: 0.003,
       send: 0.55, pan: (i % 2 ? 1 : -1) * (0.2 + 0.05 * i), dest: d,
     });
   });
-  if (g >= 2) glass(e, t + 0.3, mtof(pent(10)), { attack: 0.35, hold: 0.4, release: 1.6, beat: 1.2, harm: 0.12, level: 0.03 + 0.01 * g, send: 0.7, dest: d });
+  if (g >= 2) glass(e, t + burst * 0.4, mtof(pent(10)), {
+    attack: burst * 0.6, hold: dur * 0.21, release: 1.6 / Math.sqrt(speed),
+    beat: 1.2, harm: 0.12, level: 0.03 + 0.01 * g, send: 0.7, dest: d,
+  });
 }
 
 // ------------------------------------------------------------------ stardust
@@ -452,14 +470,18 @@ export function glassTrace(e: AudioEngine, dur: number): void {
   const t = e.now();
   const d = fx(e);
   e.begin('trace', 2);
-  const v = glass(e, t, mtof(81), { attack: 0.12, hold: dur, release: 0.9, glide: 5, glideTime: dur, beat: 1.6, harm: 0.15, bow: 0.35, level: 0.09, send: 0.6, dest: d });
-  curve(v.panner.pan, t, dur + 1, 0.5, (u) => Math.sin(2 * Math.PI * u * 1.2), 96);
-  grains(e, t + 0.1, dur, {
+  const attack = Math.min(0.12, dur * 0.23);
+  const v = glass(e, t, mtof(81), { attack, hold: dur - attack, release: 0.9, glide: 5, glideTime: dur, beat: 1.6, harm: 0.15, bow: 0.35, level: 0.09, send: 0.6, dest: d });
+  // The bowed rim and its sparks follow the same circuit, leaving a
+  // centred tail as the two edges grow out towards the poles.
+  const rim = (u: number) => Math.sin(2 * Math.PI * ease(u));
+  curve(v.panner.pan, t, dur, 0.52, rim, 96);
+  grains(e, t, dur, {
     pool: 3, len: [0.04, 0.1], level: 0.02, send: 0.6, dest: d,
     rate: () => 12,
     freq: (u, rr) => mtof(pent(13 + Math.floor(rr() * 3) + Math.floor(u * 2))),
-    amp: (u) => ease(Math.min(1, u * 4)),
-    panAt: (u, rr) => Math.sin(2 * Math.PI * u * 1.2) * 0.6 + (rr() - 0.5) * 0.2,
+    amp: (u) => ease(u * 4) * ease((1 - u) * 5),
+    panAt: (u, rr) => rim(u) * 0.58 + (rr() - 0.5) * 0.16,
   });
 }
 
@@ -469,13 +491,13 @@ export function glassGrow(e: AudioEngine, dur: number): void {
   const d = fx(e);
   e.begin('grow', 2);
   glass(e, t, mtof(74), { attack: dur * 0.35, hold: dur * 0.4, release: 1.2, bow: 0.4, beat: 0.8, harm: 0.1, level: 0.08, pan: -0.15, send: 0.6, dest: d });
-  glass(e, t + 0.15, mtof(81), { attack: dur * 0.5, hold: dur * 0.25, release: 1.3, bow: 0.3, beat: 1.1, harm: 0.08, level: 0.06, pan: 0.15, send: 0.6, dest: d });
+  glass(e, t + dur * 0.11, mtof(81), { attack: dur * 0.5, hold: dur * 0.25, release: 1.3, bow: 0.3, beat: 1.1, harm: 0.08, level: 0.06, pan: 0.15, send: 0.6, dest: d });
   grains(e, t, dur, {
     pool: 6, glint: 0.25, len: [0.03, 0.09], level: 0.05, send: 0.5, dest: d,
     rate: (u) => 8 + 30 * u,
     freq: (_u, rr) => mtof(pent(12 + Math.floor(rr() * 5))),
-    amp: (u) => 0.3 + 0.7 * u,
-    panAt: (u, rr) => (rr() * 2 - 1) * (0.2 + 0.7 * u),
+    amp: (u) => (0.3 + 0.7 * u) * ease((1 - u) * 6),
+    panAt: (u, rr) => (rr() * 2 - 1) * (0.14 + 0.67 * Math.sin(Math.PI * u)),
   });
 }
 
@@ -484,10 +506,10 @@ export function glassChime(e: AudioEngine): void {
   const t = e.now();
   const d = fx(e);
   e.begin('chime', 3);
-  bell(e, t, hz(e, 86, t), { partials: GLASS_BELL, level: 0.2, tau: 2.6, send: 0.7, dest: d });
-  bell(e, t + 0.02, hz(e, 81, t), { partials: GLASS_BELL, level: 0.12, tau: 2.2, send: 0.7, pan: -0.2, dest: d });
-  bell(e, t + 0.05, hz(e, 90, t), { partials: GLASS_BELL, level: 0.06, tau: 1.8, send: 0.7, pan: 0.25, dest: d });
-  bell(e, t, hz(e, 62, t), { partials: BOWL, level: 0.05, tau: 2.0, send: 0.5, dest: d });
+  bell(e, t, hz(e, 86, t), { partials: GLASS_BELL, level: 0.18, tau: 1.72, send: 0.65, dest: d });
+  bell(e, t + 0.02, hz(e, 81, t), { partials: GLASS_BELL, level: 0.11, tau: 1.56, send: 0.68, pan: -0.26, dest: d });
+  bell(e, t + 0.05, hz(e, 90, t), { partials: GLASS_BELL, level: 0.055, tau: 1.06, send: 0.67, pan: 0.32, dest: d });
+  bell(e, t, hz(e, 62, t), { partials: BOWL, level: 0.064, tau: 2.1, send: 0.5, dest: d });
 }
 
 /** The orb settles on its stand: a soft wooden touch and a brass resonance. */

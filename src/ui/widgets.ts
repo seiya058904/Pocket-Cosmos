@@ -1,4 +1,5 @@
 import { h, icon, ICONS, svgEl } from './dom';
+import { mulberry32 } from '../core/rng';
 import { reducedMotion } from './motion';
 
 export const GRADE_NAMES = ['凡品', '良品', '珍品', '绝品', '孤品'] as const;
@@ -17,19 +18,17 @@ export function stardustAmount(n: number, cls = ''): HTMLElement {
 
 let sealId = 0;
 
-/**
- * The appraisal seal: a cinnabar square seal with the grade character, carved and inked
- * (an SVG turbulence mask gives the uneven ink of a real impression).
- */
-function grainFilter(id: string, grade: number) {
-  return svgEl(
-    'filter',
-    { id, x: '-10%', y: '-10%', width: '120%', height: '120%' },
-    // Sparse speckles of missing ink, not an all-over grain.
-    svgEl('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.32', numOctaves: 2, seed: 7 + grade * 13, result: 'n' }),
-    svgEl('feColorMatrix', { in: 'n', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -5 3.35', result: 'm' }),
-    svgEl('feComposite', { in: 'SourceGraphic', in2: 'm', operator: 'in' }),
-  );
+// A fixed tile of carved-out flecks travels with the ink. It retains
+// the fibrous edge on a large seal without a live turbulence filter.
+function grainPattern(id: string, grade: number) {
+  const rand = mulberry32(7 + grade * 13);
+  let d = 'M0 0H40V40H0Z';
+  for (let i = 0; i < 57; i++) {
+    const x = 1 + Math.floor(rand() * 35), y = 1 + Math.floor(rand() * 36);
+    d += `M${x} ${y}l` + (rand() < .28 ? '3 .5-1 1.6-2-.5Z' : '1.7-.5-.6 1.6-1 .3Z');
+  }
+  return svgEl('pattern', { id, width: 40, height: 40, patternUnits: 'userSpaceOnUse' },
+    svgEl('path', { d, fill: 'var(--cinnabar, #cf4436)', 'fill-rule': 'evenodd' }));
 }
 
 export function createSeal(grade: number, size: 'full' | 'small' = 'full'): SVGSVGElement {
@@ -38,8 +37,8 @@ export function createSeal(grade: number, size: 'full' | 'small' = 'full'): SVGS
   // Flecks are subpixel at plaque and catalogue sizes.
   if (size === 'full') {
     const id = `seal-ink-${++sealId}`;
-    svg.append(svgEl('defs', {}, grainFilter(id, grade)));
-    ink.setAttribute('filter', `url(#${id})`);
+    svg.append(svgEl('defs', {}, grainPattern(id, grade)));
+    ink.style.fill = `url(#${id})`;
   }
   // Outer border carved as a slightly irregular square frame.
   ink.append(

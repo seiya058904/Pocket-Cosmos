@@ -842,8 +842,14 @@ export class UI {
 
   // ---------------------------------------------------------------- appraisal label
 
-  /** Fill the label; everything starts hidden and is revealed by `revealStep`. */
-  showAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string; exploreLabel?: string | null } = {}): void {
+  /** Is this specimen already laid out behind the formation sequence? */
+  hasPreparedAppraisal(v: AppraisalView): boolean {
+    return this.labelParts?.view === v;
+  }
+
+  /** Build the card independently of visibility. setMode owns the
+   * transition and keeps the controls inert until they are needed. */
+  prepareAppraisal(v: AppraisalView, opts: { collectLabel?: string; sellLabel?: string; exploreLabel?: string | null } = {}): void {
     this.clearRevealTimers();
     const scroll = this.labelParts?.view === v ? this.exhibit.firstElementChild?.scrollTop : 0;
     const accent = `var(--g${v.grade}, var(--brass))`;
@@ -904,7 +910,6 @@ export class UI {
     head.classList.add('reveal-item');
     items.unshift(head);
     this.labelParts = { items, seal: seal as unknown as HTMLElement, amount, view: v };
-    this.setShown(this.label, true);
   }
 
   private confirmSale(v: AppraisalView): void {

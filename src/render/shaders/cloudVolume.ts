@@ -40,11 +40,15 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
   // Decouple neighbouring rays at grazing incidence. Without this the
   // quantised intervals appear as parallel slices across small clouds.
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float bias = mix(0.17, 0.69, smoothstep(0.026, 0.142, span));
+  float bias = mix(0.095, 0.63, smoothstep(0.026, 0.142, span));
   vec3 samplePos = eye + ray * (start + ds * (0.5 + bias * (noise - 0.5)));
   float transmission = 1.;
   vec3 L = vec3(0.);
-  vec3 wind = vec3(-0.0031, 0.0023, 0.0008) * uTime;
+  // Rigid advection avoids accumulating shear across the poles over
+  // time. Only the cloud top leans, relative to its shadow footprint.
+  float angle = 0.23 * uCloudTime;
+  mat2 advect = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+  vec3 wind = vec3(-0.0012, 0.0016, 0.0008) * uTime;
   float facing = max(dot(ray, light), 0.);
   float horizon = 1. - smoothstep(-0.11, 0.28, sunDot);
   float forward = pow(facing, 8.) * 0.5 + pow(facing, 44.) * 0.82;
@@ -53,6 +57,10 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
                  (0.045 + 0.95 * smoothstep(-0.27, 0.49, sunDot));
   vec3 midnight = vec3(0.003, 0.006, 0.014) * (1. - daylight);
   float sunStep = 0.014 + 0.022 * (1. - clamp(sunDot, 0., 1.));
+  float elevation = 0.53 + 0.41 * smoothstep(0.0, 0.82, sunDot);
+#if CLOUD_OCTAVES >= 5
+  float fine = detail * (1. - smoothstep(0.003, 0.008, ds));
+#endif
   for (int i = 0; i < 32; ++i) {
     if (i >= steps || transmission < 0.024) break;
     vec3 x = samplePos;
@@ -65,16 +73,29 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
     if (h > top + 0.06 || h < base - 0.075) continue;
     // Turbulence advects the internal structure independently of the
     // larger moving pressure field. Worley erosion scallops the sunlit rim.
-    vec3 p = x + uCloudOffset * 0.055;
+    vec3 p = x;
+    p.xz = advect * (x.xz - vec2(x.z, -x.x) * ((h - 0.45) * (0.015 - 0.011 * weather.b)));
+    // Extend small billows radially, so consecutive depth samples follow
+    // a plume instead of averaging unrelated noise through the whole deck.
+    p *= 1. - (h - 0.5) * shell * (0.39 + 0.32 * weather.b);
+    p += uCloudOffset * 0.055;
     vec3 w = textureLod(uWeatherNoise, p * 5.7 + wind, 0.).rgb - 0.5;
-    float puff = 0.47 - textureLod(uCells, p * 8.81 + 0.39 * w - wind * 1.75, 0.).r;
-    float billow = w.r + 0.56 * w.b + 0.82 * puff;
+    float puff = 0.46 - textureLod(uCells, p * 8.81 + 0.19 * w + wind * 1.21, 0.).r;
+    float billow = w.r + 0.43 * w.b + (0.84 + 0.39 * weather.b) * puff;
 #if CLOUD_OCTAVES >= 5
-    if (detail > 0.) billow += (0.46 - textureLod(uCells, p * 28.7 + w + wind, 0.).r) * (0.55 * detail * (1. - smoothstep(0.003, 0.008, ds)));
+    if (fine > 0.) {
+      vec2 tuft = textureLod(uCells, p * 33.7 + 0.31 * w + wind * 3.2, 0.).rg;
+      float crease = 1. - smoothstep(0.01, 0.13, tuft.g);
+      billow += (0.48 - tuft.r - 0.094 * crease) * (0.86 * fine);
+    }
 #endif
-    float profile = smoothstep(base - 0.075, base + 0.17, h)
-                  * (1. - smoothstep(top - 0.31, top + 0.06, h));
-    float density = max(0., weather.r * profile + billow * 0.48 - 0.152)
+    // In convective cells the ridges rise into the light and their
+    // neighbours cast deeper shadows. Keep the shell boundary soft.
+    float rise = clamp(billow * (0.13 + 0.18 * weather.b), -0.12, 0.09);
+    float summit = min(top, top - 0.065 + rise);
+    float profile = smoothstep(base - 0.075, base + 0.145, h)
+                  * (1. - smoothstep(summit - 0.22, summit + 0.06, h));
+    float density = max(0., weather.r * profile + billow * 0.56 - 0.141)
                   * smoothstep(0.0, 0.45, weather.r);
     if (density < 0.008) continue;
     float opacity = 1. - exp(-density * ds * 133.);
@@ -82,14 +103,15 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
     if (daylight > 0.01) {
       vec4 sunward = weatherSample(x + light * sunStep);
       float over = max(0., 0.33 + sunward.g * 0.67 - h - sunDot * (sunStep / shell));
-      float roof = max(0., top - h);
-      float optical = over * (2.73 + horizon * 1.7) * sunward.r + roof * 2.45 * weather.r + density * 0.79;
-      shade = exp(-optical) * 0.93 + 0.07;
+      float roof = max(0., summit - h);
+      float fold = max(0., 0.13 - billow) * detail * weather.r;
+      float optical = over * (3.36 + horizon * 1.7) * sunward.r + roof * 2.87 * weather.r + density * 0.65 + fold * 1.46;
+      shade = exp(-optical) * 0.95 + 0.05;
     }
     float powder = 1. - exp(-density * 3.6);
-    float elevation = 0.53 + 0.41 * smoothstep(0.0, 0.82, sunDot);
-    vec3 source = sunlight * (shade * (elevation + forward + 0.32 * powder) + 0.13 * elevation)
-                + ambient * (0.56 + 0.63 * h) + midnight;
+    float edge = (1. - powder) * (0.17 + 0.24 * horizon);
+    vec3 source = sunlight * (shade * (elevation + forward + 0.41 * powder + edge * vec3(1., 0.82, 0.61)) + 0.107 * elevation)
+                + ambient * (0.52 + 0.67 * h) + midnight;
     if (weather.a > 0.19) source += vec3(0.72, 0.76, 1.24) * chargeLight(x, weather.a) * (0.8 - 0.54 * daylight);
     L += source * (transmission * opacity);
     transmission *= (1. - opacity);

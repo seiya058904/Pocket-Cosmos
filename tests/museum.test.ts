@@ -30,7 +30,7 @@ test('museum index accepts combined terms and full-width codes without sorting t
 
 test('ten thousand entries share a bounded gallery, jump without camera travel, detach and dispose', () => {
   const items: MuseumItem[] = Array.from({ length: 10000 }, (_, i) => item(i));
-  const stage = { scene: new THREE.Scene() } as Stage;
+  const stage = { scene: new THREE.Scene(), elapsed: 12 } as Stage;
   let live = 0;
   const gallery = new Museum(stage, () => {
     live++;
@@ -40,6 +40,11 @@ test('ten thousand entries share a bounded gallery, jump without camera travel, 
   gallery.setItems(items, items.at(-1)!.id);
   gallery.setActive(true);
   assert.ok(gallery.slotWorldPosition(gallery.focusIndex).distanceTo(slot) < 1e-8);
+  gallery.focus(42, true);
+  gallery.drag(-115, 1440, .027);
+  gallery.release(false);
+  assert.equal(gallery.focusIndex, 42);
+  gallery.focus(items.length-1,true);
   const initial = gallery.currentShot();
   for (const index of [4, 100, 5099, 9988, 387, 0, 9999]) {
     gallery.focus(index);

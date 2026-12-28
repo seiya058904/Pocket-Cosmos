@@ -7,6 +7,31 @@ import { StarView } from '../src/bodies/star/StarView';
 const camera = new PerspectiveCamera();
 camera.position.set(0.15, 0.43, 4);
 
+test('compact stars resolve across a zoom without losing the distant glow or clipping in a telephoto shot', () => {
+  for (const kind of ['whitedwarf', 'pulsar'] as const) {
+    const { render, traits } = buildStar(kind, 7, 3);
+    const view = new StarView(render, traits, { quality: 'high', role: 'hero' });
+    const photo = view.root.getObjectByName('StarPhotosphere') as Mesh<BufferGeometry, ShaderMaterial>;
+    const lens = new PerspectiveCamera(60, 1);
+    const distance = render.radius * lens.projectionMatrix.elements[5] / 0.04;
+    view.setReveal(1);
+    const resolved = (zoom: number, z = distance): number => {
+      lens.zoom = zoom;
+      lens.updateProjectionMatrix();
+      lens.position.set(0, 0, z);
+      view.update(4, 0, lens);
+      return photo.material.uniforms.uCompact.value.w;
+    };
+    assert.equal(resolved(1), 0);
+    const medium = resolved(4);
+    assert.ok(medium > 0.8 && medium < 1);
+    assert.ok(Math.abs(resolved(1, distance / 4) - medium) < 1e-6);
+    assert.equal(resolved(1, distance / 14), 1);
+    assert.equal(resolved(1), 0);
+    view.dispose();
+  }
+});
+
 test('magnetar poles, starquake and flux bundles share one phase and an immutable stellar crust', () => {
   const variants = new Set<string>();
   for (const seed of [1,2,3,6,7]) {

@@ -52,6 +52,7 @@ export class Stage {
   freeCamera = true;
   /** When true (inspecting spherical worlds), zooming close tilts gently toward the planetary horizon. */
   closeUpHorizonTilt = false;
+  tourTilt?: number;
   quality: QualitySettings;
   /** Called after updates and before rendering each frame. */
   onBeforeRender: ((time: number, dt: number) => void) | null = null;
@@ -395,7 +396,9 @@ export class Stage {
     this.timeUniform.value = time;
     for (const a of this.animated) a.update(time, dt);
     if (this.freeCamera) {
-      if (this.closeUpHorizonTilt) {
+      if (this.tourTilt !== undefined) {
+        this.horizonTilt += (this.tourTilt - this.horizonTilt) * (reducedMotion() ? 1 : 1 - Math.exp(-dt * 12));
+      } else if (this.closeUpHorizonTilt) {
         const dist = this.camera.position.distanceTo(this.controls.target);
         const r = Math.max(1, this.controls.subjectRadius);
         const nearD = Math.max(r * 1.16, this.controls.minDistance);
@@ -413,6 +416,7 @@ export class Stage {
       if (this.horizonTilt > 1e-4) this.camera.rotateX(this.horizonTilt);
     } else {
       this.horizonTilt = 0;
+      this.tourTilt = undefined;
       this.controls.rotateSpeed = 1;
     }
     this.camera.updateMatrixWorld();

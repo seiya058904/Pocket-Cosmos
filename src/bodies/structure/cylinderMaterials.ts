@@ -91,7 +91,7 @@ void main() {
   } else {
     vec3 base = part==1 ? mix(uPanel,vec3(.018,.072,.14),.68) :
                 part==3 ? vec3(.032,.041,.074) :
-                part==4 ? vec3(.76,.704,.598) : mix(uFrame,vec3(.263,.301,.349),.42);
+                part==4 ? vec3(.55,.48,.36) : mix(uFrame,vec3(.263,.301,.349),.42);
     vec3 dir = normalize(cross(n,vec3(.01,1.,.006))+.00001);
     c = frameLit(base,n,v,dir);
     c = mix(c,keyLit(base,n,v,aaShin(n,113.),.89),.42);
@@ -99,7 +99,10 @@ void main() {
     c *= vAO*(.27+.73*sunlight);
     c += base*(.052+.56*incidence*uStarPower);
     vec3 env = studioEnv(reflect(-v,n),.18);
-    c += env*(.19+.85*f);
+    // Broad end plates can reflect the entire studio key at once.
+    // Compress the peak, retaining the colour of the alloy and its seams.
+    c += env*(.12+.56*f);
+    c /= 1. + (.64 + .42*smoothstep(.4,.56,r))*max(max(c.r,c.g),c.b);
     if (part == 6 || part == 1) {
       vec2 uv = r>.53 && abs(vLocal.y)>.72 ? vec2(az*64.,r*19.) : vLocal.xy*vec2(17.,31.);
       float cell = max(aaLines(uv.x,.019),aaLines(uv.y,.052));
@@ -113,6 +116,9 @@ void main() {
     } else if (r>.45 && part!=3) {
       vec3 trim = mix(base,uSheen,.38);
       c = plate(polar,c,trim,uGlow*.38*uGlowAmt,uTime*.32);
+      float rib = aaLines(polar.x*.25,.034);
+      c *= 1.-rib*.34;
+      c += .066*rib*uFrame;
     }
   }
   gl_FragColor = vec4(c*uFade,1.);

@@ -6,10 +6,19 @@ import { newGame, state, waitAppraisal, openButton, collectButton, snapshot, sum
 const opts = options();
 await run('flight', opts, async ({ browser, url, report, out }) => {
   report.result = [];
-  for (const seed of (opts.seeds ?? '28,25').split(',').map(Number)) {
+  const seeds = (opts.seeds ?? '28,25').split(',').map(Number);
+  const expected = opts.expect?.split(',');
+  if (expected) assert.equal(expected.length, seeds.length, 'provide an archetype for every seed');
+  for (const [i, seed] of seeds.entries()) {
     const touch = opts.profile === 'phone';
     const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 720 };
     const { page, context, renderer } = await newGame(browser, url, report, { seed, quick: true, viewport, touch, quality: 'high' });
+    if (opts.noGamepad) await page.evaluate(() => {
+      Object.defineProperty(navigator, 'getGamepads', { value: () => {
+        window.__denials = (window.__denials ?? 0) + 1;
+        throw new DOMException('Gamepad disabled', 'SecurityError');
+      } });
+    });
     const shoot = label => page.screenshot({ path: join(out, seed + '-' + label + '.png') });
     if (Number(opts.tier)) {
       const tier = Number(opts.tier);
@@ -50,6 +59,7 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     await stamp('visible');
     await waitAppraisal(page);
     const { pending } = await snapshot(page);
+    if (expected) assert.equal(pending.archetype, expected[i], 'unexpected flight specimen for seed ' + seed);
     if (opts.fixture === 'gift') {
       const inventory = await page.evaluate(t => window.__pc.game.pods()[t], Number(opts.tier));
       assert.equal(inventory.owned, 0);
@@ -62,6 +72,7 @@ await run('flight', opts, async ({ browser, url, report, out }) => {
     await page.waitForFunction(() => window.__pc.flow.exploreDiving === false);
     await stamp('chase');
     await shoot('chase');
+    if (opts.noGamepad) assert.equal(await page.evaluate(() => window.__denials), 1);
     const costs = await page.evaluate(() => {
       const { stage, flow } = window.__pc;
       const info = stage.renderer.info;

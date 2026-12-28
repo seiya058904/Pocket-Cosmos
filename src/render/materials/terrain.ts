@@ -74,9 +74,11 @@ float materialGrain(vec3 dir, float layer, float boost) {
                          texture(uMicroTerrain, vec3(p1.xy, layer)).r)) - 0.5;
   if (boost <= 0.32) return g1;
   vec3 p2 = dir.zxy * 51.4;
-  float g2 = dot(w, vec3(texture(uMicroTerrain, vec3(p2.yz, layer)).r,
-                         texture(uMicroTerrain, vec3(p2.xz, layer)).r,
-                         texture(uMicroTerrain, vec3(p2.xy, layer)).r)) - 0.5;
+  // Permute the projection weights too. Otherwise the fine grain
+  // collapses into parallel lines near each principal axis.
+  float g2 = dot(w.zxy, vec3(texture(uMicroTerrain, vec3(p2.yz, layer)).r,
+                             texture(uMicroTerrain, vec3(p2.xz, layer)).r,
+                             texture(uMicroTerrain, vec3(p2.xy, layer)).r)) - 0.5;
   float hi = smoothstep(0.32, 0.85, boost);
   return mix(g1, g1 * 0.68 + g2 * 0.32, hi);
 }
@@ -534,19 +536,25 @@ void main() {
         float crest = 1.0 - abs(snoise(dir * vec3(5.0, 12.0, 5.0) * (uDetailFreq / 21.0) + uSeedOffset * 0.21 + warpD * 0.7));
         float big = pow(crest, 3.0);
         vec3 wind = normalize(vec3(0.83, 0.21, 0.52) + uSeedOffset * 0.012);
-        float bed = dot(dir, wind) + warpD * 0.16 + snoise(dir * 8.7 + uSeedOffset * 0.17) * 0.052;
-        float phase = bed * 230.0 * (uDetailFreq / 21.0);
-        float ripple = sin(phase) * (1.0 - smoothstep(0.85, 2.2, fwidth(phase)));
-        albedo *= 1.0 + sandy * (0.22 * big - 0.08 + 0.05 * ripple);
-        // Leeward slopes are darker. Wind combs ripples through the
-        // windward face, following rather than crossing the dune crest.
-        float windfall = smoothstep(-0.62, 0.34, cos(phase * 0.27 + crest * 1.73));
-        float fine = phase * 5.14 + 1.28 * ripple + 0.85 * n2;
-        float line = sin(fine) * (1. - smoothstep(0.59, 2.07, fwidth(fine)));
-        float trough = sin(phase * 0.27 + crest * 1.73) * 0.5 + 0.5;
-        albedo *= mix(vec3(1.), vec3(0.77, 0.61, 0.55), sandy * trough * (1. - windfall) * 0.89);
-        albedo += uSandColor * (0.12 * windfall + line * 0.061) * sandy;
-        featBump += sandy * (big * 0.0045 + ripple * 0.00042 + trough * 0.0058 + line * 0.000117);
+        float span = dot(dir, wind);
+        float bend = snoise(dir * 8.7 + uSeedOffset * 0.17);
+        float bed = span + warpD * 0.16 + bend * 0.052;
+        float size = uDetailFreq / 21.0;
+        float ridge = bed * 62.1 * size + crest * 1.73;
+        float windfall = smoothstep(-0.49, 0.29, cos(ridge));
+        float trough = sin(ridge) * 0.5 + 0.5;
+        // Long slip faces catch ochre shadows. Short ripples follow the
+        // prevailing wind and die away where sand settles in the lee.
+        float deposit = smoothstep(-0.32, 0.38, 0.61 * bend + n1 - 0.43 * n2);
+        float phase = (span + 0.088 * warpD + 0.024 * bend) * 252. * size + 1.61 * n1;
+        float ripple = sin(phase) * (1. - smoothstep(0.85, 2.2, fwidth(phase)));
+        float fine = phase * 4.16 + 1.45 * n2 - 3.7 * bend;
+        float etch = (0.34 + 0.66 * deposit) * (0.46 + 0.54 * windfall);
+        float line = sin(fine) * (1. - smoothstep(0.59, 2.07, fwidth(fine))) * etch;
+        albedo *= 1. + sandy * (0.22 * big - 0.09 + 0.068 * ripple * (1. - deposit));
+        albedo *= mix(vec3(1.), vec3(0.77, 0.55, 0.42), sandy * trough * (1. - windfall));
+        albedo += uSandColor * (0.11 * windfall + line * 0.061) * sandy;
+        featBump += sandy * (big * 0.0045 + ripple * 0.00052 + trough * 0.0058 + line * 0.000127);
       }
     }
     if (uDunes > 0.04 && rockAmt > 0.04) {
@@ -582,7 +590,9 @@ void main() {
       float seamEdge = smoothstep(0.0, 0.18, vd.y - vd.x);
       facet *= 0.48 + 0.52 * seamEdge;
       albedo = mix(albedo, facet, crystalAmt);
-      facetTilt = (hc - 0.5) * 1.05 * crystalAmt;
+      // Cell orientation belongs to the specimen. Keep a facet attached
+      // to the rotating body even when the sun or camera is stationary.
+      facetTilt = (uSurfaceFrame * (hc - 0.5)) * (1.05 * crystalAmt / uBodyScale);
       float innerVein = (1.0 - smoothstep(0.0, 0.045, vd.y - vd.x)) * smoothstep(0.32, 0.85, hc.z);
       float innerCore = pow(max(1.0 - vd.x * 1.25, 0.0), 2.5) * smoothstep(0.45, 0.9, hc.x);
       featEmit += mix(uGlowColor, uCrystalColor, 0.35) * (innerVein * 0.34 + innerCore * 0.24) * crystalAmt * (0.65 + 0.25 * sin(uTime * 1.0 + hc.z * 6.0));
@@ -751,17 +761,24 @@ void main() {
     // would otherwise create a fine discontinuity in the derived normal.
     float layer = 2.0;
     float strength = 1.0;
-    if (uAtmoOn < 0.5) layer = 4.0;
+    // A polished crystal should carry minute inclusions, not the
+    // parallel sand or sediment ridges of its surrounding biome.
+    if (crystalAmt > 0.5) { layer = 3.0; strength = 0.41 * smoothstep(0.50, 0.56, crystalAmt); }
+    else if (uAtmoOn < 0.5) layer = 4.0;
     else if (snow > 0.5) { layer = 3.0; strength = smoothstep(0.5, 0.7, snow); }
     else if (rockAmt > 0.5) { layer = 0.0; strength = smoothstep(0.5, 0.7, rockAmt); }
     else if (moist < 0.27 || underwater) { layer = 1.0; strength = underwater ? 0.3 : 1.0 - smoothstep(0.18, 0.27, moist); }
     else strength = smoothstep(0.27, 0.34, moist) * (1.0 - smoothstep(0.32, 0.5, rockAmt));
+    if (crystalAmt <= 0.5) strength *= 1. - smoothstep(0.4, 0.5, crystalAmt);
     strength *= (snow > 0.5) ? 1.0 : 1.0 - smoothstep(0.32, 0.5, snow);
     float micro = materialGrain(dir, layer, boost) * strength * boost * uRise;
     bump += micro * 0.00021;
     albedo *= 1.0 + micro * 0.27;
   }
 #endif
+  // The waterline separates two materials. Match their relief before
+  // differentiating height so adjacent pixels do not form a dark seam.
+  if (uHasOcean > 0.5) bump = mix((n1 * 0.6 + n2 * 0.4) * uDetailBump * 0.3, bump, smoothstep(0., 0.009, abs(elev)));
 #endif
   N = perturbNormal(P, N, bump);
 #endif

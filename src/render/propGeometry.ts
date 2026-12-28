@@ -328,13 +328,17 @@ const FLOORS: Array<[number, number]> = [
   [0.48, 0.61],
 ];
 
+// Placements anchor at the centre of each footprint. Extend the footing
+// below grade so downhill corners still meet the slope at flight scale.
+const FOOTING_Y = -0.22;
+
 function house(spec: HouseSpec, seed: number): THREE.BufferGeometry {
   const b = new Builder(seed);
   const { w, d, h, ridge } = spec;
   b.facet = 0.03;
   // Stone foundation and walls, darker towards the ground.
   b.ao = (p) => 0.62 + 0.38 * smooth(0, 0.2, p[1]);
-  b.box(-w - 0.014, w + 0.014, 0, 0.07, -d - 0.014, d + 0.014, PART.stone);
+  b.box(-w - 0.014, w + 0.014, FOOTING_Y, 0.07, -d - 0.014, d + 0.014, PART.stone);
   b.box(-w, w, 0.07, h, -d, d, PART.wall);
   b.ao = () => 0.97;
   b.tri([w, h, d], [w, h, -d], [w, ridge - 0.03, 0], PART.wall);
@@ -357,7 +361,7 @@ function house(spec: HouseSpec, seed: number): THREE.BufferGeometry {
   b.panel('+z', d, spec.door - 0.077, 0.011, 0.07, 0.31, PART.stone, 0.011);
   b.panel('+z', d, spec.door + 0.077, 0.011, 0.07, 0.31, PART.stone, 0.011);
   b.ao = (p) => 0.7 + 0.3 * smooth(0, 0.07, p[1]);
-  b.box(spec.door - 0.1, spec.door + 0.1, 0, 0.05, d, d + 0.065, PART.stone);
+  b.box(spec.door - 0.1, spec.door + 0.1, FOOTING_Y, 0.05, d, d + 0.065, PART.stone);
   spec.front.forEach((xs, floor) => {
     for (const x of xs) windowAt(b, '+z', d, x, FLOORS[floor][0], FLOORS[floor][1], 0.055, spec.shutters);
   });
@@ -633,7 +637,7 @@ function tower(): THREE.BufferGeometry {
   const h = 0.46;
   const ridge = 0.82;
   b.ao = (p) => 0.62 + 0.38 * smooth(0, 0.2, p[1]);
-  b.box(-w - 0.014, w + 0.014, 0, 0.07, back - 0.014, front, PART.stone);
+  b.box(-w - 0.014, w + 0.014, FOOTING_Y, 0.07, back - 0.014, front, PART.stone);
   b.box(-w, w, 0.07, h, back, front, PART.wall);
   b.ao = () => 0.97;
   b.tri([w, h, back], [-w, h, back], [0, ridge - 0.03, back], PART.wall);
@@ -651,7 +655,7 @@ function tower(): THREE.BufferGeometry {
   const tz = 0.29;
   const top = 1.08;
   b.ao = (p) => 0.62 + 0.38 * smooth(0, 0.2, p[1]);
-  b.box(-tw - 0.016, tw + 0.016, 0, 0.08, tz - tw - 0.016, tz + tw + 0.016, PART.stone);
+  b.box(-tw - 0.016, tw + 0.016, FOOTING_Y, 0.08, tz - tw - 0.016, tz + tw + 0.016, PART.stone);
   b.box(-tw, tw, 0.08, top, tz - tw, tz + tw, PART.wall);
   b.ao = () => 0.95;
   b.box(-tw - 0.02, tw + 0.02, top - 0.03, top + 0.01, tz - tw - 0.02, tz + tw + 0.02, PART.stone);
@@ -661,7 +665,7 @@ function tower(): THREE.BufferGeometry {
   b.panel('+z', tz + tw, 0, 0.068, 0.08, 0.32, PART.wood, 0.008);
   b.panel('+z', tz + tw, 0, 0.09, 0.32, 0.345, PART.stone, 0.011);
   b.ao = (p) => 0.7 + 0.3 * smooth(0, 0.07, p[1]);
-  b.box(-0.1, 0.1, 0, 0.05, tz + tw, tz + tw + 0.065, PART.stone);
+  b.box(-0.1, 0.1, FOOTING_Y, 0.05, tz + tw, tz + tw + 0.065, PART.stone);
   windowAt(b, '+z', tz + tw, 0, 0.78, 0.94, 0.045, false);
   windowAt(b, '+x', tw, tz, 0.78, 0.94, 0.045, false);
   windowAt(b, '-x', tw, tz, 0.78, 0.94, 0.045, false);
@@ -708,7 +712,7 @@ function hut(): THREE.BufferGeometry {
   const rnd = rand(813);
   b.facet = 0.05;
   b.ao = heightAO(0, 0.25, 0.6);
-  lathe(b, [[0.34, -0.02], [0.345, 0.17], [0.33, 0.34]], 10, PART.wall, rnd, 0.03);
+  lathe(b, [[0.34, FOOTING_Y], [0.345, 0.17], [0.33, 0.34]], 10, PART.wall, rnd, 0.03);
   b.ao = () => 0.95;
   b.panel('+z', 0.33, 0, 0.075, 0, 0.24, PART.wood, 0.015);
   // Thatch in two layers, with a ragged eave.
@@ -1051,7 +1055,7 @@ function building(variant: number): THREE.BufferGeometry {
       const d = 0.24;
       const h = 0.92;
       b.ao = (p) => 0.62 + 0.38 * smooth(0, 0.25, p[1]);
-      b.box(-w - 0.015, w + 0.015, -0.03, 0.08, -d - 0.015, d + 0.015, PART.stone);
+      b.box(-w - 0.015, w + 0.015, FOOTING_Y, 0.08, -d - 0.015, d + 0.015, PART.stone);
       b.box(-w, w, 0.08, h, -d, d, PART.wall);
       floorBands(b, w, d, 0.1, h, 0.19, 0.04);
       piers(b, w, d, 0.075, h);
@@ -1078,7 +1082,7 @@ function building(variant: number): THREE.BufferGeometry {
       const h1 = 1.45;
       const h2 = 2.05;
       b.ao = (p) => 0.6 + 0.4 * smooth(0, 0.3, p[1]);
-      b.box(-0.3, 0.3, -0.03, 0.14, -0.26, 0.26, PART.stone);
+      b.box(-0.3, 0.3, FOOTING_Y, 0.14, -0.26, 0.26, PART.stone);
       b.box(-w, w, 0.14, h1, -w, w, PART.wall);
       floorBands(b, w, w, 0.18, h1, 0.11, 0.025);
       piers(b, w, w, 0.14, h1);
@@ -1101,7 +1105,7 @@ function building(variant: number): THREE.BufferGeometry {
       // Glass dome on a ring of stone, with metal ribs.
       const r = 0.58;
       b.ao = heightAO(0, 0.1, 0.65);
-      b.frustum([0, -0.04, 0], [0, 0.07, 0], r + 0.05, r + 0.03, 16, PART.stone);
+      b.frustum([0, FOOTING_Y, 0], [0, 0.07, 0], r + 0.05, r + 0.03, 16, PART.stone);
       const rings = 5;
       const segs = 16;
       const pt = (i: number, k: number): V3 => {
@@ -1125,7 +1129,7 @@ function building(variant: number): THREE.BufferGeometry {
     case 3: {
       // Spaceport: pad, gantry and a rocket ready to launch.
       b.ao = heightAO(0, 0.06, 0.75);
-      b.frustum([0, -0.04, 0], [0, 0.05, 0], 0.72, 0.7, 16, PART.stone);
+      b.frustum([0, FOOTING_Y, 0], [0, 0.05, 0], 0.72, 0.7, 16, PART.stone);
       b.ao = () => 1;
       b.frustum([0, 0.05, 0], [0, 0.052, 0], 0.5, 0.46, 16, PART.tint, 0, true);
       // Rocket.
@@ -1161,7 +1165,7 @@ function building(variant: number): THREE.BufferGeometry {
     case 5: {
       // Courtyard apartment with three stepped terraces, a lift and a pergola.
       b.ao = heightAO(0, 0.4, 0.5);
-      b.box(-0.32, 0.32, -0.03, 0.086, -0.23, 0.23, PART.stone);
+      b.box(-0.32, 0.32, FOOTING_Y, 0.086, -0.23, 0.23, PART.stone);
       for (let k = 0; k < 3; k++) {
         const y = 0.086 + k * 0.21;
         const w = 0.31 - 0.05 * k, d = 0.23 - 0.025 * k;
@@ -1181,7 +1185,7 @@ function building(variant: number): THREE.BufferGeometry {
     case 6: {
       // Observatory. A glass rotunda with wider viewing galleries.
       b.ao = heightAO(0, 0.43, 0.6);
-      b.frustum([0, -0.043, 0], [0, 0.155, 0], 0.313, 0.23, 10, PART.stone);
+      b.frustum([0, FOOTING_Y, 0], [0, 0.155, 0], 0.313, 0.23, 10, PART.stone);
       for (let i = 0; i < 11; i++) {
         const y = 0.155 + i * 0.116;
         const r = i > 7 ? 0.223 : 0.169;
@@ -1197,7 +1201,7 @@ function building(variant: number): THREE.BufferGeometry {
     case 7: {
       // Offset twin towers connected by a planted skybridge.
       b.ao = heightAO(0, 0.42, 0.58);
-      b.box(-0.239, 0.239, -0.06, 0.154, -0.202, 0.202, PART.stone);
+      b.box(-0.239, 0.239, FOOTING_Y, 0.154, -0.202, 0.202, PART.stone);
       for (const k of [-1, 1]) {
         const h = k > 0 ? 1.93 : 1.36;
         b.xf = ([x, y, z]) => [x + k * 0.119, y, z + k * 0.034];
@@ -1216,7 +1220,7 @@ function building(variant: number): THREE.BufferGeometry {
     default: {
       // Factory: saw-tooth hall, two chimneys trailing smoke, a storage tank.
       b.ao = (p) => 0.62 + 0.38 * smooth(0, 0.2, p[1]);
-      b.box(-0.45, 0.45, -0.03, 0.32, -0.26, 0.26, PART.wall);
+      b.box(-0.45, 0.45, FOOTING_Y, 0.32, -0.26, 0.26, PART.wall);
       b.ao = () => 0.95;
       for (let k = 0; k < 4; k++) {
         const x0 = -0.45 + k * 0.225;
@@ -1226,11 +1230,11 @@ function building(variant: number): THREE.BufferGeometry {
       floorBands(b, 0.45, 0.26, 0.06, 0.3, 0.22, 0.06);
       b.ao = heightAO(0, 0.4, 0.6);
       for (const x of [-0.3, -0.12]) {
-        b.frustum([x, 0, -0.34], [x, 1.05, -0.34], 0.06, 0.045, 8, PART.tint);
+        b.frustum([x, FOOTING_Y, -0.34], [x, 1.05, -0.34], 0.06, 0.045, 8, PART.tint);
         b.frustum([x, 0.95, -0.34], [x, 1.0, -0.34], 0.05, 0.05, 8, PART.stone, 0, false);
       }
       b.ao = heightAO(0, 0.3, 0.65);
-      b.frustum([0.32, -0.02, -0.38], [0.32, 0.36, -0.38], 0.13, 0.13, 10, PART.metal);
+      b.frustum([0.32, FOOTING_Y, -0.38], [0.32, 0.36, -0.38], 0.13, 0.13, 10, PART.metal);
       b.frustum([0.32, 0.36, -0.38], [0.32, 0.42, -0.38], 0.13, 0.0, 10, PART.metal);
     }
   }

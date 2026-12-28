@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Quaternion, Vector3, Matrix4 } from 'three';
+import { Quaternion, Vector3, Matrix4, PerspectiveCamera } from 'three';
 import { carryShot, cloneShot, makeShot } from '../src/stage/CameraDirector';
 import { ExhibitTour, TOUR_SECONDS } from '../src/stage/ExhibitTour';
 import type { GiantRender } from '../src/bodies/giant/params';
@@ -70,6 +70,23 @@ test('portraits open tilted rings, separate binary pairs and keep the lensed rim
   assert.ok(rings > 20);
 });
 
+test('a tour keeps the chosen landmark inside the lens, including near the south pole', async () => {
+  const def = (await loadAllFamilies()).flatMap(f => f.archetypes).find(d => d.id === 'lava')!;
+  const spec = buildSpec(def, 7, 3);
+  for (const [start, fit] of [[4.32,4.32], [8.697,4.702], [4.702,8.697]]) for (const el of [-1.55, -1.30, -1.25, -1.06, -.86, 0, .8, 1.24, 1.55]) {
+    const camera = new PerspectiveCamera(35, 1.6, .01, 100);
+    camera.position.set(0, 0, start);
+    const target = new Vector3(Math.sin(1)*Math.cos(el), Math.sin(el), Math.cos(1)*Math.cos(el));
+    const path = new ExhibitTour(spec, 2, 0, camera.position, camera.up, start, target);
+    path.sample(13, fit, 1.35, camera.position, camera.up);
+    camera.lookAt(0, 0, 0);
+    camera.rotateX(path.tilt);
+    camera.updateMatrixWorld();
+    const ndc = target.project(camera);
+    assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)) < .9, el + ' projected to ' + ndc.toArray());
+  }
+});
+
 test('a tour enters an arbitrary rolled view continuously and lands on the future portrait', async () => {
   const eye = new Vector3(), up = new Vector3(), prev = new Vector3();
   for (const def of (await loadAllFamilies()).flatMap(f => f.archetypes)) {
@@ -83,16 +100,20 @@ test('a tour enters an arbitrary rolled view continuously and lands on the futur
       const roll = new Vector3(-1,.05,.18).cross(start).normalize();
       const path = new ExhibitTour(spec,extent,time,start,roll,fit);
       path.sample(0,fit,near,eye,up);
+      assert.equal(path.tilt, 0);
       assert.ok(eye.distanceTo(start)<1e-6 && up.distanceTo(roll)<1e-6, def.id);
       for (let i = 1; i <= 260; i++) {
         prev.copy(eye).normalize();
+        const prevTilt = path.tilt;
         path.sample(i * .1,fit,near,eye,up);
+        assert.ok(path.tilt >= 0 && path.tilt <= .54 && Math.abs(path.tilt-prevTilt) < .025, def.id);
         assert.ok(eye.length() >= near - 1e-6 && eye.length() < 2.6 * fit);
         assert.ok(Math.abs(eye.dot(up)) < 1e-6 && Math.abs(up.length()-1) < 1e-6);
         assert.ok(eye.angleTo(prev) < .09, def.id);
       }
       const end = new Vector3(Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el)).multiplyScalar(fit);
       assert.ok(eye.distanceTo(end) < 1e-6);
+      assert.equal(path.tilt, 0);
     }
   }
 });

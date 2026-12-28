@@ -356,7 +356,13 @@ export class SaveStore {
       res.repairs = r.repairs;
       res.recovered = cand.dec.seq < newestSeq || cand !== valid[0];
       this.slot = cand.s;
-      this.seq = Math.max(cand.dec.seq, newestSeq);
+      // Only the validated survivor has to be outranked. A corrupt
+      // pointer (or the discarded slot) must not poison future writes.
+      this.seq = cand.dec.seq;
+      if (!Number.isSafeInteger(this.seq + 1)) {
+        this.blocked = true;
+        res.warnings.push({ code: 'corrupt', message: '存档序号异常，原数据已保留。请手动导出进度' });
+      }
       break;
     }
     if (!res.data && anyStored) {
@@ -417,6 +423,11 @@ export class SaveStore {
     const data = this.dirty;
     if (!data) return true;
     if (!this.storage || this.readOnly || this.blocked || !this.storageUnchanged()) return false;
+    if (!Number.isSafeInteger(this.seq + 1)) {
+      this.blocked = true;
+      this.warn({ code: 'corrupt', message: '存档序号异常，原数据已保留。请手动导出进度' });
+      return false;
+    }
     this.dirty = null;
     data.updatedAt = this.now();
     const json = JSON.stringify(data);

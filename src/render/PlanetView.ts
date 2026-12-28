@@ -1340,6 +1340,15 @@ export class PlanetView {
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpAxis = new THREE.Vector3();
 
+  inheritMotion(from: PlanetView): void {
+    this.spin.rotation.y = from.spin.rotation.y;
+    this.orbitalPivot.rotation.y = from.orbitalPivot.rotation.y;
+    this.satellitePivot.rotation.y = from.satellitePivot.rotation.y;
+    for (let i = 0; i < Math.min(this.moons.length, from.moons.length); i++) {
+      this.moons[i].angle = from.moons[i].angle;
+    }
+  }
+
   /** Advance animation. `time` in seconds. */
   update(time: number, dt: number, cameraDistance = Infinity): void {
     const p = this.params;

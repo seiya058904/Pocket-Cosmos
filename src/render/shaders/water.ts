@@ -33,10 +33,19 @@ vec3 seaNormal(vec3 dir, float footprint, float amplitude, out float crest, out 
   float a = 1.0 - smoothstep(0.0016, 0.005, footprint);
   resolve = 1.0 - smoothstep(0.00034, 0.0017, footprint);
   vec3 spectrum = 0.036 * g + 0.31 * chop + 0.34 * rough + 0.38 * fine * a;
+  float wavelet = 0.;
 #if CLOUD_OCTAVES >= 4
   if (resolve > 0.0) {
     vec3 small = waveBand(p.yzx + 0.00078 * fine, drift.zxy * 2.4, 338.).zxy;
     spectrum += small * (0.32 * resolve);
+    // The short trains bend around longer swells. Their slope and
+    // height agree so the bright side stays attached to a moving crest.
+    vec3 wind = normalize(vec3(0.83, -0.22, -0.51) + uSeedOffset * 0.005
+                          + uOpenOceanFlow * vec3(-0.18, 0.63, -0.29));
+    float train = dot(p, wind) * 1280. - 3.98 * uTime + 13. * rough.y + 7.1 * fine.z + 2.1 * small.x;
+    float gust = smoothstep(-0.14, 0.23, chop.x + rough.z * 0.52 + fine.y - 0.73 * small.z) * resolve;
+    spectrum += wind * (0.079 * gust * cos(train));
+    wavelet = 0.195 * gust * sin(train);
     #if CLOUD_OCTAVES > 4
       float capillary = 1. - smoothstep(0.00014, 0.00055, footprint);
       if (capillary > 0.)
@@ -45,7 +54,7 @@ vec3 seaNormal(vec3 dir, float footprint, float amplitude, out float crest, out 
   }
 #endif
   float height = dot(sin(phase), vec4(0.36, 0.27, 0.22, 0.15));
-  crest = height + dot(chop, dir) * 0.58 + rough.y * 0.67 + fine.x * 0.48 * a;
+  crest = height + dot(chop, dir) * 0.58 + rough.y * 0.67 + fine.x * 0.48 * a + wavelet;
   float sharp = 1.0 + 0.6 * smoothstep(0.18, 0.78, crest);
   vec3 tangent = spectrum - dir * dot(dir, spectrum);
   float fade = 1. - smoothstep(0.004, 0.015, footprint);

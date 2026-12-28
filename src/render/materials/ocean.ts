@@ -19,7 +19,9 @@ uniform float uWaves;
 uniform float uLava;
 uniform float uTime;
 uniform float uSeaIceBias;
+uniform float uHeightFieldRelief;
 uniform vec3 uSeedOffset;
+varying float vSwellLevel;
 #endif
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
@@ -28,10 +30,13 @@ void main() {
   vec3 dir = normalize(position);
   float radius = uOceanRadius;
 #ifdef OCEAN_SPHERE
+  vSwellLevel = 0.;
   if (uDetailBoost > 0.42 && uWaves > 0.0 && uLava < 0.5 && uSeaIceBias >= 0.0) {
     vec4 phase = swellPhase(dir + uSeedOffset * 0.13, uTime);
     float h = dot(sin(phase), vec4(0.0010, 0.00062, 0.00046, 0.00037));
-    radius += smoothstep(0.42, 1.0, uDetailBoost) * h * uWaves;
+    float swell = smoothstep(0.42, 1.0, uDetailBoost) * h * uWaves;
+    radius += swell;
+    vSwellLevel = swell / max(0.022, uHeightFieldRelief);
   }
 #endif
   vec4 wp = modelMatrix * vec4(dir * radius, 1.0);
@@ -69,12 +74,16 @@ varying vec3 vWorldPos;
 varying vec3 vLocalDir;
 #ifndef OCEAN_SPHERE
 varying vec4 vData;
+#else
+varying float vSwellLevel;
 #endif
 
 void main() {
   vec3 dir = normalize(vLocalDir);
 #ifdef OCEAN_SPHERE
-  float depth = uWaterLevel - sampleHeightField(dir).x;
+  // Carry the actual vertex swell to the waterline. Foam and clearance
+  // must rise with a crest and recede with a trough on the same frame.
+  float depth = uWaterLevel + vSwellLevel - sampleHeightField(dir).x;
   if (depth < -0.012) discard;
 #elif defined(HEIGHT_FIELD)
   float meshDepth = uWaterLevel - vData.x;
@@ -97,13 +106,16 @@ void main() {
   float sunDot = dot(up, L);
   float dayMask = smoothstep(-0.07, 0.12, sunDot);
   vec3 sunLight = vec3(0.0);
+  float shadowSky = 0.0;
   if (dayMask > 0.001) {
 #ifdef FLAT_SHADED
     float shadow = ringShadow(P) * moonShadow(P);
 #else
     float shadow = cloudShadow(P) * ringShadow(P) * moonShadow(P);
 #endif
-    shadow *= sunShadowMap(vWorldPos, up);
+    float occlusion = sunShadowMap(vWorldPos, up);
+    shadowSky = (1. - occlusion) * dayMask * shadow * uAtmoOn;
+    shadow *= occlusion;
     sunLight = uSunColor * sunTransmittance(P) * dayMask * shadow;
   }
   vec3 ambient = uAmbient * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunDot));
@@ -174,12 +186,12 @@ void main() {
     water = mix(water, uShallow * vec3(0.74, 1.26, 1.15), shoal);
     water = seaTint(dir, dz, water, shelf, uOpenOceanFlow, filament);
 #endif
-    float waveLight = clamp(0.72 * NdotL + 0.28 * dot(N, L), 0., 1.);
+    float waveLight = clamp(mix(NdotL, dot(N, L), 0.28 + 0.48 * resolvedSlope), 0., 1.);
     col = water * (sunLight * (0.25 + 0.75 * waveLight) + ambient + skyLight(up, up, sunDot) * 0.5);
 
     // Fresnel reflection of the sky: paler towards the horizon, deeper overhead; warm twilight near terminator.
     float twilight = smoothstep(-0.08, 0.12, sunDot) * (1.0 - smoothstep(0.08, 0.36, sunDot)) * uAtmoOn;
-    float fres = 0.025 + 0.975 * pow(1.0 - clamp(dot(mix(up, N, 0.6), V), 0.0, 1.0), 4.8);
+    float fres = 0.025 + 0.975 * pow(1.0 - clamp(dot(mix(up, N, 0.6 + 0.31 * resolvedSlope), V), 0.0, 1.0), 4.8);
     vec3 R = reflect(-V, N);
     float elevR = dot(R, up);
     vec3 skyCol = mix(uSkyTint, vec3(1.0, 0.72, 0.46), twilight * 0.42);
@@ -199,10 +211,17 @@ void main() {
       skyRefl += sunLight * (0.42 + glancing * 0.88) * reflected * smoothstep(0., 0.18, elevR);
     }
 #endif
+    // Open water still receives diffuse skylight under a cloud. Keep
+    // the shoreline, true night and ring eclipses out of this fill.
+    col += shadowSky * deepT * (water * .32 + skyCol * .049);
     col = mix(col, skyRefl, fres * 0.79);
-    float facet = dot(N - up, normalize(L + up + 0.4 * V));
-    col += water * ambient * resolvedSlope * (1.46 * max(-0.3, facet) + 0.54 * crest);
-    col += (sunLight + skyLight(up, up, sunDot)) * (0.024 * resolvedSlope * max(0., 2.61 * facet + 0.53 * crest));
+    // With the sun out of the reflection cone the surface should still
+    // read as moving water. Light leaks through the thinner wave tops.
+    float facet = dot(N - up, L - 0.65 * V);
+    float back = smoothstep(0.06, 0.57, crest - 1.75 * facet);
+    col *= 1. + resolvedSlope * (0.45 * facet + 0.18 * crest * uWaves);
+    vec3 scatter = mix(uShallow, vec3(0.65, 0.88, 0.97), 0.25);
+    col += scatter * (sunLight + skyLight(up, up, sunDot)) * (0.089 * uWaves * resolvedSlope * back);
 
     if (dayMask > 0.001) {
       vec3 glintTint = mix(vec3(1.0), vec3(1.35, 0.76, 0.49), twilight * 0.72);
@@ -241,7 +260,7 @@ void main() {
         float crest = 0.5 + 0.5 * cos(dz * 460.0 + uTime * 2.1 + fn * 2.6);
         lace = mix(0.16 * zone, max(lace, smoothstep(0.76, 1.0, crest) * zone),
           resolved * (1.0 - smoothstep(0.002, 0.009, depthSpan)));
-        float foam = max(lace * 0.72, waterline * (0.46 + 0.24 * fn)) * uFoam;
+        float foam = max(lace * 0.86, waterline * (0.48 + 0.32 * fn)) * uFoam;
         vec3 foamColor = vec3(0.85, 0.91, 0.93) * (sunLight * (0.4 + 0.6 * NdotL) + ambient);
         col = mix(col, foamColor, foam);
         alpha = max(alpha, foam);
@@ -267,7 +286,7 @@ void main() {
     float night = 1.0 - smoothstep(-0.2, 0.1, sunDot);
     float zone = 1.0 - smoothstep(0.0, 0.05, dz);
     float fn = snoise(dir * 90.0 + vec3(0.0, uTime * 0.2, 0.0));
-    float bands = smoothstep(0.35, 1.0, sin(dz * 170.0 - uTime * 1.5 + fn * 2.5) * 0.5 + 0.5);
+    float bands = smoothstep(0.35, 1.0, sin(dz * 170.0 + uTime * 1.5 + fn * 2.5) * 0.5 + 0.5);
     vec3 g = uGlowColor * zone * (0.3 + 0.7 * bands) * (0.12 + night * 0.88) * uShoreGlow * 2.6;
     col += g;
     alpha = max(alpha, clamp(dot(g, vec3(0.3, 0.5, 0.2)), 0.0, 1.0));

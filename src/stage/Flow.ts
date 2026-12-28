@@ -356,6 +356,7 @@ export class Flow {
     if (reducedMotion()) {
       this.stillIndex = this.stillIndex % 4 + 1;
       path.sample(TOUR_SECONDS * this.stillIndex / 4, this.appraisalFit, controls.minDistance, camera.position, camera.up);
+      this.stage.tourTilt = path.tilt;
       return;
     }
     this.tour = path;
@@ -366,6 +367,7 @@ export class Flow {
   }
 
   private stopTour(): void {
+    this.stage.tourTilt = undefined;
     if (!this.tour) return;
     this.tour = undefined;
     if (this.stage.freeCamera && (this.state === 'appraisal' || this.state === 'inspect')) {
@@ -518,6 +520,7 @@ export class Flow {
         const { camera, controls } = this.stage;
         this.tour.elapsed += dt;
         this.tour.sample(this.tour.elapsed, this.appraisalFit, controls.minDistance, camera.position, camera.up);
+        this.stage.tourTilt = this.tour.tilt;
         if (this.tour.elapsed >= TOUR_SECONDS) this.stopTour();
       }
     }
@@ -885,6 +888,11 @@ export class Flow {
     tl.at(ignite + 0.2, () => this.audio.cool(formLen));
     tl.tween(ignite, formLen, (p) => hero.view.setReveal(p), ease.inOutSine);
     tl.tween(ignite + 0.6, formLen + 0.4, (p) => this.director.blend(formShot, endShot, p, 'orbit'), ease.inOutSine);
+    // Lay out the real, inert card during formation. The scan can then
+    // read its geometry before changing any visible UI at the cut.
+    tl.at(ignite + formLen * .42, () => {
+      if (hero.appraisal) this.ui.prepareAppraisal(hero.appraisal, { exploreLabel: this.exploreLabelFor(spec) });
+    });
     tl.at(ignite + formLen - 0.4, () => this.audio.stinger(g));
     tl.at(ignite + formLen - 0.2, () => this.ui.showTitle(spec.name || '无名天体', this.kindName(hero), g));
     tl.hold(ignite + formLen + (drama ? 1.4 : 1.1));
@@ -957,19 +965,21 @@ export class Flow {
     this.stillIndex = 0;
     this.state = inspect ? 'inspect' : 'appraisal';
     this.stage.controls.enabled = false;
+    const prepared = !instant && this.ui.hasPreparedAppraisal(hero.appraisal);
+    if (prepared) this.appraisalInsets();
     this.ui.setMode(inspect ? 'inspect' : 'appraisal');
     const exploreLabel = this.exploreLabelFor(hero.spec);
     if (inspect) {
       // A direct trip from collection can bypass the observatory after a purchase or reward.
       this.ui.setBalance(this.game.balance());
       this.ui.setPods(this.game.pods(), this.ui.tier);
-      this.ui.showAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售', exploreLabel });
-    } else {
-      this.ui.showAppraisal(hero.appraisal, { exploreLabel });
+      this.ui.prepareAppraisal(hero.appraisal, { collectLabel: '放回', sellLabel: '出售', exploreLabel });
+    } else if (!prepared) {
+      this.ui.prepareAppraisal(hero.appraisal, { exploreLabel });
     }
     this.audio.mood('appraisal', hero.spec);
     if (instant) this.audio.resolve?.();
-    this.appraisalInsets();
+    if (!prepared) this.appraisalInsets();
     const extent = hero.view.extent;
     const from = cloneShot(this.director.current);
     const dist = this.appraisalFit;
@@ -1219,7 +1229,7 @@ export class Flow {
     if (!(await this.run(tl))) return;
     // Hand over to the museum's own orb once its body is in place.
     await this.until(() => this.museum.hasBody(entry.id), 2500);
-    this.museum.setDetached(entry.id, false);
+    this.museum.setDetached(entry.id, false, hero.view);
     this.stage.scene.remove(orb.object);
     orb.dispose();
     this.travelOrb = null;
@@ -1375,9 +1385,12 @@ export class Flow {
     this.stage.scene.add(orb.object);
     this.travelOrb = orb;
     this.caseMix = 1;
-    this.museum.setDetached(entry.id, true);
+    this.museum.setDetached(entry.id, true, hero.view);
 
     const from = cloneShot(this.director.current);
+    const yaw = this.museum.headings(entry.id);
+    hero.view.root.rotation.y = yaw.body;
+    orb.object.rotation.y = yaw.shell;
     const orbR = extent * 1.12;
     const { az, el } = portraitFor(hero.spec, extent, this.stage.elapsed + 4.8 / this.showSpeed());
     const to = orbitShot(ORIGIN, this.stage.fitDistance(orbR, 0.66), az, el, 35);
@@ -1390,6 +1403,8 @@ export class Flow {
       carryShot(from, to, p, lift, this.director.current);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
+      hero.view.root.rotation.y = yaw.body * (1 - p);
+      orb.object.rotation.y = yaw.shell * (1 - p);
       hero.view.setScale(museumScale + (1 - museumScale) * p);
       orb.setRadius(ORB_RADIUS + (orbR - ORB_RADIUS) * p);
     }, ease.inOutSine);
@@ -1568,6 +1583,7 @@ export class Flow {
     const index = this.museum.focusIndex;
     const slot = this.museum.slotWorldPosition(index, new THREE.Vector3());
     const to = this.museum.shotFor(index);
+    const { shell } = this.museum.headings(entry.id);
     const tl = new Timeline();
     const from = this.frameCase(tl, orbR, 1);
     tl.tween(0.3, 0.9, (p) => orb.setForm(p), ease.inOutSine);
@@ -1581,13 +1597,14 @@ export class Flow {
       carryShot(from, to, p, lift, this.director.current);
       orb.object.position.copy(pos);
       hero.view.root.position.copy(pos);
+      orb.object.rotation.y = shell * p;
       hero.view.setScale(1 + (museumScale - 1) * p);
       orb.setRadius(orbR + (ORB_RADIUS - orbR) * p);
     }, ease.inOutSine);
     tl.at(3.7, () => this.audio.orbPlace());
     if (!(await this.run(tl))) return;
     await this.until(() => this.museum.hasBody(entry.id), 2500);
-    this.museum.setDetached(entry.id, false);
+    this.museum.setDetached(entry.id, false, hero.view);
     this.stage.scene.remove(orb.object);
     orb.dispose();
     this.travelOrb = null;
@@ -1753,7 +1770,7 @@ export class Flow {
       if (!drag || drag.id !== e.pointerId) return;
       this.museumDrag = null;
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      if (drag.moved) this.museum.release();
+      if (drag.moved) this.museum.release(e.type === 'pointerup' && e.timeStamp - drag.time <= 75);
       if (this.state !== 'museum') return;
       this.syncMuseumFocus(drag.moved);
       if (!drag.moved && e.type === 'pointerup' && !this.ui.modalOpen && this.museum.focusIndex >= 0) {
@@ -1777,7 +1794,7 @@ export class Flow {
       if (!drag) return;
       this.museumDrag = null;
       if (canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
-      if (drag.moved) this.museum.release();
+      if (drag.moved) this.museum.release(false);
     });
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);

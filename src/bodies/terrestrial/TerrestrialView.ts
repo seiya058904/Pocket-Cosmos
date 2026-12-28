@@ -266,13 +266,37 @@ export class TerrestrialView implements BodyView {
     return this.anchorList;
   }
 
+  inheritMotion(from: BodyView): void {
+    if (from instanceof TerrestrialView) this.planet.inheritMotion(from.planet);
+  }
+
   tourFocus(secondsAhead: number): THREE.Vector3 | undefined {
-    if (!this.sky) return;
     const pv = this.planet;
     const axis = new THREE.Vector3(0, 1, 0);
     const sun = pv.uniforms.uSunDir.value;
     const best = new THREE.Vector3();
     let score = -Infinity;
+    if (!this.sky) {
+      // Follow a feature on the actual saved world. Prefer raking daylight
+      // to noon and allow lit streets or magma to sit on the dusk line.
+      for (const [kind, site] of Object.entries(this.landmarks)) {
+        if (!site) continue;
+        const v = this.tmp.fromArray(site.dir)
+          .applyAxisAngle(axis, secondsAhead * this.params.spinSpeed * .35)
+          .transformDirection(pv.spin.matrixWorld);
+        const exposure = v.dot(sun);
+        const luminous = kind === 'city' || kind === 'volcano' || kind === 'lava';
+        if (exposure < (luminous ? -.24 : .12)) continue;
+        const detail = kind === 'peak' || kind === 'ice' ? 0 :
+          kind === 'forest' || kind === 'crater' ? .18 : .38;
+        const value = detail - Math.abs(exposure - (luminous ? .03 : .58)) - .16*Math.abs(v.y);
+        if (value > score) {
+          score = value;
+          best.copy(v);
+        }
+      }
+      return Number.isFinite(score) ? best : undefined;
+    }
     for (const site of this.sky.chart.islands) {
       const v = this.tmp.fromArray(site.dir)
         .applyAxisAngle(axis, secondsAhead * this.params.spinSpeed * .35)

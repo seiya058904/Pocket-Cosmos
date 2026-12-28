@@ -137,8 +137,13 @@ void main() {
     float member = step(0.22, r6);
     float thd = th - member * (0.8 / arms) * sin(arms * (th - 0.18 * T - pitch));
     float arm = 0.5 + 0.5 * cos(arms * (thd - 0.18 * T - pitch));
+    // Long filaments gather at the leading edge of each arm. The
+    // secondary ripple travels with the dust rather than the density wave.
+    float fold = sin(3.0 * thd - 2.1 * pitch + omega * T * .28);
+    float crest = arm * arm * member;
     float yd = g1 * uDiscShape.z * (0.3 + 1.25 * rn) * mix(1.0, 0.6, arm * member);
-    float rdd = rd * (1.0 + g2 * 0.03);
+    yd += uDiscShape.z * .57 * fold * (rn + .14);
+    float rdd = rd * (1.0 + g2 * .03 + .026 * fold * crest);
     // The puffy cloud the burst first settles into.
     float rc = 0.1 + rd * (0.2 + 0.55 * r5);
     float yc = g2 * 0.28 * (0.4 + rn) + 0.14;
@@ -170,8 +175,19 @@ void main() {
     world = (modelMatrix * vec4(pb, 1.0)).xyz;
     alpha = smoothstep(0.0, 0.06, q);
     float core = 1.0 - smoothstep(0.0, 0.45, rd - inner);
-    heat = (1.0 - smoothstep(0.0, 0.55, q)) * 0.85 + core * 0.7 * wd * (1.0 - ec) + ec * 0.5;
-    bright = mix(1.0, 0.45 + 1.0 * arm, wd * member) * (1.0 + 1.4 * core * wd * (1.0 - ec)) * (1.0 + 0.9 * ec);
+    // Give the collapsing shell a day and night side before ignition.
+    // The far side gradually disappears through the nearer dust.
+    vec3 normal = normalize(target + vec3(.0001));
+    float light = smoothstep(-.42,.87,dot(normal,vec3(.627,.282,.727)));
+    float face = dot(normal, normalize(cameraPosition - world));
+    float front = smoothstep(-.42,.28,face);
+    float edge = 1. - smoothstep(.01,.32,abs(face));
+    float wave = 4. * ec * (1.-ec);
+    heat = (1.0 - smoothstep(0.0, 0.55, q)) * .85 + core * .66 * wd * (1. - ec)
+      + wave * (.22 + .41 * crest) + ec * (.08 + .51 * light + .2 * edge);
+    bright = mix(1., .39 + .58 * arm + .52 * crest * (1. + .4 * fold), wd * member)
+      * (1. + 1.31 * core * wd * (1.-ec)) * (1. + wave * .5);
+    bright *= mix(1., (.6 + 1.62 * light + .68 * edge) * (.38 + .86 * front), ec);
     colT = clamp(r3 * 0.55 + uShift * 0.6 - 0.12 + rn * 0.2, 0.0, 1.0);
     hueAngle = thm;
   } else {

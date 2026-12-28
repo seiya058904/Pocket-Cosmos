@@ -79,6 +79,8 @@ interface FlightRig {
   engGain: GainNode;
   windFilter: BiquadFilterNode;
   windGain: GainNode;
+  windSrc: AudioBufferSourceNode;
+  send: GainNode;
   wakePan: StereoPannerNode;
   drivePan: StereoPannerNode;
   surfaceFilter: BiquadFilterNode;
@@ -90,10 +92,10 @@ interface FlightRig {
 }
 
 const PASS = {
-  water: { hz: 1460, q: .75, gain: .069 },
-  lava: { hz: 118, q: 1.1, gain: .086 },
-  hull: { hz: 364, q: 5.8, gain: .104 },
-  cloud: { hz: 560, q: .58, gain: .062 },
+  water: { hz: 1460, q: .75, gain: .069, reflection: .12 },
+  lava: { hz: 118, q: 1.1, gain: .086, reflection: .07 },
+  hull: { hz: 364, q: 5.8, gain: .104, reflection: .21 },
+  cloud: { hz: 560, q: .58, gain: .062, reflection: .03 },
 };
 
 const STORAGE_KEY = 'pocketcosmos.audio';
@@ -101,7 +103,7 @@ const STORAGE_KEY = 'pocketcosmos.audio';
 const LOOKAHEAD = 1.5;
 const FADE: Record<Mood, number> = { observatory: 4, birth: 2.4, appraisal: 2.6, museum: 4, explore: 2.2, silence: 2.5 };
 /** Kinds whose length follows an animation; `hurry()` fades them out. */
-const TIMED = new Set(['riser', 'swirl', 'condense', 'cool', 'scan', 'grow', 'trace', 'dissolve', 'whoosh', 'count']);
+const TIMED = new Set(['riser', 'bloom', 'swirl', 'condense', 'cool', 'scan', 'grow', 'trace', 'dissolve', 'whoosh', 'count']);
 /** Chain gain compensation: cancels the compressor's automatic make-up gain (measured, see AUDIO.md). */
 const CHAIN_TRIM = 0.6;
 
@@ -147,6 +149,7 @@ export class AudioEngine {
   private timer: ReturnType<typeof setInterval> | null = null;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private baseScale = 1;
+  private chargeDipUntil = 0;
   private staticNodes = 0;
   private flight: FlightRig | null = null;
   private dyingFlights: FlightRig[] = [];
@@ -281,6 +284,7 @@ export class AudioEngine {
     this.groups = [];
     this.cur = { id: 0, kind: 'none', owner: null, voices: [] };
     this.playing = 'silence';
+    this.chargeDipUntil = 0;
     this.lastAt.clear();
   }
 
@@ -518,8 +522,19 @@ export class AudioEngine {
   hurry(): void {
     this.guard(() => {
       const now = this.ctx!.currentTime;
+      this.releaseChargeDip(now);
       for (const g of this.groups) if (TIMED.has(g.kind)) this.killGroup(g, now, 0.25);
     });
+  }
+
+  // A skipped blackout may still be scheduled on the shared reverb and
+  // music buses, long after its riser voices have been faded out.
+  private releaseChargeDip(now: number): void {
+    const g = this.graph;
+    if (!g || now >= this.chargeDipUntil) return;
+    for (const n of g.bedDuck) glide(n.gain, 1, now, 0.08);
+    glide(g.reverbDuck.gain, 1, now, 0.08);
+    this.chargeDipUntil = 0;
   }
 
   // ------------------------------------------------------------------ sound effects
@@ -528,13 +543,19 @@ export class AudioEngine {
     this.guard(() => fx.ui(this, kind));
   }
   podCharge(seconds: number, grade: number): void {
-    this.guard(() => fx.podCharge(this, this.sec(seconds, 1.2, 0.2, 8), this.grade(grade)));
+    this.guard(() => {
+      this.releaseChargeDip(this.ctx!.currentTime);
+      fx.podCharge(this, this.sec(seconds, 1.2, 0.2, 8), this.grade(grade), this.baseScale);
+    });
   }
   podUnlock(): void {
-    this.guard(() => fx.podUnlock(this));
+    this.guard(() => {
+      this.releaseChargeDip(this.now());
+      fx.podUnlock(this);
+    });
   }
   podBloom(): void {
-    this.guard(() => fx.podBloom(this, this.lastGrade));
+    this.guard(() => fx.podBloom(this, this.lastGrade, this.baseScale));
   }
   dustSwirl(seconds: number): void {
     this.guard(() => fx.dustSwirl(this, this.sec(seconds, 3, 0.3, 12)));
@@ -701,7 +722,7 @@ export class AudioEngine {
         oscA.start(now);
         oscB.start(now);
         windSrc.start(now, this.rng() * Math.max(0.1, g.noise.pink.duration - 0.2));
-        glide(out.gain, clamp(state.presence ?? 1, 0, 1), now, 0.24);
+        glide(out.gain, clamp(finite(state.presence ?? 1, 1), 0, 1), now, 0.24);
 
         rig = {
           nodes,
@@ -712,6 +733,8 @@ export class AudioEngine {
           engGain,
           windFilter,
           windGain,
+          windSrc,
+          send,
           wakePan,
           drivePan,
           surfaceFilter,
@@ -726,7 +749,7 @@ export class AudioEngine {
 
       if (rig.lastUpdate >= 0 && now - rig.lastUpdate < 0.045) return;
       rig.lastUpdate = now;
-      if (state.presence !== undefined) rig.out.gain.setTargetAtTime(clamp(state.presence, 0, 1), now, 0.075);
+      if (state.presence !== undefined) rig.out.gain.setTargetAtTime(clamp(finite(state.presence, 1), 0, 1), now, 0.075);
       const spd = clamp(finite(state.speed, 0.4), 0, 1);
       const bst = clamp(finite(state.boost, 0), 0, 1);
       const alt = clamp(finite(state.altitude, 0.5), 0, 1);
@@ -753,6 +776,13 @@ export class AudioEngine {
         rig.surfaceFilter.Q.setTargetAtTime(pass.q, now, .18);
       }
       const near = Math.max(0, 1 - 1.6 * alt) ** 2;
+      // A hull returns more reflected sound than clouds. Smooth the
+      // borrowed room send across crossings and lean into turns without
+      // retriggering the noise loop or moving the engine off centre.
+      const lean = Math.abs(bank);
+      const space = .17 + .11 * alt + (pass?.reflection ?? 0) * near * (.68 + .32 * lean);
+      rig.send.gain.setTargetAtTime(space, now, .28);
+      rig.windSrc.playbackRate.setTargetAtTime(.82 + .22 * spd + .11 * bst + .09 * lean, now, .19);
       rig.surfaceGain.gain.setTargetAtTime((pass?.gain ?? 0) * near * (.1 + spd + bst * .27), now, .15);
       const airDensity = atm * (1 - alt * 0.52);
       rig.windFilter.frequency.setTargetAtTime(280 - atm * 90 + spd * 580 + bst * 520, now, tau);
@@ -844,6 +874,7 @@ export class AudioEngine {
   /** Dip the music bed (and optionally the reverb) to `depth`, then recover. */
   duck(t: number, depth: number, attack: number, hold: number, release: number, reverb = false): void {
     const g = this.graph!;
+    this.chargeDipUntil = this.cur.kind === 'riser' ? t + attack + hold : 0;
     const params = g.bedDuck.map((n) => n.gain);
     if (reverb) params.push(g.reverbDuck.gain);
     for (const p of params) {

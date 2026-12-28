@@ -1248,13 +1248,13 @@ button:active:not(:disabled) {
 .index-query input::placeholder { color: var(--mist-dim); }
 .index-sort { gap: 6px; font-size: var(--fs-small); }
 .index-list {
-  height: min(25em, 54dvh);
+  height: min(calc(var(--rows) * max(60px, 4.25em)), 54dvh);
   max-height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.index-list p { padding: 56px 8px; text-align: center; color: var(--mist); }
+.index-list p { margin: 0; padding: 1em 8px; text-align: center; color: var(--mist); }
 .index-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;

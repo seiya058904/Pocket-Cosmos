@@ -102,6 +102,27 @@ test('city subtypes are stable per placement and preserve the five saved buildin
   assert.deepEqual(set, copy);
 });
 
+test('settlement footings meet a downhill grade on all sides of the placement', () => {
+  for (const kind of ['house', 'tower', 'building'] as const) {
+    for (let variant = 0; variant < modelCount(kind); variant++) {
+      const model = propGeometry(kind, variant);
+      const pos = model.getAttribute('position');
+      let sides = 0;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        const radius = Math.hypot(x, z);
+        // A 1:4 grade through the placement centre. Ignore internal
+        // vertices and check that the base reaches below it in every quadrant.
+        if (radius > 0.17 && pos.getY(i) <= -radius * 0.25) {
+          sides |= 1 << (Number(x > 0) + 2 * Number(z > 0));
+        }
+      }
+      assert.equal(sides, 15, `${kind}[${variant}]`);
+      model.dispose();
+    }
+  }
+});
+
 test('tiled cellular volume matches a brute force periodic nearest-pair search at faces, edges and corners', () => {
   const texture = acquireCellular();
   assert.equal(texture, acquireCellular());

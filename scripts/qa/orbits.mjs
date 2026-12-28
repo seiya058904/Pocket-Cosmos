@@ -44,6 +44,7 @@ await run('orbits', options(), async ({ browser, url, out, report, opts }) => {
         camera.up.set(0, 1, 0);
         let key = vec(-0.51, 0.44, 0.68);
         let aim = origin;
+        let tilt = 0;
         if (mode === 'portrait' || mode === 'near' || mode.startsWith('tour')) {
           const { portraitFor } = await import('/src/stage/portrait.ts');
           const { az, el, radius, fill, near } = portraitFor(window.__lab.current()[0], view.extent, stage.elapsed);
@@ -56,6 +57,7 @@ await run('orbits', options(), async ({ browser, url, out, report, opts }) => {
             const tour = new ExhibitTour(window.__lab.current()[0], view.extent, stage.elapsed, eye, camera.up, fit, view.tourFocus?.(13));
             const seconds = Number(mode.slice(4));
             tour.sample(seconds, fit, near, eye, camera.up);
+            tilt = tour.tilt ?? 0;
             stage.time += seconds;
             // Unlike stars and storms, surface rotation advances by dt.
             if (view.planet?.spin) view.planet.spin.rotation.y += seconds * view.params.spinSpeed * .35;
@@ -324,6 +326,7 @@ await run('orbits', options(), async ({ browser, url, out, report, opts }) => {
           eye.normalize().multiplyScalar(d);
         }
         camera.lookAt(aim);
+        if (tilt) camera.rotateX(tilt);
         stage.setSunDirection(key);
         camera.updateProjectionMatrix();
         stage.renderOnce(0);

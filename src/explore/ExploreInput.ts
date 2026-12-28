@@ -56,6 +56,7 @@ export class ExploreInput {
   private brakePointer = -1;
 
   // Gamepad edge detection for discrete actions.
+  private gamepadDenied = false;
   private prevGpView = false;
   private prevGpBack = false;
 
@@ -148,8 +149,15 @@ export class ExploreInput {
     if (Math.abs(this.stickY) > 0.001) climb = Math.max(-1, Math.min(1, climb + this.stickY));
 
     // Standard Gamepad API (optional, zero cost when absent).
-    if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
-      const pads = navigator.getGamepads();
+    if (!this.gamepadDenied && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+      let pads: (Gamepad | null)[];
+      try {
+        pads = navigator.getGamepads();
+      } catch {
+        // Permissions Policy can expose the method but deny the call.
+        this.gamepadDenied = true;
+        pads = [];
+      }
       for (let i = 0; i < pads.length; i++) {
         const gp = pads[i];
         if (!gp || !gp.connected) continue;

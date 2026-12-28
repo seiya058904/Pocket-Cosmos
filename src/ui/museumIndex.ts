@@ -31,6 +31,7 @@ export function museumIndex(items: readonly CollectionEntry[], current: string |
   const search = buildMuseumIndex(items);
   const query = h('input', { type: 'search', 'aria-label': '查找藏品', placeholder: '名称、编号、类别或特质', autocomplete: 'off', maxlength: 100 });
   const list = h('div', { class: 'index-list' });
+  list.style.setProperty('--rows', String(Math.min(PAGE, Math.max(1, items.length))));
   const total = h('span', { class: 'index-total num', role: 'status' });
   const prev = h('button', { class: 'icon-btn', 'aria-label': '上一页', onclick: () => turn(-1) }, icon(ICONS.prev));
   const next = h('button', { class: 'icon-btn', 'aria-label': '下一页', onclick: () => turn(1) }, icon(ICONS.next));

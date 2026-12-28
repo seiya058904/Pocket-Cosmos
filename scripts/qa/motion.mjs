@@ -59,6 +59,7 @@ await run('motion', options(), async ({ browser, url, out, report, opts }) => {
           const path = new ExhibitTour(spec, view.extent, stage.elapsed, pos, camera.up, fit, focus);
           window.__sampleTour = p => {
             path.sample(p * TOUR_SECONDS, fit, near, camera.position, camera.up);
+            window.__tourTilt = path.tilt ?? 0;
             return p * TOUR_SECONDS + 3.5;
           };
           return fit;
@@ -88,6 +89,7 @@ await run('motion', options(), async ({ browser, url, out, report, opts }) => {
             dt = i ? 1 / fps : 0;
           }
           camera.lookAt(0,0,0);
+          if (cfg.tour) camera.rotateX(window.__tourTilt);
           stage.renderOnce(Math.max(0, dt));
           const gl = renderer.getContext();
           if (gl.isContextLost() || gl.getError()) throw Error('WebGL failure');

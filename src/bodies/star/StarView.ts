@@ -1025,7 +1025,10 @@ export class StarView implements BodyView {
       const compact = this.photoMat.uniforms.uCompact.value as THREE.Vector4;
       const angular = this.R * this.tmpV.setFromMatrixScale(this.body.matrixWorld).x /
         Math.max(1e-4, camera.position.distanceTo(this.center));
-      compact.w = smooth(.032,.13,angular);
+      // Resolve compact stars by their diameter on screen. Keep a little
+      // of the bright core and lighthouse pulse in a medium telephoto shot.
+      const diameter = angular * camera.projectionMatrix.elements[5];
+      compact.w = smooth(.045, .155, diameter) * (.91 + .09 * smooth(.16, .49, diameter));
       this.coronaMat.uniforms.uIntensity.value *= 1-.76*compact.w;
     }
 

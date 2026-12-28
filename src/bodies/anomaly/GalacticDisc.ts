@@ -20,11 +20,11 @@ float pulse(float x) { return exp2(-x*x); }
 vec4 field(vec2 p) {
   float r = length(p);
   vec3 q = vec3(p.x, 0., p.y) + uOffset;
-  vec4 n = texture(uNoise, q * 1.26) - .5;
-  vec4 m = texture(uNoise, q * 3.74 + n.gba * .062) - .5;
-  vec4 f = texture(uNoise, q * 11.31 + m.agr * .071) - .5;
-  vec4 g = texture(uNoise, q * 31.65 + f.rba * .066) - .5;
-  vec4 h = texture(uNoise, q * 76.37 + g.gba * .085) - .5;
+  vec4 n = textureLod(uNoise, q * 1.26, 0.) - .5;
+  vec4 m = textureLod(uNoise, q * 3.74 + n.gba * .062, 0.) - .5;
+  vec4 f = textureLod(uNoise, q * 11.31 + m.agr * .071, 0.) - .5;
+  vec4 g = textureLod(uNoise, q * 31.65 + f.rba * .066, 0.) - .5;
+  vec4 h = textureLod(uNoise, q * 76.37 + g.gba * .085, 0.) - .5;
   vec4 grain = n * .52 + m * .85 + f * .77 + g * .63 + h * .42;
   float twist = uWinding * log((r+.09) / (.09+uBar));
   if (uKind == 3) twist = uWinding * log((r+.16)/1.025);
@@ -64,12 +64,22 @@ vec4 field(vec2 p) {
     old += pulse(s*7.5)*.61;
     arms += .53*pulse(s*6.4)*(.47+arm);
     ridge += arm * .48 * pulse(s*6.4);
+    // Stretch the leading arm into a cold bridge between the two nuclei.
+    float bridge = pulse((p.y + .094*sin(5.4*(.865-p.x)) + .03*n.g)*23.)
+      * smoothstep(.37,.64,p.x) * (1.-smoothstep(.82,.96,p.x));
+    end = max(end,bridge);
+    arms += bridge * .83;
+    trail += bridge * .69;
   }
-  float lanes = (.059 + 1.13*ridge + .19*arms + spurs*.15);
+  float lanes = .037 + 1.44*ridge + .26*arms + spurs*.21;
   float clouds = clamp(.91 + grain.a*2.3 + m.b*.76, .008, 2.56);
   float blue = (.007 + .54*arms + .118*spurs + .057*trail)
     * clamp(.79 + grain.r*1.46 + f.g*.38,.022,1.63);
-  float hii = (.21*arms+1.61*trail) * smoothstep(.33,.91,grain.g+.32*g.b+.48*h.r);
+  // A few long complexes downstream of the dust front, with smaller
+  // fragments on their rims. Bake the same sites at both resolutions.
+  float nursery = .74*n.g + 1.09*m.g + .65*f.g;
+  float hot = smoothstep(.255,.654,nursery + .67*g.b + .51*h.r);
+  float hii = (.17*arms+1.32*trail) * hot;
   float dust = lanes * clouds * smoothstep(.038,.234,r);
   return clamp(vec4(old, blue, hii, dust) * end,0.,1.);
 }
@@ -260,12 +270,13 @@ void main() {
       vec3 h = exp2(vec3(-648.,-3471.,-6176.) * y*y);
       h.x = mix(h.x,exp2(-201.*y*y),.39*exp(-r*3.8));
       float density = .27 + 1.41 * mass;
-      float tau = ds * h.z * map.a * 113. * density * uDust * cover / uHeight;
+      float tau = ds * h.z * map.a * 137. * density * uDust * cover / uHeight;
       float young = (.72*map.g + .011*map.r) * h.y * (.23 + 1.42*detail.b) * (.43+mass);
-      float knot = map.b * h.y * uActivity * (1.35 + 4.*wisps.g) * (.29 + mass);
+      float knot = map.b * h.y * sqrt(uActivity) * (1.21 + 4.2*wisps.g) * (.23 + mass);
       float old = map.r * h.x * (.87+mass*.29);
-      vec3 emission = uOld * (.112*old) + uYoung * young + uHii * knot;
-      emission += uYoung * young * .21 * sin(6.3 * detail.g + uClock*.44);
+      float wave = sin(6.3*swirl.g + 1.65*detail.g + uClock*.44);
+      vec3 emission = uOld * (.102*old) + uYoung * young * (1.+.15*wave)
+                    + uHii * knot * (.89+.21*wave);
       emission *= 26.3 * ds * cover / uHeight;
       float halfTrans = exp(-tau*.5);
       light += emission * (trans * halfTrans);

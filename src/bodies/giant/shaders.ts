@@ -125,7 +125,9 @@ vec3 hash31(float n) {
 // Storm-local elliptical coordinates (x east, y north) in units of the storm's size.
 vec2 stormUV(vec3 p, vec4 st, float aspect, out float h, out vec3 e, out vec3 n) {
   vec3 c = st.xyz;
-  e = normalize(vec3(c.z, 0.0, -c.x) + vec3(1e-4, 0.0, 0.0));
+  // Keep the frame orthogonal. A biased tangent displaces even the
+  // undisturbed deck, with an abrupt jump at the far hemisphere.
+  e = dot(c.xz, c.xz) > 1e-12 ? normalize(vec3(c.z, 0.0, -c.x)) : vec3(1., 0., 0.);
   n = cross(c, e);
   h = dot(p, c);
   return vec2(dot(p, e) / (st.w * aspect), dot(p, n) / st.w);
@@ -138,7 +140,9 @@ vec3 swirl(vec3 p, vec4 st, vec4 sb, float spin) {
   vec3 n;
   vec2 uv = stormUV(p, st, sb.x, h, e, n);
   if (h < 0.0) return p;
-  float k = exp(-dot(uv, uv) * 0.8);
+  float radius2 = dot(uv, uv);
+  if (radius2 > 22.) return p;
+  float k = exp(-radius2 * 0.8);
   float a = (sb.y * uStormAmt + spin) * k;
   float ca = cos(a);
   float sa = sin(a);
@@ -314,7 +318,7 @@ void main() {
     fineWisp = snoise(pt * vec3(11.0, 26.0 * max(1.0, uStretch * 0.45), 11.0) + vec3(n * 2.2, 0.0, uTime * 0.025) + uSeedOff)
       * uDetailBoost * (1.0 - iceLimb) * (1.0 - smoothstep(0.015, 0.055, fp));
   }
-  vec3 fibre = filaments(p, pt, nLo, fp, shear);
+  vec4 fibre = filaments(p, pt, nLo, fp, shear);
   float silk = 1. - min(1., 0.69 * uPolarCap);
   float mottle = (n * 0.39 + fineWisp * 0.17) * uBandAmt + 0.64 * satellites;
   vec3 albedo = band.rgb * (1.0 + uDetail * mottle);
@@ -409,19 +413,22 @@ void main() {
       float core = 1.0 - smoothstep(0.5, 1.0, rr);
       float rim = smoothstep(0.85, 1.0, rr) * (1.0 - smoothstep(1.0, 1.25, rr));
       albedo *= 1.0 - rim * a * 0.22;
-      albedo = mix(albedo, sc, core * a * 0.85);
+      // The pale anticyclones are translucent, with a darker, folded
+      // interior. Preserve some colour from the belt underneath each one.
+      vec3 cloud = sc * clamp(0.78 + n * 0.41 + fibre.x * 0.34, 0.38, 1.08);
+      albedo = mix(albedo, cloud, core * a * (0.78 - 0.29 * uRogue));
       hgt += core * a * 0.8;
     }
 
     // Differential rotation in the storm's moving east/north frame.
     // Integral arm counts meet across atan's branch cut. Fade below pixel scale.
     float resolved = 1.0 - smoothstep(0.045, 0.22, fp / st.w);
-    if (resolved > 0.0 && r < 1.65 && r > 0.001) {
+    if (resolved > 0.0 && r < 1.65) {
       float major = step(0.5, sb.z);
       float spin = sign(sb.y);
-      float az = atan(uv.y, uv.x);
+      float az = atan(uv.y, r > 1e-6 ? uv.x : 1.);
       float phase = az * (2.0 + major)
-        + spin * (log(1.0 + r * r * 5.0) * (4.9 + abs(sb.y)) - uTime * 0.65)
+        + spin * (log(1.0 + r * r * 5.0) * (4.9 + abs(sb.y)) - uTime * (0.38 + abs(sb.y) * 0.083))
         + n * 1.8 + fibre.x * 0.94;
       float envelope = a * resolved * (1.0 - smoothstep(0.8, 1.65, r));
       float arms = smoothstep(-0.08, 0.84, sin(phase) + nLo * 0.55 + 0.65 * fibre.x)
@@ -431,20 +438,25 @@ void main() {
       float eye = 1.0 - smoothstep(0.105, 0.275, eyeDist);
       float wall = 1.0 - smoothstep(0.002, 0.15, abs(eyeDist - 0.32));
       float ridge = (arms * (0.71 + 0.19 * eddies) + wall * (0.62 + 0.24 * eddies)) * envelope;
-      eyewall += (0.81 * ridge + wall * 0.55 - eye * 0.92) * major * envelope;
+      eyewall += (0.81 * ridge + wall * 0.55 - eye * 0.92) * (0.38 + 0.62 * major) * envelope;
       // The eye is a depression, with a sun-facing inner lip.
       vec3 light = uToLocal * uSunDir;
-      float innerLight = dot(light, -(e * uv.x + nn * uv.y) / r);
-      albedo *= 1.0 - envelope * (0.21 + eye * 0.56 - wall * 0.32 * innerLight) * (0.4 + 0.6 * major);
+      float innerLight = dot(light, -(e * uv.x + nn * uv.y) / max(r, 0.001));
+      // Narrow folds travel along the arms. Use the local storm radius in
+      // pixels to dissolve the fine structure before the silhouette does.
+      float detail = 1. - smoothstep(0.012, 0.049, fp / st.w);
+      float rill = sin(phase * 3. + 0.91 * eddies + 3.8 * fibre.x);
+      float foldLight = (0.13 * eddies + 0.11 * rill) * detail * (arms + wall) * 0.68;
+      albedo *= 1. - envelope * ((0.21 + eye * 0.56 - wall * 0.39 * innerLight) * (0.69 + 0.31 * major) - foldLight);
       vec3 curl = mix(sc, mix(vec3(1.,0.84,0.62), vec3(0.76,0.92,1.), step(1.5,sb.z)), 0.68);
-      albedo = mix(albedo, curl, ridge * (0.24 + 0.38 * major));
+      albedo = mix(albedo, curl, ridge * (0.27 + 0.33 * major) * (1. - 0.55 * uRogue));
       hgt += ridge * 0.92 - eye * envelope * 1.15;
 #ifdef TEMPEST
       if (i < uOrganised) {
         // A deep, calm eye surrounded by giant overturning cells. Lit
         // edges follow the same spiral frame as the sheared cloud field.
-        float angle = phase*2. + fibre.y*1.3 + nLo*3.1;
-        float floc = smoothstep(-.32,.63,sin(angle) + .35*eddies);
+        float angle = phase*2. + fibre.y*.67 + nLo*2.63;
+        float floc = smoothstep(-.53,.73,sin(angle) + .31*eddies);
         float gap = smoothstep(.068,.16,eyeDist);
         float tower = smoothstep(.26,.67,ridge+.36*fibre.x);
         float dust = smoothstep(.26,.59,-n+.3*floc);
@@ -466,7 +478,7 @@ void main() {
     }
   }
 
-  float lint = (fibre.x * 0.4 + fibre.y * 0.075 + fibre.z * 0.19) * silk;
+  float lint = (fibre.x * 0.4 + fibre.y * 0.075 + fibre.z * 0.19 + fibre.w) * silk;
   albedo *= max(0.48, 1. + lint);
   albedo = mix(albedo, mix(vec3(1.), uHazeCol, 0.24), fibre.z * (0.12 + uPolarCap * 0.10) * (1. - 0.87 * uRogue));
   hgt += fibre.x * silk * 0.31 + 0.35 * fibre.z + 0.36 * satellites;
@@ -574,7 +586,8 @@ void main() {
   }
 
 #if OCTAVES >= 4
-  col = convectiveClouds(col, albedo, p, V, mu, ndl, eyewall, shadow, fp);
+  float flow = w * (0.35 + (fa * wa + fb * wb - 0.5) * uPeriod * 0.29);
+  col = convectiveClouds(col, albedo, p, pt, flow, V, mu, ndl, eyewall, shadow, fp);
 #endif
   if (uOvals > 0. && abs(p.y) > 0.77) {
     // Very soft light reflected from the auroral oval onto the polar hood.

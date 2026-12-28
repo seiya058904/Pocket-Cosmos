@@ -58,6 +58,8 @@ export interface BodyView {
 
   /** Unit sightline to an interesting sunlit detail, accounting for rotation during the approach. */
   tourFocus?(secondsAhead: number): THREE.Vector3 | undefined;
+  /** Transfer instance-local animation clocks between views of the same specimen. */
+  inheritMotion?(from: BodyView): void;
 
   /** At flight entry, write the world normal of the disc and return its clearance radius. */
   orbitalPlane?(normal: THREE.Vector3): number;

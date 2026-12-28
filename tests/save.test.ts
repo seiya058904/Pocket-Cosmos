@@ -36,6 +36,35 @@ function newGame(storage: MemoryStorage, seed = 1234): Game {
   return new Game({ catalog, store: new SaveStore({ storage, onWarning: quiet }), now: () => (t += 1000), seed: () => seed, autoClaim: true });
 }
 
+test('an exhausted slot sequence preserves the specimen and never reports a stale write as saved', () => {
+  const save = newSave(1, 1, [3, 0, 0, 0], 20);
+  for (const seq of [1e23, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER - 1]) {
+    const storage = new MemoryStorage();
+    storage.setItem(SAVE_KEY + '.a', encodeSlot(JSON.stringify(save), seq));
+    const store = new SaveStore({ storage, onWarning: quiet });
+    assert.equal(store.load().data?.balance, 20);
+    if (seq < Number.MAX_SAFE_INTEGER) {
+      store.save({ ...save, balance: 40 }, true);
+      assert.equal(new SaveStore({ storage, onWarning: quiet }).load().data?.balance, 40);
+    }
+    store.save({ ...save, balance: 90 });
+    assert.equal(store.flush(), false);
+    assert.equal(store.status, 'blocked');
+    assert.equal(storage.getItem(SAVE_KEY + '.a'), encodeSlot(JSON.stringify(save), seq));
+  }
+});
+
+test('a corrupted pointer alone cannot exhaust the sequence of a healthy save', () => {
+  const storage = new MemoryStorage();
+  const save = newSave(1, 1, [3, 0, 0, 0], 20);
+  storage.setItem(SAVE_KEY + '.a', encodeSlot(JSON.stringify(save), 9));
+  storage.setItem(SAVE_KEY, JSON.stringify({ slot: 'b', seq: Number.MAX_SAFE_INTEGER }));
+  const store = new SaveStore({ storage, onWarning: quiet });
+  assert.equal(store.load().data?.balance, 20);
+  store.save({ ...save, balance: 90 }, true);
+  assert.equal(new SaveStore({ storage, onWarning: quiet }).load().data?.balance, 90);
+});
+
 test('save round-trip: a reload sees exactly the same game', () => {
   const storage = new MemoryStorage();
   const g1 = newGame(storage);

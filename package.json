@@ -1,7 +1,7 @@
 {
   "name": "pocket-cosmos",
   "private": true,
-  "version": "5.1.0",
+  "version": "5.2.0",
   "description": "Pocket Cosmos: open exploration pods, appraise procedurally generated celestial bodies and keep them in glass orbs. Built on the Tiny Planet generator.",
   "type": "module",
   "scripts": {

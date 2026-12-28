@@ -716,6 +716,11 @@ export class GiantView implements BodyView {
     return this.render.rings?.outer ?? this.extent;
   }
 
+  inheritMotion(from: BodyView): void {
+    // Cloud rotation and storm drift share the epoch of the first draw.
+    if (from instanceof GiantView) this.t0 = from.t0;
+  }
+
   tourFocus(secondsAhead: number): THREE.Vector3 | undefined {
     const best = new THREE.Vector3();
     let score = -Infinity;

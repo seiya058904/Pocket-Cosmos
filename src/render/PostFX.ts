@@ -111,6 +111,9 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
   vec3 oc0 = C - ro;
   float closest = sqrt(max(dot(oc0, oc0) - pow(max(dot(oc0, rd), 0.0), 2.0), 0.0));
   float hazeK = mix(uSurfaceHaze, 1.0, smoothstep(inner * 0.55, inner * 1.02, closest)) * strength;
+  // A truncated exponential still has density at the integration shell.
+  // Feather the shortest grazing chords outside the bright limb.
+  hazeK *= 1.0 - smoothstep(outer - thickness * .19, outer, closest);
   // Cool skylight fills the upper limb. Warm aerosols gather on the lit
   // horizon without tinting the sun-facing centre of the specimen.
   float rim = smoothstep(inner * 0.9, inner + thickness * 0.12, closest);

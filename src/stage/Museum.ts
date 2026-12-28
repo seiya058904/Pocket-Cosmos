@@ -65,6 +65,7 @@ interface Slot {
   holder: THREE.Group;
   targetPos: THREE.Vector3;
   liftY: number;
+  phase: number;
   body: BodyView | null;
   loading: { cancelled: boolean } | null;
   failed: boolean;
@@ -213,7 +214,7 @@ export class Museum {
       holder.position.copy(targetPos);
       this.group.add(holder);
       this.slots.set(item.id, {
-        index: i, item, orb, holder, targetPos, liftY: 0, body: null,
+        index: i, item, orb, holder, targetPos, liftY: 0, phase: i * 1.7, body: null,
         loading: null, failed: false, detached: false,
       });
     }
@@ -313,10 +314,11 @@ export class Museum {
     this.focusVel += (velocity - this.focusVel) * (1 - Math.exp(-dt * 32));
   }
 
-  release(): void {
+  release(flick = true): void {
     this.dragging = false;
+    if (!flick || reducedMotion()) this.focusVel = 0;
     // Project the flick, then snap to the nearest orb.
-    const projected = this.focusPos + (reducedMotion() ? 0 : this.focusVel * 0.16);
+    const projected = this.focusPos + this.focusVel * 0.16;
     this.focusTarget = THREE.MathUtils.clamp(Math.round(projected), 0, Math.max(0, this.catalogue.length - 1));
   }
 
@@ -352,12 +354,30 @@ export class Museum {
     return !!this.slots.get(id)?.body;
   }
 
+  /** The travelling shell and the turntable have independent world headings. */
+  headings(id: string): { body: number; shell: number } {
+    const s = this.slots.get(id);
+    const turn = Math.PI * 2;
+    const short = (v: number) => v - turn * Math.round(v / turn);
+    return s ? { body: short(s.holder.rotation.y), shell: short(-(s.index - this.origin) * STEP) }
+      : { body: 0, shell: 0 };
+  }
+
   /** Hide a slot's orb while an animation carries it (collect / take out). */
-  setDetached(id: string, detached: boolean): void {
+  setDetached(id: string, detached: boolean, travel?: BodyView): void {
     const s = this.slots.get(id);
     if (s) {
+      if (travel && s.body) {
+        if (detached) travel.inheritMotion?.(s.body);
+        else s.body.inheritMotion?.(travel);
+      }
       s.detached = detached;
       if (!detached) {
+        // The incoming display model faces forward, even after a long
+        // asynchronous build. Resume the slow rotation from that pose.
+        s.phase = -this.stage.elapsed * .05;
+        s.holder.rotation.y = 0;
+        s.orb.object.rotation.y = -(s.index - this.origin) * STEP;
         s.liftY = 0;
         s.holder.position.y = s.targetPos.y;
       }
@@ -432,7 +452,7 @@ export class Museum {
       if (s.holder.visible) {
         s.orb.update(time, dt);
         // A slow, individual turn so the shelf feels alive.
-        s.holder.rotation.y = time * 0.05 + i * 1.7;
+        s.holder.rotation.y = time * 0.05 + s.phase;
         // The turntable carries the specimen. Its meridian faces the aisle.
         s.orb.object.rotation.y = -(s.index - this.origin) * STEP - s.holder.rotation.y;
         // Display-case lighting: every specimen is lit from the viewer's upper right, wherever it

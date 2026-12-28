@@ -208,6 +208,13 @@ void main() {
     cap += vec3(.28,1.33,2.3)*exp(-32.*arc);
     vec3 resolved = (crust*(.055+.93*mu*mu)+cap)*(.9+.17*mott);
     resolved += pow(1.-mu,4.7)*haze*.83;
+    // Separate the compact core from a bright wind or nebula in a
+    // medium shot. Leave the close-up crust and distant point alone.
+    float focus = smoothstep(.65,.89,uCompact.w) * (1. - smoothstep(.93,1.,uCompact.w));
+    float centre = mu*mu*mu;
+    float limb = (1.-mu)*(1.-mu);
+    resolved += mix(vec3(1.,1.03,1.16),vec3(.68,1.,1.21),beacon)
+      * focus * (.43*centre*centre + .52*limb*limb);
     col = mix(col,resolved,uCompact.w);
   }
 #else
@@ -577,7 +584,8 @@ void main() {
   // the nested surfaces so channels carved into one layer continue through
   // the next, with denser knots at their sunward ends.
   vec3 V = normalize(cameraPosition - vWorld);
-  float ndv = min(abs(dot(normalize(vN), V)), 1.);
+  float facing = dot(normalize(vN), V);
+  float ndv = min(abs(facing), 1.);
   vec3 dir = normalize(vObj + vec3(1e-5));
   float drift = uTime * 0.014;
   float R = length(vObj);
@@ -621,6 +629,14 @@ void main() {
   float lace = 0.72 + 0.38*wisps + 0.35*ripple;
   float dens = uDensity * (0.011 + fog*0.95)*lace +
     (fil*2.43 + wisps*0.85)*holes*uFil*(0.7 + 0.62*veil) + knot*uKnots*2.67;
+  // Cleared channels cut through all shells in the same directions.
+  // Dense gas collects at their boundaries and attenuates the receding
+  // side, leaving separate, overlapping fronts in the additive pass.
+  float channel = shift.z + 0.73*shift.x + 0.15*spoke + 0.093*fire;
+  float gas = smoothstep(-0.24,0.11,channel);
+  float lip = 1. - smoothstep(0.012,0.13,abs(channel - 0.024 + 0.037*sheet));
+  float rear = 1. - smoothstep(-0.51,0.03,facing);
+  dens *= (0.22 + 0.84*gas + 0.39*lip) * (1. - rear * (0.14 + 0.24*gas));
   float mixK = clamp(0.32 + n*0.63 + 0.33*veil - 0.32*fil + 0.24*front,0.,1.);
   vec3 col = mix(uColA,uColB,mixK);
   col += (fil*0.44 + wisps*0.23) * mix(uColA,vec3(0.79,0.88,1.),0.23) * uFil;
@@ -780,15 +796,19 @@ void main() {
   vec3 rd = normalize(ray);
   vec3 span = (uBounds - sign(rd) * vLocal) / max(abs(rd),vec3(1e-6));
   float d = min(length(ray),min(min(span.x,span.z),span.y));
-  int n = max(5, int(float(uSteps) * clamp(d*0.51 + 0.32,0.,1.)));
-  float dx = max(0.,d) / float(n);
-  float jitter = hash12(gl_FragCoord.xy);
-  vec3 p = vLocal + rd * dx * (0.36 + 0.28 * jitter);
+  // Keep spacing continuous when the adaptive count crosses an integer.
+  // A partial final interval carries only its own share of the emission.
+  float steps = max(5., float(uSteps) * clamp(d*0.51 + 0.32,0.,1.));
+  int n = int(ceil(steps));
+  float dx = max(0.,d) / steps;
+  float sampleAt = 0.45 + 0.10 * hash12(gl_FragCoord.xy);
   vec3 flux = vec3(0.);
   vec3 nearColor = mix(uColor,vec3(0.77,0.92,1.0),0.46);
   vec3 farColor = mix(uColor*uColor,uColor.brg,0.14);
   for (int i = 0; i < 25; i++) {
     if (i >= n) break;
+    float fraction = min(1., steps - float(i));
+    vec3 p = vLocal + rd * (dx * (float(i) + fraction * sampleAt));
     float r = length(p.xz);
     if (r < 1.25 && r < uMaxR && r > 0.083 && abs(p.y) < 0.15 + 0.63*max(r - 0.37,0.)) {
       vec2 dir = p.xz/r;
@@ -805,21 +825,26 @@ void main() {
       float rim = exp(-940.*shock*shock) + 0.36*exp(-182.*shock*shock);
       float outer = front - 0.79 + 0.06*cloud.w;
       float fil = front*40. - uTime*4.2 + cloud.x*2.03 + micro.g*1.12;
-      float wisp = exp(-abs(sin(fil))*4.85) * (0.29 + 1.57*cloud.z);
+      // When one march step straddles a narrow compression wave the
+      // point sample flickers. Keep its first harmonic and mean energy.
+      float radial = dot(rd.xz,dir);
+      float width = abs(radial)*dx;
+      float s = sin(fil);
+      float filtered = 0.14 + 0.12*(1. - 2.*s*s)*(1.-smoothstep(0.027,0.079,width));
+      float wisp = mix(exp(-abs(s)*4.85),filtered,smoothstep(0.004,0.045,width)) * (0.29 + 1.57*cloud.z);
       float crease = exp(-abs(cloud.g - 0.62 + (micro.r - 0.5) * 0.47)*22.);
       float torus = exp(-outer*outer*17.7);
       float height = 0.041 + 0.085*torus;
       float lat = y/height;
       float halo = exp(-0.93*lat*lat);
       float core = exp(-y*y*335.);
-      float speed = 1. + 0.82*dot(rd.xz,dir);
+      float speed = 1. + 0.82*radial;
       float dens = (0.095 + veil*(0.42 + micro.z*0.77)) * speed;
       vec3 gas = farColor * torus * (0.039 + 0.82*wisp + 0.61*crease*veil + 0.36*veil*veil) * halo;
       gas += nearColor * (rim*(0.17 + 0.79*cloud.y + 0.91*crease) + 0.63*wisp*(1.-smoothstep(0.37,0.87,r))) * core;
       float fade = (1.-smoothstep(1.,1.25,r)) * (1.-smoothstep(uMaxR*0.8,uMaxR,r));
-      flux += gas * fade * dens;
+      flux += gas * fade * dens * fraction;
     }
-    p += rd * dx;
   }
   gl_FragColor = vec4(flux * (uAmt * dx * 7.3),1.);
   #include <tonemapping_fragment>
