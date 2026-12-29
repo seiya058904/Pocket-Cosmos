@@ -60,6 +60,16 @@ test('ten thousand entries share a bounded gallery, jump without camera travel, 
   }
   gallery.setItems(items.slice(0,50),items[21].id,true);
   assert.equal(gallery.focusIndex,21);
+  // Selling a detached museum exhibit immediately disposes its slot instead of leaking it until next visit.
+  const soldId = items[21].id;
+  gallery.setDetached(soldId, true);
+  const beforeRemove = live;
+  gallery.removeItem(soldId);
+  assert.equal(live, beforeRemove - 1);
+  assert.equal(gallery.count, 49);
+  assert.ok(!gallery.items().some((it) => it.id === soldId));
+  // Deactivating mid-drag clears drag state cleanly.
+  gallery.drag(-40, 1440, 0.016);
   gallery.setActive(false);
   assert.ok(live <= 5);
   gallery.setItems([]);

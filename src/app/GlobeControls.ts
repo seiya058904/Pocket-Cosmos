@@ -47,7 +47,15 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
   zoomSpeed = 1;
   /** Radius of the subject (world units), used to keep the surface under the finger. */
   subjectRadius = 1;
-  enabled = true;
+  private _enabled = true;
+  get enabled(): boolean {
+    return this._enabled;
+  }
+  set enabled(on: boolean) {
+    if (this._enabled === on) return;
+    this._enabled = on;
+    if (!on) this.cancelDrag();
+  }
   /** Seconds without input before the idle turntable starts (0 = never). */
   autoRotateDelay = 0;
   /** Idle turntable speed (radians per second about the camera's up). */
@@ -88,9 +96,14 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     dom.addEventListener('pointercancel', this.onPointerUp);
     dom.addEventListener('lostpointercapture', this.onPointerUp);
     window.addEventListener('blur', this.cancelDrag);
+    document.addEventListener('visibilitychange', this.onVisibility);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('contextmenu', this.onContextMenu);
   }
+
+  private readonly onVisibility = (): void => {
+    if (document.hidden) this.cancelDrag();
+  };
 
   get interacting(): boolean {
     return this.pointers.size > 0;
@@ -199,6 +212,7 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
     dom.removeEventListener('pointercancel', this.onPointerUp);
     dom.removeEventListener('lostpointercapture', this.onPointerUp);
     window.removeEventListener('blur', this.cancelDrag);
+    document.removeEventListener('visibilitychange', this.onVisibility);
     dom.removeEventListener('wheel', this.onWheel);
     dom.removeEventListener('contextmenu', this.onContextMenu);
   }
@@ -234,7 +248,7 @@ export class GlobeControls extends THREE.EventDispatcher<ControlsEventMap> {
 
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (!this.enabled) return;
-    this.dom.setPointerCapture(e.pointerId);
+    try { this.dom.setPointerCapture(e.pointerId); } catch { /* synthetic or cancelled pointer */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() });
     // Catching a spinning globe stops it.
     this.velYaw = this.velPitch = 0;

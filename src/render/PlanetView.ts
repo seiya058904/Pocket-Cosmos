@@ -10,7 +10,7 @@ import { createSurfaceMotes } from './SurfaceMotes';
 import { WeatherMap } from './WeatherMap';
 import { acquireCellular } from './cellular';
 import { acquireNoise3D } from './noise3d';
-import { MIE_HEIGHT, RAYLEIGH_HEIGHT } from './opticalDepth';
+import { acquireOpticalDepth, MIE_HEIGHT, RAYLEIGH_HEIGHT } from './opticalDepth';
 import { Rng, mixSeed } from '../core/rng';
 import { buildBiomeLut, biomeLutKey, LUT_SIZE } from '../planet/biomes';
 import type { HeightField, MeshData, MoonResult, TerrainResult } from '../planet/generator';
@@ -66,6 +66,7 @@ export interface SharedUniforms {
   uBetaM: THREE.IUniform<THREE.Vector3>;
   uScaleR: THREE.IUniform<number>;
   uScaleM: THREE.IUniform<number>;
+  tOpticalDepth: THREE.IUniform<THREE.Data3DTexture>;
   uSeaLevel: THREE.IUniform<number>;
   uWaterLevel: THREE.IUniform<number>;
   uHasOcean: THREE.IUniform<number>;
@@ -124,6 +125,7 @@ function createSharedUniforms(): SharedUniforms {
     uBetaM: { value: new THREE.Vector3() },
     uScaleR: { value: 0.05 },
     uScaleM: { value: 0.02 },
+    tOpticalDepth: { value: acquireOpticalDepth() },
     uSeaLevel: { value: 0 },
     uWaterLevel: { value: 0 },
     uHasOcean: { value: 1 },
@@ -1369,7 +1371,9 @@ export class PlanetView {
     this.root.updateMatrixWorld(true);
     u.uSurfaceFrame.value.setFromMatrix4(this.spin.matrixWorld);
     this.rubble?.update(cameraDistance, p.ringOuter, this.ringSpread.value, this.quality.CLOUD_OCTAVES);
-    if (this.detailedOcean) this.ocean.geometry = u.uDetailBoost.value > 0.34 ? this.detailedOcean : sharedSphere(36);
+    if (this.detailedOcean) {
+      this.ocean.geometry = u.uDetailBoost.value > 0.34 ? this.detailedOcean : sharedSphere(36);
+    }
     // Cloud-local directions from planet-unit points: invert the pivot's transform without its scale.
     this.cloudPivot.matrixWorld.decompose(this.tmpVec, this.tmpQuat, this.tmpAxis);
     u.uCloudInvMatrix.value.compose(this.tmpVec, this.tmpQuat, UNIT_SCALE).invert();

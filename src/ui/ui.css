@@ -272,6 +272,8 @@ button:active:not(:disabled) {
 /* ---------- HUD ---------- */
 
 .hud-top {
+  /* Keep this small bar on the compositor through the first departure and museum handoff. */
+  will-change: transform, opacity;
   position: absolute;
   z-index: 1;
   top: calc(var(--safe-top) + (var(--bar-height) - var(--tool)) / 2);
@@ -479,6 +481,7 @@ button:active:not(:disabled) {
   column-gap: var(--edge);
 }
 .details, .actions, .explore-row {
+  will-change: transform;
   transition: transform var(--dur-base) var(--ease-standard);
 }
 .label.is-hidden .details, .label.is-hidden .actions { transform: translateX(var(--shift)); }
@@ -822,6 +825,7 @@ button:active:not(:disabled) {
 /* ---------- museum ---------- */
 
 .museum-bar {
+  will-change: transform, opacity;
   position: absolute;
   top: calc(var(--safe-top) + (var(--bar-height) - var(--tool)) / 2);
   left: calc(var(--safe-left) + var(--edge));
@@ -969,6 +973,7 @@ button:active:not(:disabled) {
   .plaque.selected .grade-chip { width: 23px; height: 23px; }
 }
 .museum-actions {
+  will-change: transform, opacity;
   position: absolute;
   left: 50%;
   bottom: calc(var(--safe-bottom) + clamp(18px, 3.5vh, 52px));

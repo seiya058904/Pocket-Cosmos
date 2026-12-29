@@ -472,6 +472,11 @@ function inBrowser(): boolean {
   return typeof Worker !== 'undefined' && typeof window !== 'undefined';
 }
 
+/** Pre-spawn the browser measurement worker behind the loader so the first opening does not stall on worker boot. */
+export function warmMeasureWorker(): void {
+  if (inBrowser()) measureWorker();
+}
+
 /**
  * The terrestrial family's `measure`: deterministic and quality-independent. Browser: in a worker
  * (falls back to the main thread if workers fail). Node: directly.

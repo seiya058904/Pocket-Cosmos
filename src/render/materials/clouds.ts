@@ -72,12 +72,9 @@ void main() {
   vec3 L = uSunDir;
   float sunDot = dot(up, L);
   float dayMask = smoothstep(-0.2, 0.1, sunDot);
-  vec3 sunLight = dayMask > 0.001
-    ? uSunColor * sunTransmittance(P) * dayMask * ringShadow(P) * moonShadow(P)
-    : vec3(0.0);
 #if CLOUD_OCTAVES >= 4 && !defined(CIRRUS) && !defined(FLAT_SHADED)
   if (uWeatherMapped) {
-    vec4 cloud = volumeCloud(V, up, sunLight, dayMask, sunDot);
+    vec4 cloud = volumeCloud(V, up, P, dayMask, sunDot);
     cloud.a *= uCloudOpacity * uLayerOpacity * nearAlpha;
     if (cloud.a < 0.004) discard;
     gl_FragColor = cloud;
@@ -108,6 +105,9 @@ void main() {
   dSmooth = d;
 #endif
   if (d < 0.004) discard;
+  vec3 sunLight = dayMask > 0.001
+    ? uSunColor * sunTransmittance(P) * dayMask * ringShadow(P) * moonShadow(P)
+    : vec3(0.0);
 
   // Thin wisps are lit almost flat (light diffuses through them); thick clouds get relief.
   float thickness = smoothstep(0.15, 0.85, d);

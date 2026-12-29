@@ -8,7 +8,7 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { Bloom } from './Bloom';
 import { weatherMaterial } from './WeatherMap';
 import type { AtmosphereSource } from '../bodies/BodyView';
-import { makeOpticalDepth, OPTICAL_DEPTH_GLSL } from './opticalDepth';
+import { acquireOpticalDepth, OPTICAL_DEPTH_GLSL } from './opticalDepth';
 import type { QualitySettings } from './quality';
 
 /** Objects on this layer are drawn after the atmosphere pass and may sample the scene behind them. */
@@ -71,35 +71,52 @@ vec3 applyAtmosphere(vec3 col, vec3 ro, vec3 rd, float sceneDist, vec3 C, vec4 s
   float t1 = min(ta.y, sceneDist);
   if (t1 <= t0) return col;
 
-  float segLen = (t1 - t0) / float(ATMO_STEPS);
+  float thickness = outer - inner;
+  int steps = ATMO_STEPS;
+#if ATMO_STEPS > 8
+  // Short downward chords ending on the surface vary smoothly without limb tangency.
+  if (sceneDist < ta.y && (t1 - t0) < thickness * 2.2) steps = ATMO_STEPS / 2;
+#endif
+  float segLen = (t1 - t0) / float(steps);
   vec3 sumR = vec3(0.0);
   vec3 sumM = vec3(0.0);
   float odR = 0.0;
   float odM = 0.0;
   float shadowR = inner * 0.998;
-  float thickness = outer - inner;
   float layer = shellLayer(thickness / inner);
   float soft = min(0.018 * inner, 0.14 * thickness);
+  float invScaleR = -1.44269504 / scaleR;
+  float invScaleM = -1.44269504 / scaleM;
+  vec3 bR = betaR * -1.44269504;
+  vec3 bM = betaM * (-1.1 * 1.44269504);
+  vec3 p = (ro - C) + rd * (t0 + 0.5 * segLen);
+  vec3 stepP = rd * segLen;
+  float sun = dot(p, sunDir);
+  float dSun = dot(stepP, sunDir);
   for (int i = 0; i < ATMO_STEPS; i++) {
-    vec3 p = (ro - C) + rd * (t0 + segLen * (float(i) + 0.5));
-    float r = length(p);
+    if (i >= steps) break;
+    float r2 = dot(p, p);
+    float r = sqrt(r2);
     float h = max(r - inner, 0.0);
-    float dR = exp(-h / scaleR) * segLen;
-    float dM = exp(-h / scaleM) * segLen;
+    float dR = exp2(h * invScaleR) * segLen;
+    float dM = exp2(h * invScaleM) * segLen;
     odR += dR;
     odM += dM;
-    float sun = dot(p, sunDir);
-    float shadow = sqrt(max(0.0, dot(p, p) - min(0.0, sun) * min(0.0, sun)));
-    float lit = sun < 0.0 ? smoothstep(shadowR - soft, shadowR + soft, shadow) : 1.0;
-    if (lit <= 0.0) continue;
-
-    // Optical length to the sun is independent of extinction colour. Integrate
-    // the eye path at midpoints to avoid dimming the dense bottom of each limb.
-    vec2 path = solarDepth(max(r, inner), inner, thickness, layer, sun / max(r, 1e-6));
-    vec3 tau = betaR * (odR - 0.5 * dR + path.x) + betaM * 1.1 * (odM - 0.5 * dM + path.y);
-    vec3 attn = exp(-tau) * lit;
-    sumR += dR * attn;
-    sumM += dM * attn;
+    float lit = 1.0;
+    if (sun < 0.0) {
+      float shadow = sqrt(max(0.0, r2 - sun * sun));
+      lit = smoothstep(shadowR - soft, shadowR + soft, shadow);
+    }
+    if (lit > 0.0) {
+      // Optical length to the sun is independent of extinction colour. Integrate
+      // the eye path at midpoints to avoid dimming the dense bottom of each limb.
+      vec2 path = solarDepth(max(r, inner), inner, thickness, layer, sun / max(r, 1e-6));
+      vec3 attn = exp2(bR * (odR - 0.5 * dR + path.x) + bM * (odM - 0.5 * dM + path.y)) * lit;
+      sumR += dR * attn;
+      sumM += dM * attn;
+    }
+    p += stepP;
+    sun += dSun;
   }
 
   float mu = dot(rd, sunDir);
@@ -275,7 +292,7 @@ export class PostFX {
   private sceneRT: THREE.WebGLRenderTarget;
   private hdrA: THREE.WebGLRenderTarget;
   private hdrB: THREE.WebGLRenderTarget;
-  private readonly opticalDepth = makeOpticalDepth();
+  private readonly opticalDepth = acquireOpticalDepth();
   private atmoMat: THREE.ShaderMaterial;
   private readonly atmospheres = new Map<number, THREE.ShaderMaterial>();
   private readonly atmoQuad: FullScreenQuad;
@@ -608,7 +625,6 @@ export class PostFX {
 
   dispose(): void {
     this.releaseFrameTargets();
-    this.opticalDepth.dispose();
     for (const program of this.atmospheres.values()) program.dispose();
     this.atmospheres.clear();
     this.weatherProbe?.dispose();

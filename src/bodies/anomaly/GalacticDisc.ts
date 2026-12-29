@@ -225,10 +225,21 @@ void main() {
     #endif
     float invCount = 1./count;
     float mid = .5*(limits.x+limits.y);
-    float invSlope = abs(rd.y) > .001 ? 1./rd.y : 1.;
+    bool sloped = abs(rd.y) > .001;
+    float invSlope = sloped ? 1./rd.y : 1.;
     float shape = .031*uHeight;
     vec2 heights = (uEye.y + limits * rd.y)/shape;
     vec2 ends = asinh(heights);
+    float du = (ends.y - ends.x) * invCount;
+    float sdu = sloped ? sinh(du) : 0.;
+    float cdu = sloped ? cosh(du) : 1.;
+    float sh = heights.x;
+    float ch = sqrt(1. + sh * sh);
+    float invHeight = 1. / uHeight;
+    float actSqrt = sqrt(uActivity);
+    float tauScale = 137. * uDust * invHeight;
+    float emScale = 26.3 * invHeight;
+    float invMapSize = 1. / ${MAP_SIZE};
     vec3 hsh = fract(gl_FragCoord.xyx*vec3(.1031,.11369,.13787));
     hsh += dot(hsh,hsh.yzx+19.19);
     float jitter = fract((hsh.x+hsh.y)*hsh.z);
@@ -237,9 +248,19 @@ void main() {
     float prev = limits.x;
     for (int i = 0; i < 84; i++) {
       if (float(i) >= count || trans < .007) break;
-      float end = min(1.,(float(i)+1.)*invCount);
-      float nextT = abs(rd.y) > .001 ? (shape*sinh(mix(ends.x,ends.y,end))-uEye.y)*invSlope
-                                      : limits.x + end*span;
+      float nextT;
+      if (sloped) {
+        if (float(i + 1) >= count) {
+          nextT = limits.y;
+        } else {
+          float nsh = sh * cdu + ch * sdu;
+          ch = ch * cdu + sh * sdu;
+          sh = nsh;
+          nextT = (shape * sh - uEye.y) * invSlope;
+        }
+      } else {
+        nextT = limits.x + min(1., (float(i) + 1.) * invCount) * span;
+      }
       float ds = max(.0000001,nextT-prev);
       float t = prev + (.319+.362*jitter)*ds;
       jitter = fract(jitter+.618034);
@@ -247,42 +268,52 @@ void main() {
       vec3 pos = uEye + rd*t;
       float r = length(pos.xz);
       float cover = 1.-smoothstep(uFront-.14, uFront, r);
-      if (cover <= 0.) continue;
+      if (cover <= 0. || (uKind != 3 && r > 1.09)) continue;
       #ifdef MINIATURE
         vec4 map = field(pos.xz);
         vec4 detail = vec4(.5), wisps = vec4(.5), swirl = vec4(.5);
+        float yMid = pos.y * invHeight;
       #else
         // Single-level volume. Implicit derivatives are undefined when
         // neighbouring rays leave the integration loop at different steps.
         vec4 swirl = textureLod(uNoise, pos*1.37+uOffset, 0.);
         vec4 detail = textureLod(uNoise, pos*5.6+uOffset + .13*swirl.rgb, 0.);
-        vec4 wisps = textureLod(uNoise, pos*16.2+detail.gra*.21, 0.);
-        // A long segment through a thin arm should pick up the whole
-        // column, not a randomly chosen individual knot. Band-limit
-        // the warp as well, especially at grazing incidence.
-        wisps = mix(wisps,vec4(.5),.87*smoothstep(.007,.035,ds));
+        float yMid = pos.y * invHeight - (swirl.b-.5)*.044 - (detail.a-.5)*.023;
+        // High above the thin gas/dust midplane (|y| > 0.072 => h.y < 1.5e-5, h.z < 2e-9),
+        // only the smooth old stellar halo survives and wisps has negligible contribution.
+        vec4 wisps = abs(yMid) > .072 ? vec4(.5)
+          : mix(textureLod(uNoise, pos*16.2+detail.gra*.21, 0.), vec4(.5), .87*smoothstep(.007,.035,ds));
         float lod = log2(max(1.,max(footprint,inPlane*ds*157.)));
         vec2 warp = (detail.rb-.5)*.032+(wisps.ga-.5)*.018;
-        vec4 map = textureLod(uColumns,(pos.xz+warp)/${MAP_SIZE}+.5,lod);
+        vec4 map = textureLod(uColumns,(pos.xz+warp)*invMapSize+.5,lod);
       #endif
-      float y = pos.y/uHeight - (swirl.b-.5)*.044 - (detail.a-.5)*.023 - (wisps.r-.5)*.008;
+      float y = yMid - (wisps.r-.5)*.008;
+      float y2 = y * y;
       float mass = clamp(.51+1.94*(swirl.r-.5)+1.28*(detail.g-.5)+.87*(wisps.b-.5),0.,1.55);
-      vec3 h = exp2(vec3(-648.,-3471.,-6176.) * y*y);
-      h.x = mix(h.x,exp2(-201.*y*y),.39*exp(-r*3.8));
-      float density = .27 + 1.41 * mass;
-      float tau = ds * h.z * map.a * 137. * density * uDust * cover / uHeight;
-      float young = (.72*map.g + .011*map.r) * h.y * (.23 + 1.42*detail.b) * (.43+mass);
-      float knot = map.b * h.y * sqrt(uActivity) * (1.21 + 4.2*wisps.g) * (.23 + mass);
+      vec3 h = exp2(vec3(-648.,-3471.,-6176.) * y2);
+      h.x = mix(h.x,exp2(-201.*y2),.39*exp(-r*3.8));
       float old = map.r * h.x * (.87+mass*.29);
-      float wave = sin(6.3*swirl.g + 1.65*detail.g + uClock*.44);
-      vec3 emission = uOld * (.102*old) + uYoung * young * (1.+.15*wave)
-                    + uHii * knot * (.89+.21*wave);
-      emission *= 26.3 * ds * cover / uHeight;
-      float halfTrans = exp(-tau*.5);
-      light += emission * (trans * halfTrans);
-      nearTau += tau * clamp(.5 + (tBulge-t)/ds,0.,1.);
-      if (uKind == 3) farTau += tau * clamp(.5 + (tOther-t)/ds,0.,1.);
-      trans *= halfTrans * halfTrans;
+      vec3 emission = uOld * (.102*old);
+      float tau = 0.;
+      if (h.y > 1.e-5) {
+        float young = (.72*map.g + .011*map.r) * h.y * (.23 + 1.42*detail.b) * (.43+mass);
+        float knot = map.b * h.y * actSqrt * (1.21 + 4.2*wisps.g) * (.23 + mass);
+        float wave = sin(6.3*swirl.g + 1.65*detail.g + uClock*.44);
+        emission += uYoung * young * (1.+.15*wave) + uHii * knot * (.89+.21*wave);
+        if (h.z > 1.e-6 && map.a > 1.e-4) {
+          tau = ds * h.z * map.a * (.27 + 1.41 * mass) * tauScale * cover;
+        }
+      }
+      emission *= emScale * ds * cover;
+      if (tau > 1.e-6) {
+        float halfTrans = exp(-tau*.5);
+        light += emission * (trans * halfTrans);
+        nearTau += tau * clamp(.5 + (tBulge-t)/ds,0.,1.);
+        if (uKind == 3) farTau += tau * clamp(.5 + (tOther-t)/ds,0.,1.);
+        trans *= halfTrans * halfTrans;
+      } else {
+        light += emission * trans;
+      }
     }
   }
   vec3 focus = nucleus(uEye, rd, tBulge);

@@ -82,12 +82,12 @@ export class ExploreInput {
     this.boostBtn.type = 'button';
     this.boostBtn.textContent = '加速';
 
-    this.bindTouchPad(this.boostBtn, (on, pid) => {
+    this.bindTouchPad(this.boostBtn, () => this.boostPointer, (on, pid) => {
       this.touchBoost = on;
       this.boostPointer = on ? pid : -1;
       this.boostBtn.classList.toggle('is-down', on);
     });
-    this.bindTouchPad(this.brakeBtn, (on, pid) => {
+    this.bindTouchPad(this.brakeBtn, () => this.brakePointer, (on, pid) => {
       this.touchBrake = on;
       this.brakePointer = on ? pid : -1;
       this.brakeBtn.classList.toggle('is-down', on);
@@ -198,6 +198,15 @@ export class ExploreInput {
 
   readonly reset = (): void => {
     this.keys.clear();
+    if (this.stickId >= 0 && this.touchLayer.hasPointerCapture(this.stickId)) {
+      this.touchLayer.releasePointerCapture(this.stickId);
+    }
+    if (this.boostPointer >= 0 && this.boostBtn.hasPointerCapture(this.boostPointer)) {
+      this.boostBtn.releasePointerCapture(this.boostPointer);
+    }
+    if (this.brakePointer >= 0 && this.brakeBtn.hasPointerCapture(this.brakePointer)) {
+      this.brakeBtn.releasePointerCapture(this.brakePointer);
+    }
     this.stickId = -1;
     this.stickX = 0;
     this.stickY = 0;
@@ -216,18 +225,19 @@ export class ExploreInput {
     this.out.lookPitch = 0;
   };
 
-  private bindTouchPad(btn: HTMLButtonElement, set: (down: boolean, pointerId: number) => void): void {
-    let activeId = -1;
+  private bindTouchPad(
+    btn: HTMLButtonElement,
+    getActiveId: () => number,
+    set: (down: boolean, pointerId: number) => void,
+  ): void {
     btn.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
       e.stopPropagation();
-      activeId = e.pointerId;
-      btn.setPointerCapture(e.pointerId);
+      try { btn.setPointerCapture(e.pointerId); } catch { /* synthetic or cancelled pointer */ }
       set(true, e.pointerId);
     });
     const up = (e: PointerEvent) => {
-      if (e.pointerId !== activeId) return;
-      activeId = -1;
+      if (e.pointerId !== getActiveId()) return;
       if (btn.hasPointerCapture(e.pointerId)) btn.releasePointerCapture(e.pointerId);
       set(false, -1);
     };
@@ -314,7 +324,7 @@ export class ExploreInput {
     this.stickBase.style.top = `${Math.min(e.clientY, window.innerHeight - 62)}px`;
     this.stickBase.classList.add('active');
     this.stickKnob.style.transform = 'translate(0px, 0px)';
-    this.touchLayer.setPointerCapture(e.pointerId);
+    try { this.touchLayer.setPointerCapture(e.pointerId); } catch { /* synthetic or cancelled pointer */ }
   };
 
   private readonly onTouchMove = (e: PointerEvent): void => {

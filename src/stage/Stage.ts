@@ -73,6 +73,11 @@ export class Stage {
   private contextLost = false;
   private disposed = false;
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
+  private warmTarget: THREE.WebGLRenderTarget | null = null;
+  private warmQueue: Promise<void> = Promise.resolve();
+  private readonly warmCamera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 3000);
+  private readonly warmKeyLight = new THREE.DirectionalLight(0xfff3e6, 2.6);
+  private readonly warmFillLight = new THREE.HemisphereLight(0x8fa6ff, 0x120e18, 0.35);
   private glassVisible = false;
   private readonly atmospheres: AtmosphereSource[] = [];
   private resizeObserver: ResizeObserver | null = null;
@@ -165,6 +170,8 @@ export class Stage {
     this.scene.environment = null;
     this.environmentTarget?.dispose();
     this.environmentTarget = null;
+    this.warmTarget?.dispose();
+    this.warmTarget = null;
     this.post.releaseForContextLoss();
     this.space.releaseForContextLoss(this.scene);
   };
@@ -250,13 +257,16 @@ export class Stage {
    * synchronous compile. Each object goes back to its parent (or stays detached) and keeps its
    * visibility; bodies are kept out of the atmosphere list meanwhile.
    */
-  async precompile(objects: readonly THREE.Object3D[], bodies: readonly BodyView[] = [], upload = false): Promise<void> {
+  async precompile(objects: readonly THREE.Object3D[], bodies: readonly BodyView[] = [], upload = false, pace = false): Promise<void> {
     if (this.contextLost || this.disposed) return;
     const scratch = new THREE.Scene();
     const restore = objects.map((o) => ({ o, parent: o.parent, visible: o.visible }));
     const before = this.quality.level;
-    const listed = bodies.filter((b) => this.bodies.delete(b));
-    for (const b of listed) this.compilingBodies.add(b);
+    const listed = new Set<BodyView>();
+    for (const b of bodies) {
+      if (this.bodies.delete(b)) listed.add(b);
+      this.compilingBodies.add(b);
+    }
     for (const o of objects) {
       scratch.add(o);
       o.visible = true;
@@ -278,19 +288,10 @@ export class Stage {
       await done;
       for (const b of bodies) b.markCompiled?.();
       if (upload && !this.contextLost && !this.disposed) {
-        // Compile alone leaves vertex/index uploads until the first visible draw. Warm those
-        // buffers too for the pod tiers that can appear immediately on user input.
-        scratch.environment = this.scene.environment;
-        scratch.environmentIntensity = this.scene.environmentIntensity;
-        scratch.environmentRotation.copy(this.scene.environmentRotation);
-        scratch.add(this.keyLight.clone(), this.fillLight.clone());
-        const target = r.getRenderTarget();
-        try {
-          r.setRenderTarget(this.post.sceneTarget);
-          r.render(scratch, this.camera);
-        } finally {
-          r.setRenderTarget(target);
-        }
+        // Compile alone leaves Three's onFirstUse() shader diagnostics/uniform lookups and
+        // geometry/texture uploads until the first visible draw. Warm them offscreen in a 1x1
+        // half-float target (matching sceneTarget's program cache key) without full-res fill cost.
+        await this.warmUpload(scratch, bodies, pace);
       }
     } finally {
       for (const { o, parent, visible } of restore) {
@@ -300,12 +301,109 @@ export class Stage {
         if (parent && !this.disposed) parent.add(o);
         else o.removeFromParent();
       }
-      for (const b of listed) {
-        if (!this.compilingBodies.delete(b) || this.disposed || !b.root.parent) continue;
+      for (const b of bodies) {
+        this.compilingBodies.delete(b);
+        if (!listed.has(b) || this.disposed || !b.root.parent) continue;
         this.bodies.add(b);
         // A setting may have settled while this body was outside the live scene.
         if (this.quality.level !== before && !this.museumBodies.has(b)) b.setQuality(this.quality.level);
       }
+    }
+  }
+
+  /** Trigger onFirstUse() + GPU buffer/texture uploads into a 1x1 HDR target, time-sliced when live. */
+  private warmUpload(scratch: THREE.Scene, bodies: readonly BodyView[], pace: boolean): Promise<void> {
+    // Serialize uploads so concurrent museum loads never steal warmKeyLight/warmFillLight
+    // from another scratch scene or stack above the per-frame slice budget.
+    const run = this.warmQueue.then(() => this.runWarmUpload(scratch, bodies, pace));
+    this.warmQueue = run.catch(() => {});
+    return run;
+  }
+
+  private async runWarmUpload(scratch: THREE.Scene, bodies: readonly BodyView[], pace: boolean): Promise<void> {
+    if (this.disposed || this.contextLost) return;
+    const r = this.renderer;
+    this.warmTarget ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false });
+    this.warmCamera.position.set(0, 0, 5);
+    this.warmCamera.lookAt(0, 0, 0);
+    this.warmCamera.layers.set(0);
+    this.warmCamera.updateMatrixWorld();
+    scratch.environment = this.scene.environment;
+    scratch.environmentIntensity = this.scene.environmentIntensity;
+    scratch.environmentRotation.copy(this.scene.environmentRotation);
+    this.warmKeyLight.position.copy(this.keyLight.position);
+    scratch.add(this.warmKeyLight, this.warmFillLight);
+
+    const drawables: Array<{ obj: THREE.Object3D; culled: boolean }> = [];
+    const walk = (node: THREE.Object3D): void => {
+      if (!node.visible) return;
+      if ((node instanceof THREE.Mesh || node instanceof THREE.Points || node instanceof THREE.Line) && node.layers.isEnabled(0)) {
+        drawables.push({ obj: node, culled: node.frustumCulled });
+      }
+      for (const child of node.children) walk(child);
+    };
+    for (const child of scratch.children) {
+      if (child !== this.warmKeyLight && child !== this.warmFillLight) walk(child);
+    }
+    if (!drawables.length) {
+      scratch.remove(this.warmKeyLight, this.warmFillLight);
+      return;
+    }
+
+    const slice = pace && !this.manualFrames && typeof requestAnimationFrame === 'function';
+    const nextFrame = () => new Promise<void>((resolve) => {
+      if (document.hidden) {
+        window.setTimeout(resolve, 0);
+        return;
+      }
+      const cap = window.setTimeout(resolve, 34);
+      requestAnimationFrame(() => {
+        window.clearTimeout(cap);
+        resolve();
+      });
+    });
+
+    try {
+      if (!slice) {
+        for (const d of drawables) d.obj.frustumCulled = false;
+        const target = r.getRenderTarget();
+        try {
+          r.setRenderTarget(this.warmTarget);
+          r.render(scratch, this.warmCamera);
+        } finally {
+          r.setRenderTarget(target);
+        }
+        return;
+      }
+      for (const d of drawables) {
+        d.obj.visible = false;
+        d.obj.frustumCulled = false;
+      }
+      let sliceStart = performance.now();
+      for (let i = 0; i < drawables.length; i++) {
+        if (this.disposed || this.contextLost) break;
+        if (bodies.length && bodies.every((b) => this.pendingDisposals.includes(b))) break;
+        const d = drawables[i];
+        d.obj.visible = true;
+        const target = r.getRenderTarget();
+        try {
+          r.setRenderTarget(this.warmTarget);
+          r.render(scratch, this.warmCamera);
+        } finally {
+          r.setRenderTarget(target);
+          d.obj.visible = false;
+        }
+        if (i + 1 < drawables.length && performance.now() - sliceStart >= 2.0) {
+          await nextFrame();
+          sliceStart = performance.now();
+        }
+      }
+    } finally {
+      for (const d of drawables) {
+        d.obj.visible = true;
+        d.obj.frustumCulled = d.culled;
+      }
+      scratch.remove(this.warmKeyLight, this.warmFillLight);
     }
   }
 
@@ -585,6 +683,8 @@ export class Stage {
     this.scene.environment = null;
     this.environmentTarget?.dispose();
     this.environmentTarget = null;
+    this.warmTarget?.dispose();
+    this.warmTarget = null;
     this.settleShaderLinks(true);
     for (const p of this.pendingProbeDisposals) p.dispose();
     this.pendingProbeDisposals.length = 0;

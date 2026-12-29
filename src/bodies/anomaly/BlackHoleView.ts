@@ -322,6 +322,7 @@ vec4 compSeg(vec3 a, vec3 seg, float segLen, out float sHit) {
   vec3 dq = a + seg * s - uComp.xyz;
   float d2 = dot(dq, dq);
   float rr = uComp.w * uComp.w;
+  if (d2 > rr * 140.0) return vec4(0.0);
   // A soft corona around the star (it follows the bent rays, so it is lensed too).
   vec3 c = uCompColor * (rr / (d2 + rr * 0.5)) * exp(-d2 / (rr * 9.0)) * min(segLen, 6.0 * uComp.w) / uComp.w * 0.153;
   if (d2 < rr) {
@@ -392,24 +393,32 @@ void main() {
     coronaCol = mix(coronaCol,vec3(0.22,0.31,0.91),0.81*uQuasar);
     float taperA = uRm * 0.5;
     float taperB = uRm * 0.98;
+    float rs25 = 2.5 * rsSafe;
+    float rs70 = 7.0 * rsSafe;
+    float discIn85Sq = (uDiscIn * 0.85) * (uDiscIn * 0.85);
+    float coronaMaxSq = coronaMax * coronaMax;
     // The second kick is at exactly the next step's starting position.
     // Reuse its acceleration instead of evaluating the same force twice.
     float r2 = max(dot(p,p),1e-12);
-    float r = sqrt(r2);
-    float force = -kAcc*(1. - smoothstep(taperA,taperB,r))/(r2*r2*r);
+    float invR = inversesqrt(r2);
+    float r = r2 * invR;
+    float invR2 = invR * invR;
+    float force = -kAcc * (r > taperA ? 1. - smoothstep(taperA, taperB, r) : 1.) * (invR2 * invR2 * invR);
     vec2 coronaSpin = vec2(cos(uTime*0.14),sin(uTime*0.14));
     for (int i = 0; i < STEPS; i++) {
       if (uRs > 1e-4 && r < uRs * 1.02) { captured = true; break; }
       if (r > uRm && dot(p, v) > 0.0) break;
-      float dt = r * mix(0.06, 0.18, smoothstep(2.5 * rsSafe, 7.0 * rsSafe, r)) * STEP_SCALE;
+      float dt = r * mix(0.06, 0.18, smoothstep(rs25, rs70, r)) * STEP_SCALE;
       if (i == 0) dt *= 0.25 + jitter;
       vec3 pPrev = p;
       // Leapfrog (kick-drift-kick); the pull fades out towards the march sphere.
       v += force*p*(0.5*dt);
       p += v * dt;
       r2 = max(dot(p,p),1e-12);
-      r = sqrt(r2);
-      force = -kAcc*(1. - smoothstep(taperA,taperB,r))/(r2*r2*r);
+      invR = inversesqrt(r2);
+      r = r2 * invR;
+      invR2 = invR * invR;
+      force = -kAcc * (r > taperA ? 1. - smoothstep(taperA, taperB, r) : 1.) * (invR2 * invR2 * invR);
       v += force*p*(0.5*dt);
       vec3 seg = p - pPrev;
       float segLen = length(seg);
@@ -433,23 +442,25 @@ void main() {
       // Corona: a puffy glow above and below the disc, integrated analytically along the segment.
       if (uIgnite > 0.001 && T > 0.015) {
         vec3 mid = (p + pPrev) * 0.5;
-        float rm = length(mid.xz);
-        float h = coronaH * rm + 0.015;
-        if (rm > uDiscIn*.85 && rm < coronaMax &&
-            (pPrev.y * p.y < 0.0 || min(abs(pPrev.y), abs(p.y)) < 3.5 * h)) {
-          float xm = rm / uDiscIn;
-          float rad = smoothstep(0.85, 1.2, xm) / (xm*xm) * (1.0 - smoothstep(uDiscOut * 0.45, uDiscOut * 1.05, rm));
-          rad *= 1.0 - smoothstep(front - 0.3, front, xm);
-          float gs = gaussSeg(pPrev.y, p.y, h) * segLen;
-          float shimmer = 0.71;
+        float rm2 = dot(mid.xz, mid.xz);
+        if (rm2 > discIn85Sq && rm2 < coronaMaxSq) {
+          float rm = sqrt(rm2);
+          float h = coronaH * rm + 0.015;
+          if (pPrev.y * p.y < 0.0 || min(abs(pPrev.y), abs(p.y)) < 3.5 * h) {
+            float xm = rm / uDiscIn;
+            float rad = smoothstep(0.85, 1.2, xm) / (xm*xm) * (1.0 - smoothstep(uDiscOut * 0.45, uDiscOut * 1.05, rm));
+            rad *= 1.0 - smoothstep(front - 0.3, front, xm);
+            float gs = gaussSeg(pPrev.y, p.y, h) * segLen;
+            float shimmer = 0.71;
 #if DETAIL
-          if (rad > 0.015) {
-            vec2 axis = mat2(coronaSpin,vec2(-coronaSpin.y,coronaSpin.x))*mid.xz;
-            vec4 gas = tnoise4(vec3(axis*0.39,mid.y*1.82 + 0.17*xm) + uNoiseOff);
-            shimmer *= 0.29 + 1.25*gas.b + 0.43*gas.x;
-          }
+            if (rad > 0.015) {
+              vec2 axis = mat2(coronaSpin,vec2(-coronaSpin.y,coronaSpin.x))*mid.xz;
+              vec4 gas = tnoise4(vec3(axis*0.39,mid.y*1.82 + 0.17*xm) + uNoiseOff);
+              shimmer *= 0.29 + 1.25*gas.b + 0.43*gas.x;
+            }
 #endif
-          col += T*coronaCol * rad * gs * uBright * (0.16 + 0.73*uThick) * shimmer;
+            col += T*coronaCol * rad * gs * uBright * (0.16 + 0.73*uThick) * shimmer;
+          }
         }
       }
 

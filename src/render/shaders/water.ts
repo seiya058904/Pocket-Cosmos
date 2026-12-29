@@ -29,8 +29,8 @@ vec3 seaNormal(vec3 dir, float footprint, float amplitude, out float crest, out 
   vec3 drift = vec3(-0.037, 0.008, 0.011) * uTime;
   vec3 chop = waveBand(p, drift * 0.64, 23.);
   vec3 rough = waveBand(p.zxy, drift.yzx, 57.).yzx;
-  vec3 fine = waveBand(p * vec3(1.16, 0.72, 1.38), drift * 1.65, 131.);
   float a = 1.0 - smoothstep(0.0016, 0.005, footprint);
+  vec3 fine = a > 0.0 ? waveBand(p * vec3(1.16, 0.72, 1.38), drift * 1.65, 131.) : vec3(0.0);
   resolve = 1.0 - smoothstep(0.00034, 0.0017, footprint);
   vec3 spectrum = 0.036 * g + 0.31 * chop + 0.34 * rough + 0.38 * fine * a;
   float wavelet = 0.;
@@ -117,7 +117,7 @@ vec3 caldera(vec3 dir, vec3 up, vec3 P, vec3 V, float depth, float footprint, ve
     vec3 r = textureLod(uWeatherNoise, uv * vec3(27., 33., 17.) + 0.16 * c + t * 3., 0.).rgb;
     sand = (r.r + r.g - 1.) * near;
     float fine = 1. - smoothstep(0.0003, 0.0012, footprint);
-    sand += (textureLod(uCells, uv * 31. + c * 0.29, 0.).r - 0.42) * fine;
+    if (fine > 0.) sand += (textureLod(uCells, uv * 31. + c * 0.29, 0.).r - 0.42) * fine;
   }
   float coast = 1. - smoothstep(0., 0.085, depth);
   float vents = smoothstep(-0.14, 0.29, a.x - a.y * 0.49 + b.r * 0.36);

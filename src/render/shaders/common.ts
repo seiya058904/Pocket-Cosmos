@@ -1,3 +1,4 @@
+import { OPTICAL_DEPTH_GLSL } from '../opticalDepth';
 import { WEATHER_GLSL } from './weather';
 
 /**
@@ -82,9 +83,21 @@ vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {
   return vec2(-b - h, -b + h);
 }
 
+${OPTICAL_DEPTH_GLSL}
+
 // Sunlight colour filter after travelling through the atmosphere to point p.
 vec3 sunTransmittance(vec3 p) {
   if (uAtmoOn < 0.5) return vec3(1.0);
+  vec3 rel = p - uPlanetCenter;
+  float r = length(rel);
+  float thickness = uAtmoOuter - uAtmoInner;
+  if (thickness <= 1e-5) return vec3(1.0);
+  if (r < uAtmoOuter) {
+    float layer = shellLayer(thickness / max(uAtmoInner, 1e-4));
+    float mu = dot(rel, uSunDir) / max(r, 1e-6);
+    vec2 path = solarDepth(max(r, uAtmoInner), uAtmoInner, thickness, layer, mu);
+    return exp2(-1.44269504 * (uBetaR * path.x + uBetaM * 1.1 * path.y));
+  }
   vec2 t = raySphere(p, uSunDir, uPlanetCenter, uAtmoOuter);
   float t0 = max(t.x, 0.0);
   float t1 = t.y;
@@ -93,8 +106,8 @@ vec3 sunTransmittance(vec3 p) {
   float odR = 0.0;
   float odM = 0.0;
   for (int i = 0; i < SUN_STEPS; i++) {
-    vec3 s = p + uSunDir * (t0 + stepLen * (float(i) + 0.5));
-    float h = max(length(s - uPlanetCenter) - uAtmoInner, 0.0);
+    vec3 s = rel + uSunDir * (t0 + stepLen * (float(i) + 0.5));
+    float h = max(length(s) - uAtmoInner, 0.0);
     odR += exp(-h / uScaleR);
     odM += exp(-h / uScaleM);
   }

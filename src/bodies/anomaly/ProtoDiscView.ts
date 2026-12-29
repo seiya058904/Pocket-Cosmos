@@ -117,66 +117,72 @@ void main() {
     if (t >= t1) break;
     vec3 p = ro + rd * t;
     float r = length(p.xz);
-    float thick = 0.022 + flareScale * pow(max(r, 0.05), 1.32);
+    float rMin = uDiscIn * 0.72;
+    float rMax = min(uDiscOut * 1.08, contLim);
     float ay = abs(p.y);
+    if (r > rMin && r < rMax) {
+      float thick = 0.022 + flareScale * pow(max(r, 0.05), 1.32);
+      if (ay < thick * 3.1) {
+        float vert = exp(-(ay * ay) / (thick * thick));
+        float innerEdge = smoothstep(uDiscIn * 0.78, uDiscIn * 1.12, r);
+        float outerEdge = 1.0 - smoothstep(uDiscOut * 0.74, min(uDiscOut * 1.04, contLim), r);
+        float ang = atan(p.z, p.x);
+        float lr = log(max(r / uDiscIn, 0.6));
+        // Differential Keplerian shear (explicit textureLod avoids D3D11 X3595 gradient-in-loop warning).
+        float spinA = ang - uTime * 0.14 - 1.9 * lr;
+        vec3 q = vec3(cos(spinA) * r * 0.9, p.y * 3.2, sin(spinA) * r * 0.9) + uNoiseOff;
+        vec4 nz = textureLod(uNoise, q * 1.45, 0.0);
+        float plume = smoothstep(.2, .75, nz.z + (nz.w - .5) * .44);
+        float fineRings = (0.68 + 0.32 * sin(r * 24.0 + (nz.x - 0.5) * 2.6))
+          * (0.27 + 1.37 * plume);
+        float spiral = 1.0;
+        if (uSpiralArms > 0.5) {
+          float sp = 0.5 + 0.5 * cos(uSpiralArms * (ang - uTime * 0.14) + 7.2 * lr + (nz.y - 0.5) * 1.8);
+          spiral = 0.18 + 1.74 * sp * sp;
+        }
 
-    if (ay < thick * 3.1 && r > uDiscIn * 0.72 && r < min(uDiscOut * 1.08, contLim)) {
-      float vert = exp(-(ay * ay) / (thick * thick));
-      float innerEdge = smoothstep(uDiscIn * 0.78, uDiscIn * 1.12, r);
-      float outerEdge = 1.0 - smoothstep(uDiscOut * 0.74, min(uDiscOut * 1.04, contLim), r);
-      float ang = atan(p.z, p.x);
-      float lr = log(max(r / uDiscIn, 0.6));
-      // Differential Keplerian shear (explicit textureLod avoids D3D11 X3595 gradient-in-loop warning).
-      float spinA = ang - uTime * 0.14 - 1.9 * lr;
-      vec3 q = vec3(cos(spinA) * r * 0.9, p.y * 3.2, sin(spinA) * r * 0.9) + uNoiseOff;
-      vec4 nz = textureLod(uNoise, q * 1.45, 0.0);
-      float plume = smoothstep(.2, .75, nz.z + (nz.w - .5) * .44);
-      float fineRings = (0.68 + 0.32 * sin(r * 24.0 + (nz.x - 0.5) * 2.6))
-        * (0.27 + 1.37 * plume);
-      float spiral = 1.0;
-      if (uSpiralArms > 0.5) {
-        float sp = 0.5 + 0.5 * cos(uSpiralArms * (ang - uTime * 0.14) + 7.2 * lr + (nz.y - 0.5) * 1.8);
-        spiral = 0.18 + 1.74 * sp * sp;
-      }
+        // Carved planetary clearing gaps + bright dusty pressure-bump rims + trailing wake arcs.
+        float gapMul = 1.0;
+        float rimBoost = 0.0;
+        if (uGapsOn > 0.001) {
+          for (int k = 0; k < ${MAX_GAPS}; k++) {
+            if (k >= uGapCount) break;
+            float dr = abs(r - uGaps[k].x);
+            float gw = uGaps[k].y;
+            if (dr > gw * 3.4) continue;
+            float clear = 1.0 - smoothstep(gw * 0.35, gw * 1.12, dr);
+            gapMul *= 1.0 - clear * 0.92 * uGapsOn;
+            float edgeDist = (dr - gw * 1.25) / (gw * 0.55);
+            float edgeBump = exp(-edgeDist * edgeDist);
+            rimBoost += edgeBump * 0.85 * uGapsOn;
+            // Faint hot gas wake trailing behind each accreting protoplanet.
+            float pAng = uGaps[k].z + uTime * uGaps[k].w;
+            float dPhi = mod(pAng - ang + 6.2831853, 6.2831853);
+            float wake = exp(-dPhi * 1.9) * exp(-(dr * dr) / (gw * gw * 0.5)) * smoothstep(0.0, 0.15, dPhi);
+            rimBoost += wake * 1.35 * uGapsOn;
+          }
+        }
 
-      // Carved planetary clearing gaps + bright dusty pressure-bump rims + trailing wake arcs.
-      float gapMul = 1.0;
-      float rimBoost = 0.0;
-      for (int k = 0; k < ${MAX_GAPS}; k++) {
-        if (k >= uGapCount) break;
-        float dr = abs(r - uGaps[k].x);
-        float gw = uGaps[k].y;
-        float clear = 1.0 - smoothstep(gw * 0.35, gw * 1.12, dr);
-        gapMul *= 1.0 - clear * 0.92 * uGapsOn;
-        float edgeDist = (dr - gw * 1.25) / (gw * 0.55);
-        float edgeBump = exp(-edgeDist * edgeDist);
-        rimBoost += edgeBump * 0.85 * uGapsOn;
-        // Faint hot gas wake trailing behind each accreting protoplanet.
-        float pAng = uGaps[k].z + uTime * uGaps[k].w;
-        float dPhi = mod(pAng - ang + 6.2831853, 6.2831853);
-        float wake = exp(-dPhi * 1.9) * exp(-(dr * dr) / (gw * gw * 0.5)) * smoothstep(0.0, 0.15, dPhi);
-        rimBoost += wake * 1.35 * uGapsOn;
-      }
-
-      float rho = 0.76 * vert * innerEdge * outerEdge * (0.45 + 0.75 * nz.x) * fineRings * spiral * (gapMul + rimBoost * 0.28);
-      if (rho > 0.002) {
-        // Flared radiative transfer: top/bottom disc skin catches intense protostellar light; dense midplane is dark.
-        float skin = smoothstep(0.18, 1.35, ay / max(thick, 0.01));
-        float radialHeat = pow(max(r / uDiscIn, 1.0), -1.25);
-        float temp = clamp(radialHeat * 1.18 + rimBoost * 0.28 + skin * 0.22, 0.0, 1.0);
-        vec3 dustCol = mix(uDustB, uDustA, smoothstep(0.05, 0.68, temp));
-        dustCol = mix(dustCol, mix(uStarCol, vec3(1.0, 0.96, 0.88), 0.4), smoothstep(0.68, 1.0, temp) * 0.62);
-        // Dark midplane absorption core vs glowing flared surface skin.
-        dustCol = mix(dustCol, uJetCol, .41 * skin * (1.-radialHeat) * (1.-plume));
-        float litSkin = mix(0.14, 1.53, skin) * (0.60 + 1.02 * radialHeat) + rimBoost * 0.81;
-        vec3 em = dustCol * rho * litSkin * uBright * (0.35 + 1.35 * uIgnite);
-        float midExt = mix(5.8, 1.6, skin);
-        float sig = rho * midExt * 2.1;
-        float a = exp(-sig * dt);
-        col += T * em * (sig > 1e-4 ? (1.0 - a) / sig : dt);
-        opticalDepth += sig * clamp(depths - (t - .5 * dt), 0., dt);
-        midDepth += sig * clamp(mid - (t - .5 * dt), 0., dt);
-        T *= a;
+        float rho = 0.76 * vert * innerEdge * outerEdge * (0.45 + 0.75 * nz.x) * fineRings * spiral * (gapMul + rimBoost * 0.28);
+        if (rho > 0.002) {
+          // Flared radiative transfer: top/bottom disc skin catches intense protostellar light; dense midplane is dark.
+          float skin = smoothstep(0.18, 1.35, ay / max(thick, 0.01));
+          float radialHeat = pow(max(r / uDiscIn, 1.0), -1.25);
+          float temp = clamp(radialHeat * 1.18 + rimBoost * 0.28 + skin * 0.22, 0.0, 1.0);
+          vec3 dustCol = mix(uDustB, uDustA, smoothstep(0.05, 0.68, temp));
+          dustCol = mix(dustCol, mix(uStarCol, vec3(1.0, 0.96, 0.88), 0.4), smoothstep(0.68, 1.0, temp) * 0.62);
+          // Dark midplane absorption core vs glowing flared surface skin.
+          dustCol = mix(dustCol, uJetCol, .41 * skin * (1.-radialHeat) * (1.-plume));
+          float litSkin = mix(0.14, 1.53, skin) * (0.60 + 1.02 * radialHeat) + rimBoost * 0.81;
+          vec3 em = dustCol * rho * litSkin * uBright * (0.35 + 1.35 * uIgnite);
+          float midExt = mix(5.8, 1.6, skin);
+          float sig = rho * midExt * 2.1;
+          float a = exp(-sig * dt);
+          col += T * em * (sig > 1e-4 ? (1.0 - a) / sig : dt);
+          opticalDepth += sig * clamp(depths - (t - .5 * dt), 0., dt);
+          midDepth += sig * clamp(mid - (t - .5 * dt), 0., dt);
+          T *= a;
+        }
       }
     }
 
@@ -198,15 +204,16 @@ void main() {
     float turn = a - 0.14 * uTime;
     vec3 uv = vec3(cos(turn), sin(turn), radius * 2.65) + uNoiseOff;
     vec4 cloud = tnoise4(uv * vec3(0.32, 0.32, 1.0));
-    float grain = tnoise(uv * vec3(1.54, 1.54, 2.68));
+    float silk = 1.0 - smoothstep(0.003, 0.014, px);
+    float fineW = 1.0 - smoothstep(0.004, 0.014, px);
+    float grain = fineW > 0.0 ? tnoise(uv * vec3(1.54, 1.54, 2.68)) : 0.5;
     float arm = uSpiralArms > 0.5 ? cos(uSpiralArms * turn + 7.2 * lr + (cloud.r - 0.5)) : 0.0;
     vec4 wave = tnoise4(vec3(cos(turn + lr * 3.), sin(turn + lr * 3.), 2. * radius) + uNoiseOff);
-    vec4 floc = tnoise4(uv * vec3(2.7, 2.7, 2.14) + .36 * wave.rgb);
+    vec4 floc = silk > 0.0 ? tnoise4(uv * vec3(2.7, 2.7, 2.14) + .36 * wave.rgb) : vec4(0.5);
     float lanes = 0.5 + 0.5 * cos(radius * 64.0 + 2.5 * cloud.r + arm + (wave.a - .5) * 2.56);
-    float fine = mix(0.5, grain, 1.0 - smoothstep(0.004, 0.014, px));
+    float fine = mix(0.5, grain, fineW);
     float dust = mix(0.5, 0.06 + lanes * 0.36 + cloud.b * fine, resolve);
     float thread = 0.5 + 0.5 * cos(200.0 * radius + 8.0 * sin(radius * 11.0 + 0.5 * arm) + 3.7 * cloud.g + 2.5 * arm + 1.2 * fine);
-    float silk = 1.0 - smoothstep(0.003, 0.014, px);
     dust *= 1.0 + silk * (thread * thread - 0.375) * (0.26 + 1.42 * cloud.a);
     // Clumpy accretion streams. Break narrow combs at embedded vortices.
     float drift = smoothstep(.22, .76, wave.y + .69 * (cloud.r - .5) + silk * .63 * (floc.b - .5));
@@ -269,25 +276,32 @@ void main() {
       float aa = .64 * px / rad;
       float discP = 1. - smoothstep(1. - aa, 1. + aa, d);
       float auraP = exp(-d * d / 7.) * .32;
-      vec3 normal = off / rad - rd * sqrt(max(0., 1. - d * d));
-      float sun = max(0., dot(-normalize(plPos[k]), normal));
-      vec3 q = normal * vec3(.28, .57, .28) + uNoiseOff + vec3(0., 0., .07 * uTime);
-      vec4 hot = tnoise4(q);
-      vec4 plume = tnoise4(q * 3.62 + .21 * hot.bga);
-      vec4 bank = tnoise4(q * 8.3 + .46 * plume.rgb);
-      float grain = tnoise(q * 26.3 + .25 * bank.agr);
-      float close = 1. - smoothstep(.02, .14, px / rad);
-      float detail = (plume.g - .5) * .37 + (bank.b - .5) * .19 + .12 * (grain - .5);
-      hot.r += detail * close;
-      float band = sin(24. * normal.y + 3.8 * hot.b);
-      float lava = 1. - smoothstep(.01, .17, abs(hot.r + .067 * band - .48));
-      vec3 surface = mix(vec3(.15, .023, .018), vec3(1.53, .43, .038), lava);
-      surface *= 1. + close * (2.5 * detail + .4 * (grain - .5));
-      surface += uStarCol * sun * (.31 + 1.12 * hot.a) * (1. + close * detail * 1.92)
-        + vec3(1., .38, .12) * pow(min(1., d), 9.);
+      vec3 surface = vec3(0.);
+      if (discP > 0.) {
+        vec3 normal = off / rad - rd * sqrt(max(0., 1. - d * d));
+        float sun = max(0., dot(-normalize(plPos[k]), normal));
+        vec3 q = normal * vec3(.28, .57, .28) + uNoiseOff + vec3(0., 0., .07 * uTime);
+        vec4 hot = tnoise4(q);
+        float close = 1. - smoothstep(.02, .14, px / rad);
+        float detail = 0.;
+        float grain = 0.5;
+        if (close > 0.) {
+          vec4 plume = tnoise4(q * 3.62 + .21 * hot.bga);
+          vec4 bank = tnoise4(q * 8.3 + .46 * plume.rgb);
+          grain = tnoise(q * 26.3 + .25 * bank.agr);
+          detail = (plume.g - .5) * .37 + (bank.b - .5) * .19 + .12 * (grain - .5);
+          hot.r += detail * close;
+        }
+        float band = sin(24. * normal.y + 3.8 * hot.b);
+        float lava = 1. - smoothstep(.01, .17, abs(hot.r + .067 * band - .48));
+        surface = mix(vec3(.15, .023, .018), vec3(1.53, .43, .038), lava);
+        surface *= 1. + close * (2.5 * detail + .4 * (grain - .5));
+        surface += uStarCol * sun * (.31 + 1.12 * hot.a) * (1. + close * detail * 1.92)
+          + vec3(1., .38, .12) * pow(min(1., d), 9.);
+        float farMix = smoothstep(.07, .36, px / rad);
+        surface = mix(surface, vec3(2.13, 1.46, .78), .72 * farMix);
+      }
       vec3 haze = vec3(1., .44, .085) * auraP;
-      float farMix = smoothstep(.07, .36, px / rad);
-      surface = mix(surface, vec3(2.13, 1.46, .78), .72 * farMix);
       float amount = uGapsOn * mix(trP, 1., .1) * smoothstep(.0, rad * .76, tPl[k]);
       col = col * (1. - discP * amount) + (max(vec3(0.), surface) * discP + haze) * amount * uBright;
     }
@@ -305,19 +319,21 @@ void main() {
     float jLim = min(uJetLen, contLim * 0.96);
     if (sc > 0.0 && ay > 0.06 && ay < jLim) {
       vec3 closest = ro + rd * sc;
-      float dist = length(closest.xz);
+      float dist2 = dot(closest.xz, closest.xz);
       float w = 0.014 + ay * 0.045;
-      float wCore = w * 0.36;
-      float spine = exp(-dist * dist / (wCore * wCore));
-      float sheath = exp(-dist * dist / (w * w)) * 0.45;
-      float along = smoothstep(0.06, 0.18, ay) * (1.0 - smoothstep(jLim * 0.45, jLim, ay)) / (1.0 + ay * 0.7);
-      vec4 knots = tnoise4(closest * vec3(5., .83, 5.) - vec3(0., sign(tc) * .11 * uTime, 0.));
-      float bow = (ay + dist * dist * 8. - .083 * uTime) * 21.;
-      float flow = (.4 + .43 * knots.r) * (.37 + 1.55 * pow(.5 + .5 * cos(bow), 3.));
-      sheath *= .22 + 1.9 * knots.g;
-      float trJ = sourceT.x;
-      vec3 jCol = mix(uJetCol, vec3(0.95, 0.98, 1.0), 0.55) * spine + uJetCol * sheath;
-      col += jCol * along * flow * uJetStr * 1.45 * uIgnite * mix(trJ, 1.0, 0.45);
+      if (dist2 < w * w * 20.0) {
+        float wCore = w * 0.36;
+        float spine = exp(-dist2 / (wCore * wCore));
+        float sheath = exp(-dist2 / (w * w)) * 0.45;
+        float along = smoothstep(0.06, 0.18, ay) * (1.0 - smoothstep(jLim * 0.45, jLim, ay)) / (1.0 + ay * 0.7);
+        vec4 knots = tnoise4(closest * vec3(5., .83, 5.) - vec3(0., sign(tc) * .11 * uTime, 0.));
+        float bow = (ay + dist2 * 8. - .083 * uTime) * 21.;
+        float flow = (.4 + .43 * knots.r) * (.37 + 1.55 * pow(.5 + .5 * cos(bow), 3.));
+        sheath *= .22 + 1.9 * knots.g;
+        float trJ = sourceT.x;
+        vec3 jCol = mix(uJetCol, vec3(0.95, 0.98, 1.0), 0.55) * spine + uJetCol * sheath;
+        col += jCol * along * flow * uJetStr * 1.45 * uIgnite * mix(trJ, 1.0, 0.45);
+      }
     }
   }
 

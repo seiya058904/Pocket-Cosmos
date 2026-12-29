@@ -70,9 +70,7 @@ varying vec3 vLocal;
 
 #if MORPHOLOGY
 // Density envelope on axes seeded once per specimen. The existing turbulent field breaks the edges.
-vec2 morphology(vec3 p, vec4 n) {
-  vec3 across = normalize(cross(uMorphAxis, vec3(0.0, 0.0, 1.0)));
-  vec3 depth = cross(across, uMorphAxis);
+vec2 morphology(vec3 p, vec4 n, vec3 across, vec3 depth) {
   vec3 s = vec3(dot(p, across), dot(p, uMorphAxis), dot(p, depth));
   float perturb = (n.x - 0.5) * 0.10;
 #if MORPHOLOGY == 1
@@ -120,14 +118,17 @@ vec2 morphology(vec3 p, vec4 n) {
 
 // Gas (x), dust (y), star-facing ionization rim (z), and directional self-shadow (w) at p.
 // Reuses the rim towards-star fetch for 3D volumetric chiaroscuro at zero extra texture cost.
-vec4 field(vec3 p, vec3 Ls) {
+vec4 field(vec3 p, vec3 Ls, vec2 swCS
+#if MORPHOLOGY
+  , vec3 morphAcross, vec3 morphDepth
+#endif
+) {
   vec3 pg = p * mix(0.66, 1.0, uGather);
   float r = length(pg);
   if (r > uR * 0.97) return vec4(0.0, 0.0, 0.0, 1.0);
   // A slow swirl: the warp field turns about the axis while the base field stays put.
-  float sw = uTime * 0.006 * uSwirl;
   vec3 q = pg * (0.22 * uFreq) * uAniso + uOff;
-  vec3 qr = vec3(q.x * cos(sw) - q.z * sin(sw), q.y, q.x * sin(sw) + q.z * cos(sw));
+  vec3 qr = vec3(q.x * swCS.x - q.z * swCS.y, q.y, q.x * swCS.y + q.z * swCS.x);
   vec4 w4 = tnoise4(qr * 0.58 + 0.37);
   // A ragged, sculpted cosmic boundary with open dark voids (never a fuzzy cotton ball).
   float edge = (1.0 - smoothstep(uR * 0.20, uR * 0.86, r + (w4.w - 0.46) * 0.88 * uR)) * (1.0 - smoothstep(uR * 0.74, uR * 0.97, r));
@@ -188,11 +189,12 @@ vec4 field(vec3 p, vec3 Ls) {
   }
 #endif
 #if MORPHOLOGY
-  vec2 shape = mix(vec2(1.0), morphology(pg, w4), smoothstep(0.15, 0.9, uGather));
+  vec2 shape = mix(vec2(1.0), morphology(pg, w4, morphAcross, morphDepth), smoothstep(0.15, 0.9, uGather));
   gas = gas * shape.x + max(0.0, shape.x - 0.92) * edge * 0.14 * (0.45 + 0.85 * ridge);
   dust *= shape.y * 1.15;
   rim *= shape.x * 1.1;
 #endif
+  if (gas + dust + rim < 0.0003) return vec4(0.0, 0.0, 0.0, shade);
   // Laminae drawn out by the stellar wind: strong extinction in the dark folds,
   // narrow emission from their illuminated edges and intermittent openings.
   vec3 drift = qw * 3.7 + (d4.bga - 0.5) * 0.27;
@@ -234,14 +236,32 @@ void main() {
     ts[j] = dot(uStars[j].xyz - ro, rd);
     Ts[j] = ts[j] < t0 ? 1.0 : -1.0;
   }
+  float sw = uTime * 0.006 * uSwirl;
+  vec2 swCS = vec2(cos(sw), sin(sw));
+#if MORPHOLOGY
+  vec3 morphAcross = normalize(cross(uMorphAxis, vec3(0.0, 0.0, 1.0)));
+  vec3 morphDepth = cross(morphAcross, uMorphAxis);
+#endif
+  vec3 freqAniso = (0.22 * uFreq) * uAniso;
   for (int i = 0; i < STEPS; i++) {
     if (t > h.y) break;
     vec3 p = ro + rd * t;
-    vec3 Ls = normalize(uS0 - p) * (0.22 * uFreq) * uAniso;
-    vec4 f = field(p, Ls);
+    vec3 Ls = normalize(uS0 - p) * freqAniso;
+#if MORPHOLOGY
+    vec4 f = field(p, Ls, swCS, morphAcross, morphDepth);
+#else
+    vec4 f = field(p, Ls, swCS);
+#endif
     float gas = f.x;
     float dust = f.y;
     float shade = f.w;
+    if (gas + dust + f.z <= 0.002) {
+      for (int j = 0; j < NSTARS; j++) {
+        if (Ts[j] < 0.0 && ts[j] < t + dt * 0.5) Ts[j] = T;
+      }
+      t += dt;
+      continue;
+    }
     vec3 em = vec3(0.0);
     if (gas + dust > 0.002) {
       float F = 0.0;

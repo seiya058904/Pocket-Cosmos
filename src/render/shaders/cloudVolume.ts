@@ -15,12 +15,13 @@ float chargeLight(vec3 p, float storm) {
   return storm * pulse * smoothstep(0.56, 0.83, field.g - field.r * 0.17);
 }
 
-vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot) {
+vec4 volumeCloud(vec3 view, vec3 up, vec3 worldP, float daylight, float sunDot) {
   mat3 rot = mat3(uCloudInvMatrix);
   vec3 eye = rot * (toPlanetUnits(cameraPosition) - uPlanetCenter);
   vec3 ray = -(rot * view);
   vec3 light = rot * uSunDir;
   const float shell = 0.035;
+  const float invShell = 1. / shell;
   float inner = uRadius - shell * 0.5;
   vec2 outerT = raySphere(eye, ray, vec3(0.), uRadius + shell * 0.5);
   if (outerT.y < 0.) return vec4(0.);
@@ -43,7 +44,12 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
   float bias = mix(0.095, 0.63, smoothstep(0.026, 0.142, span));
   vec3 samplePos = eye + ray * (start + ds * (0.5 + bias * (noise - 0.5)));
   float transmission = 1.;
-  vec3 L = vec3(0.);
+  // Accumulate loop-invariant lighting weights as 4 scalars instead of live vec3 colours,
+  // reducing register pressure and deferring sunTransmittance/shadow calls until after clear-sky exit.
+  float sunScalAcc = 0.;
+  float sunEdgeAcc = 0.;
+  float ambAcc = 0.;
+  float chargeAcc = 0.;
   // Rigid advection avoids accumulating shear across the poles over
   // time. Only the cloud top leans, relative to its shadow footprint.
   float angle = 0.23 * uCloudTime;
@@ -52,12 +58,12 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
   float facing = max(dot(ray, light), 0.);
   float horizon = 1. - smoothstep(-0.11, 0.28, sunDot);
   float forward = pow(facing, 8.) * 0.5 + pow(facing, 44.) * 0.82;
-  vec3 sunlight = sunLight * 0.62 * mix(vec3(1.), vec3(1.11, 0.61, 0.39), horizon * 0.74);
-  vec3 ambient = (uAmbient * 0.32 + uSkyLight * 0.59 + vec3(0.108, 0.165, 0.262)) *
-                 (0.045 + 0.95 * smoothstep(-0.27, 0.49, sunDot));
-  vec3 midnight = vec3(0.003, 0.006, 0.014) * (1. - daylight);
   float sunStep = 0.014 + 0.022 * (1. - clamp(sunDot, 0., 1.));
+  float sunClimb = sunDot * (sunStep * invShell);
   float elevation = 0.53 + 0.41 * smoothstep(0.0, 0.82, sunDot);
+  float opacityK = -1.44269504 * ds * 133.;
+  float edgeK = 0.17 + 0.24 * horizon;
+  float overK = 3.36 + horizon * 1.7;
 #if CLOUD_OCTAVES >= 5
   float fine = detail * (1. - smoothstep(0.003, 0.008, ds));
 #endif
@@ -67,7 +73,7 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
     samplePos += ray * ds;
     vec4 weather = weatherSample(x);
     if (weather.r < 0.014) continue;
-    float h = clamp((length(x) - inner) / shell, 0., 1.);
+    float h = clamp((length(x) - inner) * invShell, 0., 1.);
     float base = 0.27 - 0.22 * weather.r;
     float top = 0.33 + 0.67 * weather.g;
     if (h > top + 0.06 || h < base - 0.075) continue;
@@ -84,6 +90,14 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
     float billow = w.r + 0.43 * w.b + (0.84 + 0.39 * weather.b) * puff;
 #if CLOUD_OCTAVES >= 5
     if (fine > 0.) {
+      // tuft adds at most 0.48 * 0.86 * fine <= 0.413 * fine to billow; skip the
+      // cache-heavy 33.7x 3D fetch whenever density is mathematically guaranteed < 0.008.
+      float billowMax = billow + 0.413 * fine;
+      float riseMax = clamp(billowMax * (0.13 + 0.18 * weather.b), -0.12, 0.09);
+      float summitMax = min(top, top - 0.065 + riseMax);
+      float profMax = smoothstep(base - 0.075, base + 0.145, h)
+                    * (1. - smoothstep(summitMax - 0.22, summitMax + 0.06, h));
+      if (weather.r * profMax + billowMax * 0.56 - 0.141 <= 0.008) continue;
       vec2 tuft = textureLod(uCells, p * 33.7 + 0.31 * w + wind * 3.2, 0.).rg;
       float crease = 1. - smoothstep(0.01, 0.13, tuft.g);
       billow += (0.48 - tuft.r - 0.094 * crease) * (0.86 * fine);
@@ -98,25 +112,37 @@ vec4 volumeCloud(vec3 view, vec3 up, vec3 sunLight, float daylight, float sunDot
     float density = max(0., weather.r * profile + billow * 0.56 - 0.141)
                   * smoothstep(0.0, 0.45, weather.r);
     if (density < 0.008) continue;
-    float opacity = 1. - exp(-density * ds * 133.);
+    float opacity = 1. - exp2(density * opacityK);
     float shade = 1.;
     if (daylight > 0.01) {
       vec4 sunward = weatherSample(x + light * sunStep);
-      float over = max(0., 0.33 + sunward.g * 0.67 - h - sunDot * (sunStep / shell));
+      float over = max(0., 0.33 + sunward.g * 0.67 - h - sunClimb);
       float roof = max(0., summit - h);
       float fold = max(0., 0.13 - billow) * detail * weather.r;
-      float optical = over * (3.36 + horizon * 1.7) * sunward.r + roof * 2.87 * weather.r + density * 0.65 + fold * 1.46;
-      shade = exp(-optical) * 0.95 + 0.05;
+      float optical = over * overK * sunward.r + roof * 2.87 * weather.r + density * 0.65 + fold * 1.46;
+      shade = exp2(-1.44269504 * optical) * 0.95 + 0.05;
     }
-    float powder = 1. - exp(-density * 3.6);
-    float edge = (1. - powder) * (0.17 + 0.24 * horizon);
-    vec3 source = sunlight * (shade * (elevation + forward + 0.41 * powder + edge * vec3(1., 0.82, 0.61)) + 0.107 * elevation)
-                + ambient * (0.52 + 0.67 * h) + midnight;
-    if (weather.a > 0.19) source += vec3(0.72, 0.76, 1.24) * chargeLight(x, weather.a) * (0.8 - 0.54 * daylight);
-    L += source * (transmission * opacity);
+    float powder = 1. - exp2(-5.1937021 * density);
+    float edge = (1. - powder) * edgeK;
+    float weight = transmission * opacity;
+    sunScalAcc += weight * (shade * (elevation + forward + 0.41 * powder) + 0.107 * elevation);
+    sunEdgeAcc += weight * (shade * edge);
+    ambAcc += weight * (0.52 + 0.67 * h);
+    if (weather.a > 0.19) chargeAcc += weight * chargeLight(x, weather.a);
     transmission *= (1. - opacity);
   }
   float a = 1. - transmission;
+  if (a < 0.004) return vec4(0.);
+  vec3 sunLight = daylight > 0.001
+    ? uSunColor * sunTransmittance(worldP) * daylight * ringShadow(worldP) * moonShadow(worldP)
+    : vec3(0.0);
+  vec3 sunlight = sunLight * 0.62 * mix(vec3(1.), vec3(1.11, 0.61, 0.39), horizon * 0.74);
+  vec3 ambient = (uAmbient * 0.32 + uSkyLight * 0.59 + vec3(0.108, 0.165, 0.262)) *
+                 (0.045 + 0.95 * smoothstep(-0.27, 0.49, sunDot));
+  vec3 midnight = vec3(0.003, 0.006, 0.014) * (1. - daylight);
+  vec3 L = sunlight * (vec3(sunScalAcc) + sunEdgeAcc * vec3(1., 0.82, 0.61))
+         + ambient * ambAcc + midnight * a
+         + vec3(0.72, 0.76, 1.24) * (chargeAcc * (0.8 - 0.54 * daylight));
   vec3 c = L / max(0.001, a);
   if (uIridescence > 0.) {
     vec3 pearl = 0.5 + 0.5 * cos(6.28318 * (vec3(0., 0.33, 0.67) + a * 0.9 + dot(view, up) * 1.2 + uCloudTime * 1.6));

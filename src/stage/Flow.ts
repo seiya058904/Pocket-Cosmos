@@ -21,6 +21,10 @@ import { clearsLimb, portraitFor } from './portrait';
 import { caseLight, Museum, ORB_RADIUS } from './Museum';
 import { ScanRing } from './ScanRing';
 import type { Stage } from './Stage';
+import { acquireCellular } from '../render/cellular';
+import { acquireTerrainMicroTexture } from '../render/materials/microTexture';
+import { acquireNoise3D } from '../render/noise3d';
+import { acquireOpticalDepth } from '../render/opticalDepth';
 import { birthPlan, sampleBirth, sellPlan, type BirthSample } from '../fx/timeline';
 import { ease, motion, span, Timeline } from './Timeline';
 
@@ -85,6 +89,7 @@ export class Flow {
   private podDrag: { id: number; x: number; time: number } | null = null;
   private podTurn = 0;
   private podVelocity = 0;
+  private unbindInput: (() => void) | null = null;
   /** Active planetary/orbital exploration session. */
   private readonly scout = new ScoutCraft();
   private explore: ExploreSession | null = null;
@@ -234,6 +239,7 @@ export class Flow {
 
   findExhibit(): void {
     if (this.state !== 'museum') return;
+    this.clearPointerDrags();
     const items = this.game.collection();
     if (!items.length) return;
     this.ui.showMuseumIndex(items, this.museum.focusedItem?.id, id => {
@@ -398,6 +404,10 @@ export class Flow {
   capturePhoto(): void {
     if (this.state !== 'explore' && this.state !== 'appraisal' && this.state !== 'inspect') return;
     const canvas = this.stage.renderer.domElement;
+    if (this.stage.renderer.getContext().isContextLost()) {
+      this.ui.toast('留影失败，请重试');
+      return;
+    }
     // Render one fresh frame synchronously while preserving current camera & framing (zero camera jump).
     this.stage.renderOnce(0);
     const name = (this.hero?.appraisal?.name || this.hero?.spec.name || 'specimen').replace(/[\\/:*?"<>|]+/g, '');
@@ -631,21 +641,30 @@ export class Flow {
     view.root.visible = false;
     this.stage.addBody(view, true);
     view.root.position.copy(ORIGIN);
-    const ready = view instanceof TerrestrialView
-      ? Promise.all([view.ready, this.stage.precompile(view.planet.surfaceProbes())])
-      : view.ready;
+    let ready: Promise<unknown>;
+    if (view instanceof TerrestrialView) {
+      // Defer synchronous probe compile submission off the click frame so the first pod-opening frame stays responsive.
+      const compileProbes = this.stage.manualFrames
+        ? this.stage.precompile(view.planet.surfaceProbes())
+        : new Promise<void>((resolve) => window.setTimeout(resolve, 0)).then(() => {
+            if (this.hero?.view === view) return this.stage.precompile(view.planet.surfaceProbes());
+          });
+      ready = Promise.all([view.ready, compileProbes]);
+    } else {
+      ready = view.ready;
+    }
     return { spec, view, ready, appraisal: entry?.appraisal ?? null, entry };
   }
 
   /**
-   * Compile a body's shaders before it first appears (in a scratch scene, so nothing flashes on
-   * screen); otherwise the first visible frame stalls mid-animation.
+   * Compile and warm-upload a body's shaders before it first appears (in a scratch scene, so
+   * nothing flashes on screen); otherwise the first visible frame stalls mid-animation.
    */
   private async prewarm(view: BodyView, reveal = 0): Promise<void> {
     // Fully formed while compiling, so every part's program is built.
     view.setReveal(1);
     try {
-      await this.stage.precompile([view.root], [view]);
+      await this.stage.precompile([view.root], [view], true, true);
     } finally {
       if (view.root.parent) view.setReveal(reveal);
     }
@@ -667,8 +686,10 @@ export class Flow {
     glass.object.traverse(o => {
       if (o instanceof THREE.Mesh && o.layers.isEnabled(0)) stands.push(o);
     });
-    const effects = this.stage.precompile([...stands, this.museum.group, this.scan.object, this.fx.dust.object]);
-    const instruments = this.stage.precompile([...podObjects, this.scout.root, this.scout.wake], [], true);
+    const effectsList = [...stands, this.scan.object, this.fx.dust.object];
+    const effects = this.stage.precompile([...effectsList, this.museum.group]);
+    const instrumentsList = [...podObjects, this.scout.root, this.scout.wake];
+    const instruments = this.stage.precompile(instrumentsList);
     // Overlap CPU preparation with driver compilation.
     const prepare = async () => {
       for (const f of FAMILIES) {
@@ -678,12 +699,20 @@ export class Flow {
           // The catalogue already reported the missing family.
         }
       }
+      // Upload session-wide procedural volumes once behind the loader instead of on first reveal.
+      this.stage.renderer.initTexture(acquireNoise3D());
+      this.stage.renderer.initTexture(acquireCellular());
+      this.stage.renderer.initTexture(acquireTerrainMicroTexture());
+      this.stage.renderer.initTexture(acquireOpticalDepth());
       this.audio.prepare?.();
       if (this.state === 'boot' && !this.game.pending() && this.stage.quality.level !== 'low') {
         this.museum.prepareEntrance(this.filteredCollection());
       }
     };
     const results = await Promise.allSettled([overlay, effects, instruments, prepare()]);
+    // Warm-upload layer-0 instruments & stage effects after all parallel compiles settle (skipping
+    // museum.group so GLASS_LAYER orbs are not recompiled against lit scene lights).
+    await this.stage.precompile([...instrumentsList, ...effectsList], [], true, false);
     for (const r of results) if (r.status === 'rejected') throw r.reason;
   }
 
@@ -786,7 +815,9 @@ export class Flow {
   }
 
   private async birth(spec: BodySpec): Promise<void> {
+    this.clearPointerDrags();
     this.travelDest = null;
+    this.museum.cancelLoads();
     this.state = 'birth';
     this.ui.setMode('birth');
     this.stage.setViewInsets(0, 0);
@@ -1274,6 +1305,7 @@ export class Flow {
   }
 
   private enterMuseum(focusId: string | null): void {
+    this.clearPointerDrags();
     const reversing = this.state === 'travel' && this.travelDest === 'observatory';
     this.state = 'travel';
     this.travelDest = 'museum';
@@ -1307,6 +1339,7 @@ export class Flow {
   }
 
   private leaveMuseum(): void {
+    this.clearPointerDrags();
     this.state = 'travel';
     this.travelDest = 'observatory';
     this.ui.setMode('sealing');
@@ -1332,6 +1365,7 @@ export class Flow {
   }
 
   private async takeOutSequence(autoExplore = false): Promise<void> {
+    this.clearPointerDrags();
     const item = this.museum.focusedItem;
     if (!item) return;
     // A rapid run of keystrokes may select a case ahead of the camera.
@@ -1621,6 +1655,8 @@ export class Flow {
     const before = this.game.balance();
     const earned = fromMuseum && hero.entry ? this.game.sellFromMuseum(hero.entry.id) : this.game.sellPending();
     if (earned === null) return;
+    // Dispose the sold exhibit's detached ring slot immediately instead of keeping it resident until next visit.
+    if (fromMuseum && hero.entry) this.museum.removeItem(hero.entry.id);
     this.travelDest = null;
     this.state = 'selling';
     this.ui.hideAppraisal();
@@ -1706,10 +1742,23 @@ export class Flow {
     }
   }
 
-  private bindInput(): void {
-    this.stage.controls.addEventListener('start', () => this.stopTour());
+  private clearPointerDrags(): void {
     const canvas = this.stage.renderer.domElement;
-    window.addEventListener('resize', () => {
+    if (this.podDrag && canvas.hasPointerCapture(this.podDrag.id)) canvas.releasePointerCapture(this.podDrag.id);
+    this.podVelocity = 0;
+    this.podDrag = null;
+    const drag = this.museumDrag;
+    if (!drag) return;
+    this.museumDrag = null;
+    if (canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
+    if (drag.moved) this.museum.release(false);
+  }
+
+  private bindInput(): void {
+    const onControlsStart = () => this.stopTour();
+    this.stage.controls.addEventListener('start', onControlsStart);
+    const canvas = this.stage.renderer.domElement;
+    const onResize = () => {
       if (this.state === 'appraisal' || this.state === 'inspect') this.appraisalInsets();
       if (this.exploreExiting) {
         this.appraisalInsets();
@@ -1720,24 +1769,24 @@ export class Flow {
         if (!this.timeline) this.director.current.position.setLength(this.observatoryDistance);
       }
       if (this.state === 'museum') this.museumInsets();
-    });
-    canvas.addEventListener('pointerdown', (e) => {
+    };
+    const onPointerDown = (e: PointerEvent) => {
       if (this.ui.modalOpen || e.button !== 0) return;
       this.audio.unlock();
       if (this.state === 'observatory') {
         if (this.podDrag) return;
         this.podDrag = { id: e.pointerId, x: e.clientX, time: e.timeStamp };
         this.podVelocity = 0;
-        canvas.setPointerCapture(e.pointerId);
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic or cancelled pointer */ }
       } else if (this.state === 'museum') {
         if (this.museumDrag || !this.museum.count) return;
         this.museumDrag = { id: e.pointerId, x: e.clientX, startX: e.clientX, startY: e.clientY, time: e.timeStamp, moved: false };
-        canvas.setPointerCapture(e.pointerId);
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic or cancelled pointer */ }
       } else {
         this.hurry();
       }
-    });
-    canvas.addEventListener('pointermove', (e) => {
+    };
+    const onPointerMove = (e: PointerEvent) => {
       const pod = this.podDrag;
       if (pod && pod.id === e.pointerId && this.state === 'observatory' && !this.ui.modalOpen) {
         const turn = (e.clientX - pod.x) * 6.8 / Math.max(300, Math.min(innerWidth, innerHeight));
@@ -1758,7 +1807,7 @@ export class Flow {
       drag.x = e.clientX;
       drag.time = e.timeStamp;
       if (dx !== 0) this.museum.drag(dx, window.innerWidth, dt);
-    });
+    };
     const end = (e: PointerEvent) => {
       if (this.podDrag?.id === e.pointerId) {
         if (e.type !== 'pointerup' || e.timeStamp - this.podDrag.time > 75) this.podVelocity = 0;
@@ -1786,20 +1835,8 @@ export class Flow {
         }
       }
     };
-    window.addEventListener('blur', () => {
-      if (this.podDrag && canvas.hasPointerCapture(this.podDrag.id)) canvas.releasePointerCapture(this.podDrag.id);
-      this.podVelocity = 0;
-      this.podDrag = null;
-      const drag = this.museumDrag;
-      if (!drag) return;
-      this.museumDrag = null;
-      if (canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
-      if (drag.moved) this.museum.release(false);
-    });
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('lostpointercapture', end);
-    canvas.addEventListener('wheel', (e) => {
+    const onBlur = () => this.clearPointerDrags();
+    const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || this.museumDrag || this.state !== 'museum' || this.ui.modalOpen || this.museum.count <= 1) return;
       e.preventDefault();
       this.audio.unlock();
@@ -1807,8 +1844,8 @@ export class Flow {
       const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? window.innerHeight : 1;
       this.museum.wheel(raw * scale);
       this.syncMuseumFocus(true);
-    }, { passive: false });
-    window.addEventListener('keydown', (e) => {
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
       if (this.ui.modalOpen || e.defaultPrevented || e.target instanceof HTMLInputElement) return;
       if (e.repeat && (e.key === 'Escape' || e.code === 'KeyH' || e.code === 'KeyP' || e.code === 'KeyC')) return;
       if (this.launchAfterTakeOut && e.key === 'Escape') {
@@ -1862,10 +1899,34 @@ export class Flow {
       }
       const control = e.target instanceof Element && e.target.closest('button, input, [role="button"], [role="dialog"]');
       if (!control && (e.key === ' ' || e.key === 'Enter')) this.hurry();
-    });
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKeyDown);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('lostpointercapture', end);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    this.unbindInput = () => {
+      this.stage.controls.removeEventListener('start', onControlsStart);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', end);
+      canvas.removeEventListener('pointercancel', end);
+      canvas.removeEventListener('lostpointercapture', end);
+      canvas.removeEventListener('wheel', onWheel);
+    };
   }
 
   dispose(): void {
+    this.clearPointerDrags();
+    this.unbindInput?.();
+    this.unbindInput = null;
     this.timeline?.cancel();
     this.timeline = null;
     this.cleanupExplore();

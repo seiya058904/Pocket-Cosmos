@@ -441,9 +441,10 @@ export class Museum {
       }
       s.holder.position.y = s.targetPos.y + s.liftY;
       const approaching = motion * (i - this.focusPos) > .04;
-      if (near && distance <= reach + Number(approaching) && !s.body && !s.loading && !s.failed && distance < nextDistance) {
+      const loadRank = Math.abs(i - this.focusTarget);
+      if (near && distance <= reach + Number(approaching) && !s.body && !s.loading && !s.failed && loadRank < nextDistance) {
         nextLoad = s;
-        nextDistance = distance;
+        nextDistance = loadRank;
       }
       if (!near) {
         if (s.loading) s.loading.cancelled = true;
@@ -478,6 +479,13 @@ export class Museum {
     }
   }
 
+  /** Cancel background entrance preloads (e.g. when the player opens a pod instead of entering the museum). */
+  cancelLoads(): void {
+    for (const s of this.slots.values()) {
+      if (s.loading) s.loading.cancelled = true;
+    }
+  }
+
   private async loadBody(s: Slot): Promise<void> {
     const job = { cancelled: false };
     s.loading = job;
@@ -491,11 +499,11 @@ export class Museum {
       view.setScale(scale);
       view.setReveal(1);
       view.setContainment?.((ORB_RADIUS * 0.96) / scale);
-      // Compile off screen first: a new kind of specimen would otherwise stall the frame it
-      // appears in (often the moment a sealed orb lands).
+      // Compile and warm-upload off screen first: a new kind of specimen would otherwise stall the
+      // live frame on Three's onFirstUse() shader diagnostics and buffer uploads.
       await view.ready;
       if (job.cancelled) return;
-      await this.stage.precompile([view.root]);
+      await this.stage.precompile([view.root], [view], true, true);
       view.markCompiled?.();
       if (job.cancelled) return;
       s.holder.add(view.root);
@@ -544,10 +552,31 @@ export class Museum {
     s.holder.removeFromParent();
   }
 
+  /** Dispose a removed exhibit's slot immediately (e.g. sold while detached from the ring). */
+  removeItem(id: string): void {
+    const slot = this.slots.get(id);
+    if (slot) this.disposeSlot(slot);
+    const idx = this.catalogue.findIndex((it) => it.id === id);
+    if (idx < 0) return;
+    this.catalogue = this.catalogue.filter((it) => it.id !== id);
+    for (const s of this.slots.values()) {
+      if (s.index > idx) {
+        s.index--;
+        this.localSlotPosition(s.index, s.targetPos);
+        s.holder.position.copy(s.targetPos);
+        s.holder.position.y += s.liftY;
+      }
+    }
+    const maxIdx = Math.max(0, this.catalogue.length - 1);
+    this.focusTarget = Math.min(this.focusTarget, maxIdx);
+    this.focusPos = Math.min(this.focusPos, maxIdx);
+  }
+
   setActive(active: boolean): void {
     this.active = active;
     this.group.visible = active;
     if (!active) {
+      this.dragging = false;
       this.wheelTimer = 0;
       for (const s of this.slots.values()) {
         if (s.loading) s.loading.cancelled = true;

@@ -5,7 +5,7 @@
 <!-- project:start -->
 <div align="center">
 
-# ✦ Pocket Cosmos · V5.2
+# ✦ Pocket Cosmos · V5.3
 <sub>口袋宇宙 · A little universe to call your own</sub>
 
 **Discover worlds. Fly their skies. Keep them in glass.**
@@ -52,7 +52,7 @@ All six images come from the WebGL renderer. Press **C** during appraisal for a 
 | :---: | :---: |
 | ![Chase camera above a sky island](docs/media/v5-flight.webp) | ![Museum index sorted by appraisal](docs/media/v5-catalogue.webp) |
 
-[V5.2 art, motion and measurements](docs/V5.2.md) · [V5.1 performance and camera checks](docs/V5.1.md) · [V5 field notes](docs/V5.md)
+[V5.3 performance and stability](docs/V5.3.md) · [V5.2 art, motion and measurements](docs/V5.2.md) · [V5.1 performance and camera checks](docs/V5.1.md) · [V5 field notes](docs/V5.md)
 
 ---
 

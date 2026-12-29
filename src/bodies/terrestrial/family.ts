@@ -2,8 +2,9 @@ import { acquireCellular } from '../../render/cellular';
 import { acquireTerrainMicroTexture } from '../../render/materials/microTexture';
 import type { ArchetypeDef, FamilyModule } from '../../cosmos/archetypes';
 import type { BodySpec } from '../../cosmos/spec';
-import { measureTerrestrial, planetParamsOf } from './measure';
+import { measureTerrestrial, planetParamsOf, warmMeasureWorker } from './measure';
 import { isSkyChart } from './skyChart';
+import { terrainService } from './TerrainService';
 import { TerrestrialView } from './TerrestrialView';
 import { TERRESTRIAL_TRAITS } from './traits';
 import { buildBarren, buildCrystal, buildDesert, buildEcumenopolis, buildEyeball, buildGlacier, buildLava, buildOcean, buildSkyIsles, buildVerdant, buildXeno } from './worlds';
@@ -135,7 +136,14 @@ const family: FamilyModule = {
       heightFieldSize: hero ? (opts.quality === 'low' ? 256 : 512) : 128,
     });
   },
-  prepare() { acquireTerrainMicroTexture(); acquireCellular(); },
+  prepare() {
+    acquireTerrainMicroTexture();
+    acquireCellular();
+    if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+      terrainService();
+      warmMeasureWorker();
+    }
+  },
   measure: measureTerrestrial,
 };
 

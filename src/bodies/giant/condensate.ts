@@ -89,10 +89,12 @@ vec3 convectiveClouds(vec3 deck, vec3 albedo, vec3 p, vec3 pt, float flow, vec3 
   float sunny = smoothstep(-0.08,0.46,ndl) * shadow;
   float offset = min(wall * 0.26, 0.33);
   vec3 warp;
-  // Use the same sheared frame for extinction, sunlight and shadows.
-  float hShadow = topHeight(loft + L * (0.0067 / max(ndl,0.22)), wind, warp);
-  float dim = smoothstep(0.53, 0.96, hShadow + offset);
-  deck *= 1. - sunny * dim * 0.49 * proximity;
+  if (sunny > 0.001) {
+    // Use the same sheared frame for extinction, sunlight and shadows.
+    float hShadow = topHeight(loft + L * (0.0067 / max(ndl,0.22)), wind, warp);
+    float dim = smoothstep(0.53, 0.96, hShadow + offset);
+    deck *= 1. - sunny * dim * 0.49 * proximity;
+  }
 #if OCTAVES >= 5
   int steps = 8 + int(smoothstep(0.019, 0.11, span) * 13.);
 #else
@@ -135,9 +137,12 @@ vec3 convectiveClouds(vec3 deck, vec3 albedo, vec3 p, vec3 pt, float flow, vec3 
     float fog = smoothstep(0.39, 0.85, ceiling) * smoothstep(0., 0.34, thick) * smoothstep(0.05, 0.24, h);
     if (fog < 0.016) continue;
     float a = 1. - exp(-fog * ds * 193.);
-    float over = topHeight(x + 0.008 * L, wind, warp);
-    float escape = exp(-3.1 * max(0., over - h - 0.47 * ndl) - 2.47 * max(thick - 0.09, 0.));
-    vec3 lightHere = sky + light * (0.16 + 1.11 * escape) * (1. + 0.49 * tuft);
+    vec3 lightHere = sky;
+    if (sunny > 0.001) {
+      float over = topHeight(x + 0.008 * L, wind, warp);
+      float escape = exp(-3.1 * max(0., over - h - 0.47 * ndl) - 2.47 * max(thick - 0.09, 0.));
+      lightHere += light * (0.16 + 1.11 * escape) * (1. + 0.49 * tuft);
+    }
     lightHere += deck * min(1., uThermal) * 0.47;
 #ifdef TEMPEST
     lightHere += deck*.42;

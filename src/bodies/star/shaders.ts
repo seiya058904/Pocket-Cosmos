@@ -104,14 +104,17 @@ void main() {
   float amp = 0.52;
   for (int j = 0; j < 3 + 2 * GRAN; ++j) {
     x += (0.86 - red * 0.22) * sin(x.yzx + phase) - 0.61 * cos(x.zxy - phase);
-    float h = snoise(x * 0.44);
     float resolve = 1.0 - smoothstep(0.25, 1.2, length(fwidth(x)));
-    veil += amp * h * resolve;
-    net += amp * (exp(-abs(h) * 8.0) - 0.2) * resolve;
+    if (resolve > 0.001) {
+      float h = snoise(x * 0.44);
+      veil += amp * h * resolve;
+      net += amp * (exp(-abs(h) * 8.0) - 0.2) * resolve;
+    }
     x = x.yzx * 1.78 + 7.31;
     amp *= 0.73;
   }
-  float grain = snoise(p * uGranScale * 1.32 + uSeedOff + phase) * (1.0 - smoothstep(0.14,0.7,fp * uGranScale));
+  float grainW = 1.0 - smoothstep(0.14, 0.7, fp * uGranScale);
+  float grain = grainW > 0.001 ? snoise(p * uGranScale * 1.32 + uSeedOff + phase) * grainW : 0.0;
   vec3 gas = vec3(0.);
 #if GRAN
   gas = convection(p, q, uTime, fp, phase, net);
@@ -223,7 +226,8 @@ void main() {
   col /= 1. + 0.154 * max(0., dot(col,vec3(0.27,0.65,0.08)) - 0.81);
 #endif
   // Thin chromospheric spicule rim right at the grazing horizon for active convective stars.
-  float spicule = pow(1.0 - mu, 5.5) * smoothstep(0.0, 0.08, mu) * (0.65 + 0.35 * snoise(q * 18.0 + uTime * 0.08));
+  float spiculeW = pow(1.0 - mu, 5.5) * smoothstep(0.0, 0.08, mu);
+  float spicule = spiculeW > 0.0005 ? spiculeW * (0.65 + 0.35 * snoise(q * 18.0 + uTime * 0.08)) : 0.0;
   col += mix(uColCool, uColMid, 0.85) * spicule * 1.3 * cellK * uBright;
 
   vec3 fq = (p - uFlare.xyz) / 0.06;
@@ -297,6 +301,7 @@ void main() {
   float x = max(0.0, r - 1.0);
   float edge = min(uSize / uStarR, uMaxR);
   float fade = 1.0 - smoothstep(edge * 0.66, edge, r);
+  if (fade <= 0.0005 || uIntensity <= 0.0005) discard;
   vec3 d = tangent / max(0.001, r);
   float clock = uSeed + uTime * 0.014;
   // A twisted fan of rays narrows into radial hairlines at its base.
@@ -343,6 +348,9 @@ varying vec2 vP;
 varying float vEdge;
 void main() {
   float r = length(vP);
+  float edge = min(uMaxR, vEdge);
+  float fade = 1.0 - smoothstep(edge * 0.72, edge, r);
+  if (fade <= 0.0005 || uIntensity <= 0.0005) discard;
   float x = max(r - 1.0, 0.0) / uSpread;
   vec2 dir = vP / max(r, 1e-4);
   float glow = exp(-x * 12.0) * 0.55 + exp(-x * 3.2) * 0.16 + 0.03 / (1.0 + x * x * 8.0);
@@ -375,8 +383,6 @@ void main() {
     // Slight chromatic ionization shift from hot cyan-white inner wind to deep electric blue outer wisps.
     tint = mix(uColor, uColor * vec3(0.76, 0.88, 1.18), smoothstep(0.08, 0.65, x) * 0.65);
   }
-  float edge = min(uMaxR, vEdge);
-  float fade = 1.0 - smoothstep(edge * 0.72, edge, r);
   gl_FragColor = vec4(tint * (glow + stream) * uIntensity * fade, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

@@ -112,6 +112,12 @@ export class TerrestrialView implements BodyView {
     });
     if (this.disposed || !res.terrain) return;
     this.planet.setTerrain(res.terrain, effectiveHeightScale(shape), shape.lowPoly);
+    // Split heavy hero terrain + heightfield installation from instanced prop packing so the
+    // receiving HandlePostMessage task does not stall an animation frame mid-birth.
+    if (flight && typeof window !== 'undefined') {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      if (this.disposed) return;
+    }
     if (res.moons) this.planet.setMoons(res.moons);
     if (res.props) this.planet.setProps(res.props, flight);
     this.landmarks = res.landmarks ?? {};

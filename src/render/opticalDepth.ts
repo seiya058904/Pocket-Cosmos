@@ -48,6 +48,14 @@ export function makeOpticalDepth(): THREE.Data3DTexture {
   return texture;
 }
 
+let sharedOpticalDepth: THREE.Data3DTexture | null = null;
+
+/** Session-wide 96 KiB optical-depth table shared by the atmosphere pass and planet shaders. */
+export function acquireOpticalDepth(): THREE.Data3DTexture {
+  if (!sharedOpticalDepth) sharedOpticalDepth = makeOpticalDepth();
+  return sharedOpticalDepth;
+}
+
 export const OPTICAL_DEPTH_GLSL = /* glsl */ `
 uniform highp sampler3D tOpticalDepth;
 float shellLayer(float ratio) {

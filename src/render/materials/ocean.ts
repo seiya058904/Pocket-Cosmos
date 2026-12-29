@@ -132,7 +132,10 @@ void main() {
   // Sea ice where it is cold (for tidally locked worlds, freezes across the anti-stellar hemisphere).
   // Evaluate before wave/flow/foam work so solid sea-ice sheets skip liquid water shading entirely.
 #ifdef OCEAN_SPHERE
-  float temp = (1.0 - pow(abs(dir.y), 1.6) + snoise(dir * 2.8 + uSeedOffset * 0.17) * 0.12) + uTempOffset + uSeaIceBias;
+  float baseTemp = (1.0 - pow(abs(dir.y), 1.6)) + uTempOffset + uSeaIceBias;
+  float temp = (uTidalLock <= 0.001 && baseTemp > uSnowLine + 0.16)
+    ? baseTemp
+    : baseTemp + snoise(dir * 2.8 + uSeedOffset * 0.17) * 0.12;
 #else
   float temp = vData.y + uTempOffset + uSeaIceBias;
 #endif
